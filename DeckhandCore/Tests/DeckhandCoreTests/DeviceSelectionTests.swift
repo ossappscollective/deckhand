@@ -46,3 +46,11 @@ private let stage = ["a", "b", "c"]
     selection.forget("b")
     #expect(selection.isAll)
 }
+
+@Test func revealingAHiddenDeviceAddsItAndLeavesTheOthers() {
+    var selection: DeviceSelection = ["a"]
+    selection.reveal("c", among: stage)
+    #expect(selection.only == ["a", "c"])
+    selection.reveal("a", among: stage)
+    #expect(selection.only == ["a", "c"])
+}

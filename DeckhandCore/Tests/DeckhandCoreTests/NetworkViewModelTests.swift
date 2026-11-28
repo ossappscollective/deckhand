@@ -180,6 +180,20 @@ private let emulator = Device(id: "Pixel", name: "Pixel", platform: .android, os
 }
 
 @MainActor
+@Test func theFocusedDeviceOfTheNetworkAlwaysShows() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.flushPending()
+    model.shownDevices.solo("SIM")
+    // the filter and the setup are the focused device's, so its requests are not the ones to hide
+    await model.setStage([simulator, tablet], focus: tablet)
+    #expect(model.shownDevices.shows("TAB"))
+    #expect(model.visible.map(\.id) == [1, 2])
+}
+
+@MainActor
 @Test func aDeviceThatLeavesTheStageIsNotWhatIsChosenAnyMore() async {
     let model = makeModel()
     await model.setStage([simulator, tablet], focus: simulator)

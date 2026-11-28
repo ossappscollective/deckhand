@@ -84,6 +84,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- The log and the request list show the focused device, whose filter and setup they are about: focusing a hidden pane shows its chip, and hiding the focused chip moves the focus to a device that shows
 - The log and the request list follow their newest row again: reaching the end by scrolling takes hold of it, and the jump-to-end button now lands on the end even when the rows were not drawn yet
 
 

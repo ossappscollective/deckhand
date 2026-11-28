@@ -118,12 +118,15 @@ public final class LogViewModel {
 
     /// Makes the streams match the stage: a running device that is not streaming starts, a stopped one stops (its lines
     /// stay), and a device that is not on the stage any more is dropped with its lines. Streams that run are left alone,
-    /// so adding a device does not replay the others'. `focus` is the device the filter and the apps picker are about.
+    /// so adding a device does not replay the others'. `focus` is the device the filter and the apps picker are about, and it
+    /// always shows.
     public func sync(devices: [Device], focus: Device?) {
         let onStage = Set(devices.map(\.id))
         for id in streams.keys where !onStage.contains(id) { drop(id) }
         for device in devices where device.state != .running { closeStream(of: device.id) }
         setFocus(focus)
+        // the filter and the apps picker are the focused device's: its lines must not be the ones that are hidden
+        if let focus { shownDevices.reveal(focus.id, among: devices.map(\.id)) }
         for device in devices where device.state == .running && streams[device.id] == nil { open(device) }
     }
 

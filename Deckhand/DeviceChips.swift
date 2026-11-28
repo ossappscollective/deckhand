@@ -12,9 +12,12 @@ struct PanelDevice: Identifiable {
 
 /// One chip for each device on the stage, above the log or the requests: click one to see that device alone (again to see
 /// them all), ⌘-click to show or hide it and keep the others as they are. `accessory` is for what a panel adds to its chips.
+/// The filter of a panel is the focused device's, so that device always shows: hiding it moves the focus to one that shows.
 struct DeviceChips<Accessory: View>: View {
     let devices: [PanelDevice]
     @Binding var selection: DeviceSelection
+    let focus: String?
+    let onFocus: (String) -> Void
     @ViewBuilder var accessory: (PanelDevice) -> Accessory
 
     var body: some View {
@@ -49,11 +52,12 @@ struct DeviceChips<Accessory: View>: View {
         } else {
             selection.solo(entry.id)
         }
+        if let focus, !selection.shows(focus), let next = devices.first(where: { selection.shows($0.id) }) { onFocus(next.id) }
     }
 }
 
 extension DeviceChips where Accessory == EmptyView {
-    init(devices: [PanelDevice], selection: Binding<DeviceSelection>) {
-        self.init(devices: devices, selection: selection, accessory: { _ in EmptyView() })
+    init(devices: [PanelDevice], selection: Binding<DeviceSelection>, focus: String?, onFocus: @escaping (String) -> Void) {
+        self.init(devices: devices, selection: selection, focus: focus, onFocus: onFocus, accessory: { _ in EmptyView() })
     }
 }

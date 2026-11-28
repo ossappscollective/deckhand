@@ -377,6 +377,19 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
 }
 
 @MainActor
+@Test func theFocusedDeviceAlwaysShows() async throws {
+    let streamer = ScriptedStreamer(["AAAA": ["a1"], "BBBB": ["b1"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA, phoneB], focus: phoneA)
+    model.shownDevices.solo("AAAA")
+    // the focus moves to a device that is hidden: its filter is what is shown, so its lines show too
+    model.sync(devices: [phoneA, phoneB], focus: phoneB)
+    #expect(model.shownDevices.shows("BBBB"))
+    #expect(model.shownDevices.shows("AAAA"))
+    model.stop()
+}
+
+@MainActor
 @Test func clearingOneDeviceLeavesTheOthers() async throws {
     let streamer = ScriptedStreamer(["AAAA": ["a1"], "BBBB": ["b1", "b2"]])
     let model = makeStageModel(streamer)

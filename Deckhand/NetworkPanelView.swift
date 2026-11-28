@@ -10,6 +10,8 @@ struct NetworkPanelView: View {
     let model: NetworkViewModel
     let kind: Binding<PanelKind>
     let isFull: Bool
+    /// Gives a device of the stage the focus.
+    let onFocus: (String) -> Void
     let onToggleFull: () -> Void
     let onClose: () -> Void
 
@@ -70,7 +72,7 @@ struct NetworkPanelView: View {
     /// A chip for each device: its name shows or hides its requests, and its record button starts or stops capturing it,
     /// which changes the device's proxy and so is never done by putting a device on the stage.
     private func deviceChips(selection: Binding<DeviceSelection>) -> some View {
-        DeviceChips(devices: stage, selection: selection) { entry in
+        DeviceChips(devices: stage, selection: selection, focus: device.id, onFocus: onFocus) { entry in
             HStack(spacing: 4) {
                 if model.conditions(for: entry.device).isLimited {
                     Text(model.conditions(for: entry.device).name).font(.system(size: 10)).foregroundStyle(.orange)

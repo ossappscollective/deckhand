@@ -316,12 +316,12 @@ struct HubView: View {
                                 Group {
                                     if panelKind == .network {
                                         NetworkPanelView(device: device, stage: panelDevices, model: network, kind: kindBinding,
-                                                         isFull: logMode == .full,
+                                                         isFull: logMode == .full, onFocus: { workspace.focus($0) },
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                          onClose: { setLogMode(.hidden) })
                                     } else {
                                         LogPanelView(device: device, stage: panelDevices, model: logs, kind: kindBinding,
-                                                     isFull: logMode == .full,
+                                                     isFull: logMode == .full, onFocus: { workspace.focus($0) },
                                                      onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                      onClose: { setLogMode(.hidden) })
                                     }

@@ -10,6 +10,8 @@ struct LogPanelView: View {
     let model: LogViewModel
     let kind: Binding<PanelKind>
     let isFull: Bool
+    /// Gives a device of the stage the focus.
+    let onFocus: (String) -> Void
     let onToggleFull: () -> Void
     let onClose: () -> Void
 
@@ -27,7 +29,7 @@ struct LogPanelView: View {
             header
             Divider()
             if showsDevices {
-                DeviceChips(devices: stage, selection: $model.shownDevices)
+                DeviceChips(devices: stage, selection: $model.shownDevices, focus: device.id, onFocus: onFocus)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                 Divider()

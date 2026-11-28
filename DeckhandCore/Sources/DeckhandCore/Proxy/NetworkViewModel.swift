@@ -411,11 +411,13 @@ public final class NetworkViewModel {
     }
 
     /// Tells the model which devices are in the window and which has the focus. The setup state and the filter are the
-    /// focused device's; what shows is what the devices on the stage sent.
+    /// focused device's, and it always shows; what shows is what the devices on the stage sent.
     public func setStage(_ devices: [Device], focus: Device?) async {
         stageIds = Set(devices.map(\.id))
         for id in shownDevices.only where !stageIds.contains(id) { shownDevices.forget(id) }
         guard let focus else { refilterNow(); return }
+        // the filter and the setup are the focused device's: its requests must not be the ones that are hidden
+        shownDevices.reveal(focus.id, among: devices.map(\.id))
         if device?.id != focus.id {
             device = nil
             filter = savedFilters[focus.id] ?? HTTPFilter()

@@ -27,6 +27,11 @@ public struct DeviceSelection: Equatable, Sendable, ExpressibleByArrayLiteral {
         only = shown.isEmpty || shown.isSuperset(of: all) ? [] : shown
     }
 
+    /// Makes sure this device shows, and leaves the others as they are.
+    public mutating func reveal(_ id: String, among all: [String]) {
+        if !shows(id) { toggle(id, among: all) }
+    }
+
     /// A device that left the stage must not be what is chosen: that would show nothing.
     public mutating func forget(_ id: String) {
         only.remove(id)
