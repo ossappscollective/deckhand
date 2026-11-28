@@ -15,15 +15,12 @@ public final class LogViewModel {
     public typealias AppCount = DeckhandCore.AppCount
 
     public private(set) var visible: [LogEntry] = []
-    public private(set) var totalCount = 0
     /// Whether anything is streaming; when nothing is, the failure of a device that could not start.
     public var state: State {
         let states = streams.values.map(\.state)
         if states.contains(.streaming) { return .streaming }
         return states.first { if case .failed = $0 { true } else { false } } ?? .idle
     }
-    /// Entries that arrived while paused and are not shown yet.
-    public private(set) var queuedWhilePaused = 0
     public private(set) var apps: [AppCount] = []
     /// Apps you installed on the current device, loaded when the app picker opens.
     public private(set) var yourApps: [String] = []
@@ -54,7 +51,6 @@ public final class LogViewModel {
             guard isPaused != oldValue, !isPaused else { return }
             let queued = queue
             queue = []
-            queuedWhilePaused = 0
             append(queued)
         }
     }
@@ -70,6 +66,10 @@ public final class LogViewModel {
 
     @ObservationIgnored private var entries: [LogEntry] = []
     @ObservationIgnored private var queue: [LogEntry] = []
+
+    /// How many lines are kept, and how many arrived while paused and wait. Nothing shows them, so they are not observed.
+    var totalCount: Int { entries.count }
+    var queuedWhilePaused: Int { queue.count }
     @ObservationIgnored private var appCounts: [String: Int] = [:]
     /// How many lines each device has. Nothing shows it, so it is not observed.
     @ObservationIgnored private var perDeviceCounts: [String: Int] = [:]
@@ -145,11 +145,9 @@ public final class LogViewModel {
     public func clear() {
         entries = []
         queue = []
-        queuedWhilePaused = 0
         appCounts = [:]
         perDeviceCounts = [:]
         visible = []
-        totalCount = 0
         apps = []
     }
 
@@ -157,10 +155,8 @@ public final class LogViewModel {
     public func clear(device id: String) {
         entries.removeAll { $0.deviceId == id }
         queue.removeAll { $0.deviceId == id }
-        queuedWhilePaused = queue.count
         rebuildCounts()
         refilterNow()
-        totalCount = entries.count
         publishCounts()
     }
 
@@ -276,7 +272,6 @@ public final class LogViewModel {
     func ingest(_ batch: [LogEntry]) {
         if isPaused {
             queue.append(contentsOf: batch)
-            queuedWhilePaused = queue.count
             return
         }
         append(batch)
@@ -299,7 +294,6 @@ public final class LogViewModel {
         } else {
             visible.append(contentsOf: numbered.filter(shows))
         }
-        totalCount = entries.count
         publishCounts()
     }
 
@@ -308,7 +302,6 @@ public final class LogViewModel {
         entries.removeFirst(min(entries.count, max(entries.count - capacity, capacity / 10)))
         rebuildCounts()
         refilterNow()
-        totalCount = entries.count
         publishCounts()
     }
 

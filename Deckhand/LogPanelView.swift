@@ -82,11 +82,7 @@ struct LogPanelView: View {
     private var status: some View {
         switch model.state {
         case .streaming:
-            Text(model.isFiltering ? "\(model.visible.count) of \(model.totalCount)" : "\(model.totalCount) lines")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            if model.isPaused {
-                Text("paused · \(model.queuedWhilePaused) waiting").font(.system(size: 11)).foregroundStyle(.orange)
-            }
+            if model.isPaused { Text("paused").font(.system(size: 11)).foregroundStyle(.orange) }
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1)
         case .idle:
@@ -246,7 +242,7 @@ struct LogPanelView: View {
     }
 
     private var emptyText: String {
-        if model.state == .streaming, model.totalCount > 0 { return "No line matches the filter" }
+        if model.state == .streaming, model.isFiltering { return "No line matches the filter" }
         return model.state == .streaming ? "Waiting for log lines…" : ""
     }
 

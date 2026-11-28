@@ -13,7 +13,6 @@ public final class NetworkViewModel {
 
     public private(set) var state: State = .stopped
     public private(set) var visible: [HTTPFlow] = []
-    public private(set) var totalCount = 0
     public private(set) var apps: [AppCount] = []
     public private(set) var isRoutingMac = false
     public private(set) var setupMessage: String?
@@ -56,6 +55,9 @@ public final class NetworkViewModel {
     public var capacity: Int
 
     @ObservationIgnored private var flows: [HTTPFlow] = []
+
+    /// How many requests are kept. Nothing shows it, so it is not observed.
+    var totalCount: Int { flows.count }
     @ObservationIgnored private var indexById: [Int: Int] = [:]
     @ObservationIgnored private var matcher = HTTPFilter().compiled()
     @ObservationIgnored private var appCounts: [String: Int] = [:]
@@ -333,7 +335,6 @@ public final class NetworkViewModel {
         indexById = [:]
         appCounts = [:]
         visible = []
-        totalCount = 0
         apps = []
         selectedFlowId = nil
     }
@@ -593,7 +594,6 @@ public final class NetworkViewModel {
             // the manual steps worked: their instructions are no longer needed
             if deviceState != before, deviceState.proxyConfigured, deviceState.certificateInstalled { setupMessage = nil }
         }
-        totalCount = flows.count
         apps = appCounts.map { AppCount(name: $0.key, count: $0.value) }.sorted { $0.name < $1.name }
     }
 

@@ -77,6 +77,7 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- The headers of the log and the network panel no longer count lines or requests: the log says only when it is paused, and the network panel which port it listens on
 - Renamed from BootBar to Deckhand (a fork of BootBar by Dipendra Sharma, still MIT): the app, the `DeckhandCore` package, the bundle id `com.ossappscollective.Deckhand`, the Android helper `com.deckhand.helper`, the `deckhand://` link scheme and `deckhand.proxy`. Settings and the certificate of the old name are not carried over
 
 - Clicking a device opens its management page

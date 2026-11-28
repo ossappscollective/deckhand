@@ -188,7 +188,7 @@ struct NetworkPanelView: View {
     private var statusText: some View {
         switch model.state {
         case .running(let port) where model.isCapturing(device) || showsDevices && !model.captured.isEmpty:
-            Text(model.filter.isActive || model.limitsToDevice || !model.shownDevices.isAll ? "\(model.visible.count) of \(model.totalCount) · :\(String(port))" : "\(model.totalCount) requests · :\(String(port))")
+            Text("port \(String(port))")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1)
