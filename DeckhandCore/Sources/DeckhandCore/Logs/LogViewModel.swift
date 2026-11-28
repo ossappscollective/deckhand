@@ -25,8 +25,6 @@ public final class LogViewModel {
     /// Entries that arrived while paused and are not shown yet.
     public private(set) var queuedWhilePaused = 0
     public private(set) var apps: [AppCount] = []
-    /// How many lines each device has, by device id, for the chips that show or hide a device.
-    public private(set) var deviceCounts: [String: Int] = [:]
     /// Apps you installed on the current device, loaded when the app picker opens.
     public private(set) var yourApps: [String] = []
     public private(set) var isFindingApp = false
@@ -73,6 +71,7 @@ public final class LogViewModel {
     @ObservationIgnored private var entries: [LogEntry] = []
     @ObservationIgnored private var queue: [LogEntry] = []
     @ObservationIgnored private var appCounts: [String: Int] = [:]
+    /// How many lines each device has. Nothing shows it, so it is not observed.
     @ObservationIgnored private var perDeviceCounts: [String: Int] = [:]
     @ObservationIgnored private var matcher = LogFilter().compiled()
     @ObservationIgnored private var nextId = 1
@@ -152,7 +151,6 @@ public final class LogViewModel {
         visible = []
         totalCount = 0
         apps = []
-        deviceCounts = [:]
     }
 
     /// Forgets the lines of one device.
@@ -314,6 +312,8 @@ public final class LogViewModel {
         publishCounts()
     }
 
+    func lineCount(of device: String) -> Int { perDeviceCounts[device] ?? 0 }
+
     private func rebuildCounts() {
         appCounts = entries.reduce(into: [:]) { $0[$1.appName, default: 0] += 1 }
         perDeviceCounts = entries.reduce(into: [:]) { $0[$1.deviceId, default: 0] += 1 }
@@ -322,7 +322,6 @@ public final class LogViewModel {
     private func publishCounts() {
         apps = appCounts.map { AppCount(name: $0.key, count: $0.value) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
-        deviceCounts = perDeviceCounts
     }
 
     private func scheduleRefilter() {

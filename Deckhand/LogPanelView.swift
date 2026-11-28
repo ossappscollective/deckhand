@@ -100,10 +100,10 @@ struct LogPanelView: View {
     private var clearButton: some View {
         if showsDevices {
             Menu {
-                Button("Everything · \(model.totalCount) lines") { model.clear() }
+                Button("Everything") { model.clear() }
                 Divider()
                 ForEach(stage) { entry in
-                    Button("\(entry.device.name) · \(model.deviceCounts[entry.id] ?? 0)") { model.clear(device: entry.id) }
+                    Button(entry.device.name) { model.clear(device: entry.id) }
                 }
             } label: {
                 Image(systemName: "trash").foregroundStyle(.secondary)

@@ -312,7 +312,7 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     #expect(Set(model.visible.map(\.message)) == ["from a", "from b"])
     #expect(model.visible.first { $0.message == "from a" }?.deviceId == "AAAA")
     #expect(model.visible.first { $0.message == "from b" }?.deviceId == "BBBB")
-    #expect(model.deviceCounts == ["AAAA": 1, "BBBB": 1])
+    #expect(model.lineCount(of: "AAAA") == 1 && model.lineCount(of: "BBBB") == 1)
     model.stop()
 }
 
@@ -337,7 +337,7 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     model.shownDevices.solo("BBBB")
     model.sync(devices: [phoneA], focus: phoneA)
     #expect(model.visible.map(\.deviceId) == ["AAAA"])
-    #expect(model.deviceCounts == ["AAAA": 1])
+    #expect(model.lineCount(of: "AAAA") == 1 && model.lineCount(of: "BBBB") == 0)
     #expect(model.shownDevices.isAll)   // a choice of a device that is gone would show nothing
     model.stop()
 }
@@ -369,7 +369,7 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     try await waitUntil { model.visible.count == 2 }
     #expect(Set(model.visible.map(\.message)) == ["a1", "a2"])
     #expect(model.isFiltering)
-    #expect(model.deviceCounts["BBBB"] == 1)   // hidden lines are still kept and counted
+    #expect(model.lineCount(of: "BBBB") == 1)   // hidden lines are still kept and counted
     model.shownDevices = DeviceSelection()
     try await waitUntil { model.visible.count == 3 }
     #expect(!model.isFiltering)
@@ -398,7 +398,7 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     model.clear(device: "BBBB")
     #expect(model.visible.map(\.message) == ["a1"])
     #expect(model.totalCount == 1)
-    #expect(model.deviceCounts == ["AAAA": 1])
+    #expect(model.lineCount(of: "AAAA") == 1 && model.lineCount(of: "BBBB") == 0)
     model.stop()
 }
 
