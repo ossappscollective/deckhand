@@ -4,7 +4,7 @@ import Testing
 
 @Test func defaultLayoutShowsTheUsualColumnsAndNeverLosesAny() {
     let layout = LogColumnLayout()
-    #expect(layout.visible == [.time, .level, .app, .tag, .message])
+    #expect(layout.visible == [.time, .device, .level, .app, .tag, .message])
     #expect(Set(layout.order) == Set(LogColumn.allCases))   // pid is hidden, not missing
     let sparse = LogColumnLayout(order: [.message, .time])
     #expect(Set(sparse.order) == Set(LogColumn.allCases))
@@ -194,4 +194,12 @@ private let listApps = """
     model.start(Device(id: "P2", name: "P2", platform: .android, osVersion: "API", state: .running, serial: "emulator-9999"))
     await model.filterToCurrentApp()
     #expect(model.discoveryMessage == "No app is in the foreground")
+}
+
+@Test func aColumnAddedLaterIsPlacedWhereTheDefaultOrderHasItInASavedLayout() {
+    // saved before the device column existed
+    let saved = LogColumnLayout(order: [.time, .level, .app, .tag, .pid, .message])
+    #expect(saved.order == [.time, .device, .level, .app, .tag, .pid, .message])
+    let reordered = LogColumnLayout(order: [.message, .app, .time, .level, .tag])
+    #expect(reordered.order.firstIndex(of: .device) == reordered.order.firstIndex(of: .time).map { $0 + 1 })
 }
