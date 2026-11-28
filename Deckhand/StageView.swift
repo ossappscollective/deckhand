@@ -73,7 +73,9 @@ struct StageView: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-            .animation(.snappy(duration: 0.25), value: layout.order.joined(separator: "|") + layout.arrangement.rawValue)
+            // animate what the user does (adding, moving, choosing a layout), not what a resize does: the picture is an NSView and
+            // jumps, so the focus outline, which would follow the animation, would be seen apart from it
+            .animation(.snappy(duration: 0.25), value: workspace.stage.joined(separator: "|") + workspace.arrangement.rawValue)
             .dropDestination(for: String.self) { ids, point in swap(ids, at: point, in: layout) }
         }
         .clipped()
