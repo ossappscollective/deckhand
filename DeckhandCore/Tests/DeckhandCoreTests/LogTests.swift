@@ -334,11 +334,11 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     let model = makeStageModel(streamer)
     model.sync(devices: [phoneA, phoneB], focus: phoneA)
     try await waitUntil { model.totalCount == 2 }
-    model.shownDevices = ["BBBB"]
+    model.shownDevices.solo("BBBB")
     model.sync(devices: [phoneA], focus: phoneA)
     #expect(model.visible.map(\.deviceId) == ["AAAA"])
     #expect(model.deviceCounts == ["AAAA": 1])
-    #expect(model.shownDevices.isEmpty)   // a choice of a device that is gone would show nothing
+    #expect(model.shownDevices.isAll)   // a choice of a device that is gone would show nothing
     model.stop()
 }
 
@@ -363,12 +363,12 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     let model = makeStageModel(streamer)
     model.sync(devices: [phoneA, phoneB], focus: phoneA)
     try await waitUntil { model.totalCount == 3 }
-    model.shownDevices = ["AAAA"]
+    model.shownDevices.solo("AAAA")
     try await waitUntil { model.visible.count == 2 }
     #expect(Set(model.visible.map(\.message)) == ["a1", "a2"])
     #expect(model.isFiltering)
     #expect(model.deviceCounts["BBBB"] == 1)   // hidden lines are still kept and counted
-    model.shownDevices = []
+    model.shownDevices = DeviceSelection()
     try await waitUntil { model.visible.count == 3 }
     #expect(!model.isFiltering)
     model.stop()

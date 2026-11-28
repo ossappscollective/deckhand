@@ -43,13 +43,13 @@ public final class LogViewModel {
         }
     }
 
-    /// The devices whose lines show; empty is every device.
-    public var shownDevices: Set<String> = [] {
+    /// The devices whose lines show.
+    public var shownDevices = DeviceSelection() {
         didSet { if shownDevices != oldValue { scheduleRefilter() } }
     }
 
     /// Whether anything hides lines: a search, a level, an app or a device.
-    public var isFiltering: Bool { filter.isActive || !shownDevices.isEmpty }
+    public var isFiltering: Bool { filter.isActive || !shownDevices.isAll }
 
     public var isPaused = false {
         didSet {
@@ -220,7 +220,7 @@ public final class LogViewModel {
     /// A device that left the stage: its stream ends and so do its lines.
     private func drop(_ id: String) {
         closeStream(of: id)
-        shownDevices.remove(id)
+        shownDevices.forget(id)
         clear(device: id)
     }
 
@@ -336,7 +336,7 @@ public final class LogViewModel {
 
     /// Whether the filter and the choice of devices let a line through.
     private func shows(_ entry: LogEntry) -> Bool {
-        (shownDevices.isEmpty || shownDevices.contains(entry.deviceId)) && matcher.matches(entry)
+        shownDevices.shows(entry.deviceId) && matcher.matches(entry)
     }
 
     /// Whole lines, one per row, for copying or saving.
