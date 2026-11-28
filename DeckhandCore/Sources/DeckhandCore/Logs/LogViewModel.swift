@@ -175,6 +175,8 @@ public final class LogViewModel {
     }
 
     private func open(_ device: Device) {
+        // a device that runs again has a new log, and logcat starts with the last lines of the old one
+        if perDeviceCounts[device.id] != nil { clear(device: device.id) }
         let source: LogSource
         do {
             source = try LogSource.make(for: device, sdk: locateSDK())

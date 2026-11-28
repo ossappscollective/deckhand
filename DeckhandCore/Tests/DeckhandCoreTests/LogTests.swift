@@ -343,7 +343,7 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
 }
 
 @MainActor
-@Test func aDeviceThatStopsKeepsItsLinesAndStreamsAgainWhenItRuns() async throws {
+@Test func aDeviceThatStopsKeepsItsLinesAndStartsANewLogWhenItRuns() async throws {
     let streamer = ScriptedStreamer(["AAAA": ["from a"]])
     let model = makeStageModel(streamer)
     model.sync(devices: [phoneA], focus: phoneA)
@@ -353,7 +353,9 @@ private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
     #expect(model.state == .idle)
     model.sync(devices: [phoneA], focus: phoneA)
     try await waitUntil { streamer.opened.count == 2 }
+    try await Task.sleep(for: .milliseconds(100))
     #expect(streamer.opened == ["AAAA", "AAAA"])
+    #expect(model.visible.count == 1)   // the new log replaced the old one rather than repeating it
     model.stop()
 }
 
