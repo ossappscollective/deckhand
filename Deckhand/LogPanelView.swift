@@ -201,42 +201,35 @@ struct LogPanelView: View {
             }
             .frame(maxWidth: .infinity)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(model.visible) { entry in
-                            LogRow(entry: entry, layout: layout, leftOut: leftOut, device: tags[entry.deviceId],
-                                   isSelected: selection.contains(entry.id))
-                                .id(entry.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture { select(entry) }
-                                .contextMenu { contextMenu(for: entry) }
-                        }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.visible) { entry in
+                        LogRow(entry: entry, layout: layout, leftOut: leftOut, device: tags[entry.deviceId],
+                               isSelected: selection.contains(entry.id))
+                            .contentShape(Rectangle())
+                            .onTapGesture { select(entry) }
+                            .contextMenu { contextMenu(for: entry) }
                     }
-                    .padding(.vertical, 2)
                 }
-                // the native anchor keeps the end in view as lines arrive; scrolling up releases it and the view stays put
-                .onAppear {
-                    if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
-                .followsTail(proxy, last: model.visible.last?.id, isFollowing: $isAtBottom, jump: scrollRequest)
-                .focusable()
-                .focused($listFocused)
-                .focusEffectDisabled()
-                .onKeyPress(characters: CharacterSet(charactersIn: "a"), phases: .down) { press in
-                    guard press.modifiers.contains(.command) else { return .ignored }
-                    selection = Set(model.visible.map(\.id))
-                    return .handled
-                }
-                .onKeyPress(.escape) {
-                    guard !selection.isEmpty else { return .ignored }
-                    selection = []
-                    return .handled
-                }
-                .onCopyCommand {
-                    let text = model.text(of: selectedEntries)
-                    return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
-                }
+                .padding(.vertical, 2)
+            }
+            .followsTail(isFollowing: $isAtBottom, jump: scrollRequest)
+            .focusable()
+            .focused($listFocused)
+            .focusEffectDisabled()
+            .onKeyPress(characters: CharacterSet(charactersIn: "a"), phases: .down) { press in
+                guard press.modifiers.contains(.command) else { return .ignored }
+                selection = Set(model.visible.map(\.id))
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard !selection.isEmpty else { return .ignored }
+                selection = []
+                return .handled
+            }
+            .onCopyCommand {
+                let text = model.text(of: selectedEntries)
+                return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
             }
         }
     }

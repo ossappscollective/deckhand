@@ -1,74 +1,195 @@
+import AppKit
 import SwiftUI
 
 extension View {
-    /// Makes a list that grows at its end (a log, the requests) follow its newest row: it stays at the end while the user
-    /// is there, scrolling up lets go of it and reaching the end takes hold again. Bumping `jump` scrolls to the end and
-    /// follows again; `isFollowing` is for a button that shows it.
-    func followsTail<ID: Hashable>(_ proxy: ScrollViewProxy, last: ID?, isFollowing: Binding<Bool>, jump: Int) -> some View {
-        modifier(TailFollowing(proxy: proxy, last: last, isFollowing: isFollowing, jump: jump))
+    /// Makes a scroll view whose content grows at its end (a log, the requests) follow its newest row: it stays at the end
+    /// while the user is there, scrolling away lets go of it and coming back to the end takes hold again. Bumping `jump`
+    /// goes to the end and follows again; `isFollowing` is for a button that shows it.
+    ///
+    /// Apply it to the `ScrollView`. SwiftUI cannot tell the user scrolling from its own content moving, so this watches the
+    /// `NSScrollView` behind it: only a change of the scroll position that the content did not cause is the user's.
+    func followsTail(isFollowing: Binding<Bool>, jump: Int) -> some View {
+        background(TailFollower(isFollowing: isFollowing, jump: jump))
     }
 }
 
-/// Where the end of a list is, as far as following it is concerned.
-private struct ScrollEnd: Equatable {
-    /// How far the end of the content is below the bottom of the view.
-    var distance: CGFloat
-    var content: CGFloat
-    var container: CGFloat
-}
-
-private struct TailFollowing<ID: Hashable>: ViewModifier {
-    let proxy: ScrollViewProxy
-    let last: ID?
+private struct TailFollower: NSViewRepresentable {
     @Binding var isFollowing: Bool
     let jump: Int
 
-    @State private var phase: ScrollPhase = .idle
-    @State private var endIsVisible = true
-    @State private var task: Task<Void, Never>?
+    func makeCoordinator() -> TailFollowing { TailFollowing() }
 
-    func body(content: Content) -> some View {
-        content
-            // the native anchor keeps the end in view as rows arrive; scrolling up releases it and the view stays put
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .onScrollPhaseChange { old, new in
-                phase = new
-                // the user let go: where the list stopped is what they chose, whatever rows came in meanwhile
-                if new == .idle, old == .interacting || old == .decelerating { isFollowing = endIsVisible }
-            }
-            .onScrollGeometryChange(for: ScrollEnd.self) { geometry in
-                ScrollEnd(distance: geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height,
-                          content: geometry.contentSize.height, container: geometry.containerSize.height)
-            } action: { old, new in
-                endIsVisible = new.distance < 24
-                // a scroll, the user's or one of ours, says where the user is. Growing content or a resize only look like
-                // moving away from the end, so they change nothing unless the user is the one scrolling
-                let userIsScrolling = phase == .interacting || phase == .decelerating
-                if userIsScrolling || (old.content == new.content && old.container == new.container) {
-                    isFollowing = endIsVisible
-                }
-            }
-            .onChange(of: last) { _, last in
-                guard isFollowing, let last else { return }
-                // rows can arrive faster than they are drawn, so scroll once per pause
-                scroll(to: last, after: .milliseconds(60))
-            }
-            .onChange(of: jump) { _, _ in
-                isFollowing = true
-                guard let last else { return }
-                proxy.scrollTo(last, anchor: .bottom)
-                // rows that were not drawn yet only have an estimated height: the first jump can fall short of the end
-                scroll(to: last, after: .milliseconds(80))
-            }
+    func makeNSView(context: Context) -> NSView { context.coordinator.anchor }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.publish = { isFollowing = $0 }
+        context.coordinator.attach()
+        context.coordinator.jump(to: jump)
+    }
+}
+
+/// The state of one followed scroll view. All that is decided here is when to hold the end and when to let go.
+@MainActor
+final class TailFollowing {
+    /// A view of our own behind the scroll view: it only tells where the scroll view is, and when it is in a window.
+    let anchor = Anchor()
+    var publish: (Bool) -> Void = { _ in }
+
+    private(set) var isFollowing = true
+    private weak var scrollView: NSScrollView?
+    private var observers: [NSObjectProtocol] = []
+    private var isPinning = false
+    private var isLiveScrolling = false
+    /// Whether the user's last scroll left the view at the end: lines that came in during the gesture do not change that.
+    private var userIsAtEnd = true
+    private var lastExtent = Extent(content: 0, view: 0)
+    private var lastJump: Int?
+
+    /// How far from the end still counts as being at the end.
+    private static let slack: CGFloat = 8
+
+    init() {
+        anchor.onWindow = { [weak self] in self?.attach() }
     }
 
-    private func scroll(to id: ID, after delay: Duration) {
-        task?.cancel()
-        task = Task {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            proxy.scrollTo(id, anchor: .bottom)
+    isolated deinit { detach() }
+
+    final class Anchor: NSView {
+        var onWindow: () -> Void = {}
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // the scroll view next to it is laid out in the same pass
+            DispatchQueue.main.async { [onWindow] in onWindow() }
         }
+    }
+
+    // MARK: Finding the scroll view
+
+    func attach() {
+        guard anchor.window != nil else { return }
+        guard let found = findScrollView() else { return }
+        guard found !== scrollView else { return }
+        detach()
+        scrollView = found
+        guard let document = found.documentView else { return }
+        let clip = found.contentView
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        document.postsFrameChangedNotifications = true
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scrolled() }
+            },
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: document, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resized() }
+            },
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resized() }
+            },
+            center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: found, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isLiveScrolling = true }
+            },
+            center.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: found, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finishLiveScroll() }
+            },
+        ]
+        lastExtent = extent(of: found)
+        if isFollowing { pin() }
+    }
+
+    private func detach() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        scrollView = nil
+    }
+
+    /// The scroll view that is behind the anchor: the one with the anchor's own frame.
+    private func findScrollView() -> NSScrollView? {
+        guard let root = anchor.window?.contentView else { return nil }
+        let target = anchor.convert(anchor.bounds, to: nil)
+        var queue: [NSView] = [root]
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            if let scrollView = view as? NSScrollView, scrollView.convert(scrollView.bounds, to: nil).isClose(to: target) {
+                return scrollView
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    // MARK: Following
+
+    /// Goes to the end and follows again, when `jump` has changed since the last time.
+    func jump(to jump: Int) {
+        defer { lastJump = jump }
+        guard let lastJump, lastJump != jump else { return }
+        userIsAtEnd = true
+        set(true)
+        pin()
+    }
+
+    /// The scroll position changed. Unless the content did that (it grew, or the view was resized), the user did, and
+    /// where they stopped is what they want: the end follows, anywhere else does not.
+    private func scrolled() {
+        guard !isPinning, let scrollView else { return }
+        guard isLiveScrolling || extent(of: scrollView) == lastExtent else { return }
+        userIsAtEnd = distanceToEnd(of: scrollView) <= Self.slack
+        set(userIsAtEnd)
+    }
+
+    private func finishLiveScroll() {
+        isLiveScrolling = false
+        set(userIsAtEnd)
+        if isFollowing { pin() }
+    }
+
+    /// The content or the view changed size: following holds the end, unless the user is scrolling just now.
+    private func resized() {
+        guard let scrollView else { return }
+        lastExtent = extent(of: scrollView)
+        if isFollowing, !isLiveScrolling { pin() }
+    }
+
+    private func set(_ following: Bool) {
+        guard following != isFollowing else { return }
+        isFollowing = following
+        publish(following)
+    }
+
+    private func pin() {
+        guard let scrollView, let document = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        let end = document.isFlipped
+            ? max(document.frame.height - clip.bounds.height, 0)
+            : document.frame.minY
+        isPinning = true
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: end))
+        scrollView.reflectScrolledClipView(clip)
+        isPinning = false
+    }
+
+    private func distanceToEnd(of scrollView: NSScrollView) -> CGFloat {
+        guard let document = scrollView.documentView else { return 0 }
+        let clip = scrollView.contentView
+        return document.isFlipped ? document.frame.height - clip.bounds.maxY : clip.bounds.minY - document.frame.minY
+    }
+
+    /// What changes when the content or the view is resized, as opposed to scrolled.
+    private struct Extent: Equatable {
+        var content: CGFloat
+        var view: CGFloat
+    }
+
+    private func extent(of scrollView: NSScrollView) -> Extent {
+        Extent(content: scrollView.documentView?.frame.height ?? 0, view: scrollView.contentView.bounds.height)
+    }
+}
+
+private extension CGRect {
+    func isClose(to other: CGRect) -> Bool {
+        abs(minX - other.minX) < 2 && abs(minY - other.minY) < 2 && abs(width - other.width) < 2 && abs(height - other.height) < 2
     }
 }

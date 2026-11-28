@@ -340,21 +340,18 @@ struct NetworkPanelView: View {
             }
             .frame(maxWidth: .infinity)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.visible) { flow in
-                            FlowRow(flow: flow, layout: layout, leftOut: leftOut, device: model.deviceId(of: flow).flatMap { tags[$0] },
-                                    isSelected: model.selectedFlowId == flow.id)
-                                .id(flow.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture { model.selectedFlowId = flow.id }
-                                .contextMenu { FlowActions(flow: flow, model: model) }
-                        }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.visible) { flow in
+                        FlowRow(flow: flow, layout: layout, leftOut: leftOut, device: model.deviceId(of: flow).flatMap { tags[$0] },
+                                isSelected: model.selectedFlowId == flow.id)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.selectedFlowId = flow.id }
+                            .contextMenu { FlowActions(flow: flow, model: model) }
                     }
                 }
-                .followsTail(proxy, last: model.visible.last?.id, isFollowing: $isAtBottom, jump: scrollRequest)
             }
+            .followsTail(isFollowing: $isAtBottom, jump: scrollRequest)
         }
     }
 }
