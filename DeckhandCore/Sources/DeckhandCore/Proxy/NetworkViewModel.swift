@@ -37,9 +37,14 @@ public final class NetworkViewModel {
         }
     }
 
-    /// Show only what the selected device sent (simulators; Android is told apart by its adb connection).
+    /// Show only what the devices on the stage sent.
     public var limitsToDevice = true {
         didSet { if limitsToDevice != oldValue { refilterNow() } }
+    }
+
+    /// Which of the devices on the stage show.
+    public var shownDevices = DeviceSelection() {
+        didSet { if shownDevices != oldValue { refilterNow() } }
     }
 
     /// The port in use while capturing.
@@ -61,8 +66,10 @@ public final class NetworkViewModel {
     @ObservationIgnored private var seenRunning: Set<String> = []
     /// Devices whose capturing was started by Deckhand to slow them down: it ends when they are set back to full speed.
     @ObservationIgnored private var startedForSlowdown: Set<String> = []
-    /// What the proxy applies: one setting for every device it inspects.
-    private var proxyConditions = NetworkConditions.online
+    /// What the proxy applies to each device it inspects.
+    private var proxyConditions: [String: NetworkConditions] = [:]
+    /// The devices in the window; what they sent is what shows.
+    @ObservationIgnored private var stageIds: Set<String> = []
     /// What was set on each Android emulator itself.
     private var emulatorConditions: [String: NetworkConditions] = [:]
     @ObservationIgnored private var savedFilters: [String: HTTPFilter] = [:]
@@ -166,7 +173,6 @@ public final class NetworkViewModel {
             let server = ProxyServer(authority: authority, options: options) { [weak self] flow in
                 Task { @MainActor in self?.receive(flow) }
             }
-            server.conditions = proxyConditions
             try server.start()
             return server
         }
@@ -182,7 +188,7 @@ public final class NetworkViewModel {
         captured = [:]
         startedForSlowdown = []
         // the proxy is what slows simulators and phones down: without it there is nothing to apply, nor on its next start
-        proxyConditions = .online
+        proxyConditions = [:]
         defer { refreshConditions() }
         server?.stop()
         server = nil
@@ -205,6 +211,7 @@ public final class NetworkViewModel {
         guard captured[device.id] != nil else { return }
         captured[device.id] = nil
         startedForSlowdown.remove(device.id)
+        proxyConditions[device.id] = nil
         guard !captured.isEmpty else { await stop(); return }
         defer { refreshConditions() }
         if let authority {
@@ -214,6 +221,7 @@ public final class NetworkViewModel {
                 if let configured = configuredAndroid.removeValue(forKey: device.id) {
                     try? await setup.disableAndroidProxy(on: configured, port: port)
                 }
+                server?.closePort(forDevice: device.id)
             }
         }
         // the Mac's proxy setting is only for simulators
@@ -247,7 +255,7 @@ public final class NetworkViewModel {
     public func conditions(for device: Device) -> NetworkConditions {
         if slowsEmulator(device) { return emulatorConditions[device.id] ?? .online }
         // the proxy slows down the devices it captures, and no others
-        return isCapturing(device) ? proxyConditions : .online
+        return isCapturing(device) ? proxyConditions[device.id] ?? .online : .online
     }
 
     private func refreshConditions() {
@@ -270,12 +278,22 @@ public final class NetworkViewModel {
             if new.isLimited, !isCapturing(device) {
                 guard await startForSlowdown(device) else { return }
             }
-            proxyConditions = new
-            server?.conditions = new
+            proxyConditions[device.id] = new
+            applyToProxy(new, for: device)
             // capturing that only the slowdown asked for ends with it
             if !new.isLimited, startedForSlowdown.remove(device.id) != nil { await stopCapture(device) }
         }
         if device.id == self.device?.id { refreshConditions() }
+    }
+
+    /// Gives the proxy a device's conditions. A phone is not told apart by a device id (only by its address), so what it
+    /// gets is the proxy's general setting.
+    private func applyToProxy(_ conditions: NetworkConditions, for device: Device) {
+        if device.platform == .ios, device.isPhysical {
+            server?.conditions = conditions
+        } else {
+            server?.setConditions(conditions, forDevice: device.id)
+        }
     }
 
     /// Starts capturing `device` because it is to be slowed down, and says so. False when it could not be started.
@@ -335,10 +353,17 @@ public final class NetworkViewModel {
         guard let authority else { return }
         if let device {
             guard device.platform == .android else { return }
-            await makeSetup(authority).attachHelpers(port: port, serial: device.serial)
+            await makeSetup(authority).attachHelpers(port: portFor(device), serial: device.serial)
         } else {
             await makeSetup(authority).attachHelpers(port: port)
         }
+    }
+
+    /// The port a device is pointed at. Android devices reach the proxy through adb, where they all look alike, so each has
+    /// a port of its own, and what comes through it is that device's. The others use the proxy's port.
+    private func portFor(_ device: Device) -> Int {
+        guard device.platform == .android, let server else { return port }
+        return (try? server.openPort(forDevice: device.id)) ?? port
     }
 
     private func makeSetup(_ authority: CertificateAuthority) -> DeviceProxySetup {
@@ -380,14 +405,24 @@ public final class NetworkViewModel {
 
     // MARK: Device
 
+    /// Shows `device` alone: a stage of one.
     public func select(_ device: Device) async {
-        if self.device?.id != device.id {
-            self.device = nil
-            filter = savedFilters[device.id] ?? HTTPFilter()
+        await setStage([device], focus: device)
+    }
+
+    /// Tells the model which devices are in the window and which has the focus. The setup state and the filter are the
+    /// focused device's; what shows is what the devices on the stage sent.
+    public func setStage(_ devices: [Device], focus: Device?) async {
+        stageIds = Set(devices.map(\.id))
+        for id in shownDevices.only where !stageIds.contains(id) { shownDevices.forget(id) }
+        guard let focus else { refilterNow(); return }
+        if device?.id != focus.id {
+            device = nil
+            filter = savedFilters[focus.id] ?? HTTPFilter()
         }
-        self.device = device
-        if device.state == .running { seenRunning.insert(device.id) }
-        conditions = self.conditions(for: device)
+        device = focus
+        if focus.state == .running { seenRunning.insert(focus.id) }
+        conditions = self.conditions(for: focus)
         setupMessage = nil
         await refreshDeviceState()
         refilterNow()
@@ -436,7 +471,7 @@ public final class NetworkViewModel {
                 setupMessage = ErrorMessage.friendly(error)
             }
             if device.platform == .android {
-                try await setup.enableAndroidProxy(on: device, port: port)
+                try await setup.enableAndroidProxy(on: device, port: portFor(device))
                 // only devices on the global proxy setting need undoing when capturing stops; the helper does it itself
                 if helperAPK() == nil { configuredAndroid[device.id] = device }
             } else if !isRoutingMac {
@@ -588,7 +623,7 @@ public final class NetworkViewModel {
         let isDevice: (HTTPFlow) -> Bool
         switch (device.platform, device.isPhysical) {
         case (.ios, true): isDevice = { $0.client.remoteAddress != nil }
-        case (.android, _): isDevice = { $0.client.app == "Android (adb)" || $0.client.app == "Android emulator" }
+        case (.android, _): isDevice = { $0.client.deviceId == device.id }
         default: return (false, false)
         }
         let mine = flows.filter(isDevice)
@@ -602,17 +637,27 @@ public final class NetworkViewModel {
         return state
     }
 
+    /// The device a request came from: the one its port or its process says, or the one phone being captured. Nil when
+    /// that cannot be told (a phone among several, a program on this Mac).
+    public func deviceId(of flow: HTTPFlow) -> String? {
+        if let id = flow.client.deviceId { return id }
+        guard flow.client.remoteAddress != nil else { return nil }
+        let phones = captured.values.filter { $0.platform == .ios && $0.isPhysical }
+        return phones.count == 1 ? phones.first?.id : nil
+    }
+
     private func matches(_ flow: HTTPFlow) -> Bool {
-        if limitsToDevice, let device, device.platform == .ios, device.isPhysical {
-            guard flow.client.remoteAddress != nil else { return false }
-        }
-        if limitsToDevice, let device, device.platform == .ios, !device.isPhysical {
-            guard flow.client.deviceId == device.id else { return false }
-        }
-        if limitsToDevice, let device, device.platform == .android {
-            guard flow.client.app == "Android (adb)" || flow.client.app == "Android emulator" else { return false }
+        if let owner = deviceId(of: flow) {
+            guard shownDevices.shows(owner), !limitsToDevice || stageIds.contains(owner) else { return false }
+        } else if limitsToDevice {
+            // a phone among several cannot be told from the others: it shows while any phone is on the stage
+            guard flow.client.remoteAddress != nil, shownDevices.isAll, hasPhoneOnStage else { return false }
         }
         return matcher.matches(flow)
+    }
+
+    private var hasPhoneOnStage: Bool {
+        captured.values.contains { $0.platform == .ios && $0.isPhysical && stageIds.contains($0.id) }
     }
 
     private func scheduleRefilter() {

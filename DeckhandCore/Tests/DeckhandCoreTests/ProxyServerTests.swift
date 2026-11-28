@@ -874,3 +874,57 @@ private func seconds(_ work: () async throws -> Void) async rethrows -> TimeInte
     proxy.setConditions(.online, forDevice: "new")
     #expect(!proxy.conditions(forDevice: "new").offline)
 }
+
+// MARK: Several devices
+
+@MainActor
+@Test func eachDeviceHasItsOwnSlowdown() async throws {
+    let runner = MockShellRunner()
+    let backup = NSTemporaryDirectory() + "deckhand-test-\(UUID().uuidString).json"
+    let model = NetworkViewModel(runner: runner, systemProxy: SystemProxy(runner: runner, backupPath: backup),
+                                 makeAuthority: { try makeAuthority() }, locateSDK: { nil })
+    let a = Device(id: "a", name: "A", platform: .ios, osVersion: "26", state: .running)
+    let b = Device(id: "b", name: "B", platform: .ios, osVersion: "26", state: .running)
+    let threeG = NetworkConditions.presets.first { $0.name == "3G" }!
+    let edge = NetworkConditions.presets.first { $0.name == "Edge" }!
+    await model.start(routeMac: false, for: b)
+    await model.setConditions(threeG, for: a)
+    #expect(model.conditions(for: a) == threeG)
+    #expect(model.conditions(for: b) == .online)   // the other one did not follow
+    await model.setConditions(edge, for: b)
+    #expect(model.conditions(for: a) == threeG && model.conditions(for: b) == edge)
+    // lifting one ends the capturing the slowdown started for it, and only for it
+    await model.setConditions(.online, for: a)
+    #expect(!model.isCapturing(a) && model.isCapturing(b))
+    #expect(model.conditions(for: b) == edge)
+    await model.stop()
+}
+
+@MainActor
+@Test func anAndroidDeviceIsPointedAtAPortOfItsOwn() async throws {
+    let runner = MockShellRunner()
+    let adb = "/sdk/platform-tools/adb"
+    runner.responses["\(adb) devices"] = .success("List of devices attached\nemulator-5554\tdevice\nemulator-5556\tdevice\n")
+    for serial in ["emulator-5554", "emulator-5556"] {
+        runner.responses["\(adb) -s \(serial) shell pm path \(DeviceProxySetup.helperPackage)"] = .success("package:/data/app/helper.apk")
+    }
+    let backup = NSTemporaryDirectory() + "deckhand-test-\(UUID().uuidString).json"
+    let model = NetworkViewModel(runner: runner, systemProxy: SystemProxy(runner: runner, backupPath: backup),
+                                 makeAuthority: { try makeAuthority() }, helperAPK: { "/helper.apk" },
+                                 locateSDK: { AndroidSDK(root: "/sdk") })
+    let first = Device(id: "A", name: "A", platform: .android, osVersion: "API 36", state: .running, serial: "emulator-5554")
+    let second = Device(id: "B", name: "B", platform: .android, osVersion: "API 36", state: .running, serial: "emulator-5556")
+    await model.start(routeMac: false, for: first)
+    await model.start(routeMac: false, for: second)
+    func reverse(_ serial: String) -> Int? {
+        runner.commands.compactMap { command -> Int? in
+            guard command.contains("-s \(serial) reverse tcp:\(DeviceProxySetup.devicePort) tcp:") else { return nil }
+            return Int(command.components(separatedBy: "tcp:").last ?? "")
+        }.last
+    }
+    let a = try #require(reverse("emulator-5554"))
+    let b = try #require(reverse("emulator-5556"))
+    #expect(a != b)
+    #expect(a != model.port && b != model.port)
+    await model.stop()
+}

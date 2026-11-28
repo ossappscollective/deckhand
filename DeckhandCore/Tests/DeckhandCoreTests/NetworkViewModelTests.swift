@@ -148,3 +148,67 @@ private let simulator = Device(id: "SIM", name: "iPhone", platform: .ios, osVers
     #expect(layout.visible.first == .time)
     #expect(try #require(HTTPColumnLayout(json: layout.json)) == layout)
 }
+
+// MARK: Several devices
+
+private let tablet = Device(id: "TAB", name: "iPad", platform: .ios, osVersion: "iOS", state: .running)
+private let emulator = Device(id: "Pixel", name: "Pixel", platform: .android, osVersion: "API 36", state: .running, serial: "emulator-5554")
+
+@MainActor
+@Test func theRequestsOfEveryDeviceOnTheStageShowTogether() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.receive(flow(3, device: "ELSEWHERE"))
+    model.flushPending()
+    #expect(model.visible.map(\.id) == [1, 2])   // what a device off the stage sent does not
+    #expect(model.deviceId(of: model.visible[1]) == "TAB")
+}
+
+@MainActor
+@Test func aDeviceCanBeShownAloneAndComesBackWhenAllAreChosen() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.flushPending()
+    model.shownDevices.solo("TAB")
+    #expect(model.visible.map(\.id) == [2])
+    model.shownDevices.solo("TAB")
+    #expect(model.visible.map(\.id) == [1, 2])
+}
+
+@MainActor
+@Test func aDeviceThatLeavesTheStageIsNotWhatIsChosenAnyMore() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.flushPending()
+    model.shownDevices.solo("TAB")
+    await model.setStage([simulator], focus: simulator)
+    #expect(model.shownDevices.isAll)
+    #expect(model.visible.map(\.id) == [1])
+}
+
+@MainActor
+@Test func androidRequestsAreToldApartByTheirDeviceNotByTheirToolchain() async {
+    let model = makeModel()
+    await model.setStage([emulator], focus: emulator)
+    model.receive(flow(1, app: "Android (adb)", device: "Pixel"))
+    model.receive(flow(2, app: "Android (adb)", device: "OtherPixel"))
+    model.flushPending()
+    #expect(model.visible.map(\.id) == [1])
+}
+
+@MainActor
+@Test func theFocusedDeviceKeepsItsFilterWhileAnotherDeviceIsAdded() async {
+    let model = makeModel()
+    await model.setStage([simulator], focus: simulator)
+    model.filter = HTTPFilter(query: "mine")
+    await model.setStage([simulator, tablet], focus: simulator)
+    #expect(model.filter.query == "mine")
+    await model.setStage([simulator, tablet], focus: tablet)
+    #expect(model.filter == HTTPFilter())
+}
