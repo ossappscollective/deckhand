@@ -4,12 +4,17 @@ import SwiftUI
 
 struct MirrorView: NSViewRepresentable {
     let controller: MirrorController
+    /// Whether this is the pane that has the keyboard when several devices share the window.
+    var isFocused = true
+    /// A click in the picture: the pane takes the focus.
+    var onActivate: () -> Void = {}
 
     func makeNSView(context: Context) -> MirrorHostView {
         let view = MirrorHostView(displayLayer: controller.displayLayer)
         controller.rotationAnimator = { [weak view] clockwise, rotation in view?.animateRotation(clockwise: clockwise, contentRotation: rotation) }
         view.onPointer = { phase, point in controller.pointer(phase, at: point) }
         view.onKey = { event in controller.handleKey(event) }
+        view.onActivate = onActivate
         return view
     }
 
@@ -17,7 +22,9 @@ struct MirrorView: NSViewRepresentable {
         view.contentRotation = controller.contentRotation
         view.frameSize = controller.displaySize
         view.acceptsInput = controller.supportsInput
-        if controller.state == .live, controller.supportsInput { view.takeFocusIfUnclaimed() }
+        view.onActivate = onActivate
+        view.isActivePane = isFocused
+        if controller.state == .live, controller.supportsInput, isFocused { view.takeFocusIfUnclaimed() }
         view.show(controller.content)
     }
 }
@@ -27,6 +34,14 @@ final class MirrorHostView: NSView {
     var onKey: ((NSEvent) -> Bool)?
     var frameSize: CGSize? { didSet { needsLayout = true } }
     var acceptsInput = false
+    var onActivate: (() -> Void)?
+    /// Whether this pane has the focus of the stage. It takes the keyboard when it gets it, and gives it up when it loses it.
+    var isActivePane = true {
+        didSet {
+            guard isActivePane != oldValue else { return }
+            if isActivePane { claimFocus() } else { didClaimFocus = false }
+        }
+    }
     /// How much the video is turned to be upright (a simulator held in landscape), counterclockwise in radians.
     var contentRotation: CGFloat = 0 { didSet { if contentRotation != oldValue { needsLayout = true } } }
 
@@ -128,7 +143,12 @@ final class MirrorHostView: NSView {
     private var didClaimFocus = false
 
     func takeFocusIfUnclaimed() {
-        guard !didClaimFocus, let window, !(window.firstResponder is NSTextView) else { return }
+        guard !didClaimFocus else { return }
+        claimFocus()
+    }
+
+    private func claimFocus() {
+        guard let window, !(window.firstResponder is NSTextView) else { return }
         didClaimFocus = true
         window.makeFirstResponder(self)
     }
@@ -138,6 +158,7 @@ final class MirrorHostView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        onActivate?()
         window?.makeFirstResponder(self)
         guard acceptsInput, let point = normalizedPoint(for: event, clamped: false) else { return }
         pressed = true

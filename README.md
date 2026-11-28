@@ -36,7 +36,7 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 
 ## Highlights
 
-- **Mirror and control.** The live screen of any simulator, emulator or phone, with touch, keyboard, clipboard sync, drag and drop installs, and an animated rotation. The mirror and the tools share the window like Xcode's Device Hub.
+- **Mirror and control.** The live screen of any simulator, emulator or phone, with touch, keyboard, clipboard sync, drag and drop installs, and an animated rotation. The mirror and the tools share the window like Xcode's Device Hub, and up to four devices can share it too, side by side or in a grid.
 - **Network inspector.** Capture the HTTP and HTTPS requests of a simulator, an Android device or an iPhone, in the spirit of Proxyman and HTTP Toolkit: search, filters, headers, bodies, timing, copy as cURL. A small Android helper app (a VPN) points the device at the proxy by itself, and Deckhand puts the certificate where apps trust it.
 - **Slow networks.** Wi-Fi, LTE, 3G, Edge, a very bad network or no connection, from the Network Link Conditioner presets or your own numbers.
 - **Logs.** `logcat` and `log stream` with search, levels, per-app filters and columns you can arrange.
