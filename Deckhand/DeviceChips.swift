@@ -15,7 +15,6 @@ struct PanelDevice: Identifiable {
 struct DeviceChips<Accessory: View>: View {
     let devices: [PanelDevice]
     @Binding var selection: DeviceSelection
-    var counts: [String: Int] = [:]
     @ViewBuilder var accessory: (PanelDevice) -> Accessory
 
     var body: some View {
@@ -31,7 +30,6 @@ struct DeviceChips<Accessory: View>: View {
         return HStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 3).fill(entry.tint).frame(width: 9, height: 9)
             Text(entry.device.name).font(.system(size: 11)).lineLimit(1)
-            if let count = counts[entry.id] { Text("\(count)").font(.system(size: 10)).foregroundStyle(.tertiary) }
             accessory(entry)
         }
         .padding(.leading, 6)
@@ -55,7 +53,7 @@ struct DeviceChips<Accessory: View>: View {
 }
 
 extension DeviceChips where Accessory == EmptyView {
-    init(devices: [PanelDevice], selection: Binding<DeviceSelection>, counts: [String: Int] = [:]) {
-        self.init(devices: devices, selection: selection, counts: counts, accessory: { _ in EmptyView() })
+    init(devices: [PanelDevice], selection: Binding<DeviceSelection>) {
+        self.init(devices: devices, selection: selection, accessory: { _ in EmptyView() })
     }
 }

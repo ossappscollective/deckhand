@@ -30,7 +30,7 @@ struct LogPanelView: View {
             header
             Divider()
             if showsDevices {
-                DeviceChips(devices: stage, selection: $model.shownDevices, counts: model.deviceCounts)
+                DeviceChips(devices: stage, selection: $model.shownDevices)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                 Divider()
