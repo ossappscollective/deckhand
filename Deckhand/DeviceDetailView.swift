@@ -84,7 +84,7 @@ struct DeviceManageContent: View {
                 }
                 .padding(10)
             }
-            if let message = tools.message { messageBar(message) }
+            if let message = tools.message(for: device) { messageBar(message) }
         }
         .onAppear { tools.reset() }
         .onChange(of: device.id) { _, _ in
@@ -140,7 +140,7 @@ struct DeviceManageContent: View {
                 }
             }
         }
-        .disabled(!usable || tools.isWorking)
+        .disabled(!usable || tools.isWorking(on: device))
         .opacity(usable ? 1 : 0.5)
     }
 

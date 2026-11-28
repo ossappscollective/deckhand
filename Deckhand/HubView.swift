@@ -283,11 +283,11 @@ struct HubView: View {
                     logs.stop()
                 }
             }
-            .overlay(alignment: .bottom) { toast(showsAlways: !(showInspector || !showMirror)) }
+            .overlay(alignment: .bottom) { toast(for: device, showsAlways: !(showInspector || !showMirror)) }
             .overlay(alignment: .topTrailing) {
                 // over the mirror the activity has a card of its own
-                if tools.isWorking, !(showMirror && tools.activity?.deviceId == device.id) {
-                    ActivityPill(activity: tools.activity)
+                if tools.isWorking(on: device), !(showMirror && tools.activity(for: device) != nil) {
+                    ActivityPill(activity: tools.activity(for: device))
                 }
             }
             .overlay {
@@ -311,8 +311,8 @@ struct HubView: View {
 
     /// Result of the last action, for when the tools panel that normally shows it is hidden.
     @ViewBuilder
-    private func toast(showsAlways: Bool) -> some View {
-        if showsAlways, let message = tools.message {
+    private func toast(for device: Device, showsAlways: Bool) -> some View {
+        if showsAlways, let message = tools.message(for: device) {
             HStack(spacing: 8) {
                 Text(message.text)
                     .font(.system(size: 11))
@@ -326,7 +326,7 @@ struct HubView: View {
                 .padding(.bottom, 52)
                 .task(id: message) {
                     try? await Task.sleep(for: .seconds(message.missingTool != nil ? 30 : message.isError ? 8 : 4))
-                    if tools.message == message { tools.dismissMessage() }
+                    if tools.message(for: device) == message { tools.dismissMessage(for: device) }
                 }
         }
     }
@@ -593,9 +593,9 @@ private struct MirrorPane: View {
     private var overlay: some View {
         ZStack {
             state
-            if let activity = tools.activity, activity.deviceId == device.id { ActivityCard(activity: activity) }
+            if let activity = tools.activity(for: device) { ActivityCard(activity: activity) }
         }
-        .animation(.easeOut(duration: 0.2), value: tools.activity)
+        .animation(.easeOut(duration: 0.2), value: tools.activity(for: device))
     }
 
     /// What is being done to the device that takes the picture away: the mirror ends or restarts with it.
@@ -840,15 +840,15 @@ private struct InstallRequestSheet: View {
                     ForEach(targets) { Text("\($0.name) · \($0.osVersion)").tag(Optional($0.id)) }
                 }
             }
-            if let message = tools.message, started {
+            if let target = selectedTarget, let message = tools.message(for: target), started {
                 Text(message.text).font(.system(size: 11)).foregroundStyle(message.isError ? Color.red : Color.green)
             }
             HStack {
                 Spacer()
-                Button(started && !tools.isWorking ? "Done" : "Cancel", action: onClose)
+                Button(started && !installing ? "Done" : "Cancel", action: onClose)
                 Button("Download & Install", action: install)
                     .buttonStyle(.borderedProminent)
-                    .disabled(tools.isWorking || selectedTarget == nil)
+                    .disabled(installing || selectedTarget == nil)
             }
         }
         .padding(20)
@@ -859,6 +859,8 @@ private struct InstallRequestSheet: View {
     private var selectedTarget: Device? {
         targets.first { $0.id == targetId } ?? targets.first
     }
+
+    private var installing: Bool { selectedTarget.map { tools.isWorking(on: $0) } ?? false }
 
     private func install() {
         guard let device = selectedTarget else { return }

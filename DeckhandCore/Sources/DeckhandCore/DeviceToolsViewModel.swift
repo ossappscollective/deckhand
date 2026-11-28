@@ -26,7 +26,6 @@ public final class DeviceToolsViewModel {
     public private(set) var apps: [InstalledApp] = []
     public private(set) var appsState: AppsState = .idle
     public private(set) var appsError: String?
-    public private(set) var isWorking = false
     /// What a long action is doing and on which device, for a progress shown over the device.
     public struct Activity: Equatable, Sendable {
         public var deviceId: String
@@ -35,8 +34,14 @@ public final class DeviceToolsViewModel {
         /// Finished share of several steps; nil when there is only one and its length is not known.
         public var fraction: Double?
     }
-    public private(set) var activity: Activity?
+    /// The progress of each device that has one, by device id.
+    public private(set) var activities: [String: Activity] = [:]
+    /// The result of the last action on each device, by device id.
+    public private(set) var messages: [String: Message] = [:]
+    /// The latest result of any device, or of an action on several.
     public private(set) var message: Message?
+    /// How many actions are running on each device.
+    private var working: [String: Int] = [:]
     /// Called after a device was rotated, so a mirror that does not follow the rotation by itself can restart.
     public var didRotate: ((Device, _ clockwise: Bool) -> Void)?
     /// Called with the file of a screenshot taken by `screenshotToCorner`, in place of showing it in the Finder.
@@ -71,17 +76,49 @@ public final class DeviceToolsViewModel {
         recordings[device.id] != nil
     }
 
+    /// Whether anything is running on any device.
+    public var isWorking: Bool { !working.isEmpty }
+
+    public func isWorking(on device: Device) -> Bool { working[device.id] != nil }
+
+    public func activity(for device: Device) -> Activity? { activities[device.id] }
+
+    /// What the last action on `device` said, while it is still worth showing.
+    public func message(for device: Device) -> Message? { messages[device.id] }
+
+    private func begin(on device: Device) {
+        working[device.id, default: 0] += 1
+        messages[device.id] = nil
+        message = nil
+    }
+
+    private func end(on device: Device) {
+        working[device.id] = (working[device.id] ?? 1) > 1 ? (working[device.id] ?? 1) - 1 : nil
+        if working[device.id] == nil { activities[device.id] = nil }
+    }
+
+    private func say(_ result: Message, on device: Device) {
+        messages[device.id] = result
+        message = result
+    }
+
     /// Forget everything fetched for the previously inspected device.
     public func reset() {
         apps = []
         appsState = .idle
         appsError = nil
         message = nil
+        messages = [:]
         includeSystemApps = false
     }
 
     public func dismissMessage() {
         message = nil
+        messages = [:]
+    }
+
+    public func dismissMessage(for device: Device) {
+        if let shown = messages.removeValue(forKey: device.id), shown == message { message = nil }
     }
 
     /// Fetches installed apps. Called only when the user opens the Apps section.
@@ -100,30 +137,67 @@ public final class DeviceToolsViewModel {
 
     public func perform(_ tool: DeviceTool, on device: Device) async {
         guard tool.isSupported(for: device) else {
-            message = Message(text: "Not available for \(device.platform == .ios ? "iOS" : "Android")", isError: true)
+            say(Message(text: "Not available for \(device.platform == .ios ? "iOS" : "Android")", isError: true), on: device)
             return
         }
-        isWorking = true
-        message = nil
-        activity = tool.activityTitle.map { Activity(deviceId: device.id, title: $0, detail: device.name, fraction: nil) }
-        defer { activity = nil }
+        begin(on: device)
+        defer { end(on: device) }
+        if let title = tool.activityTitle { activities[device.id] = Activity(deviceId: device.id, title: title, detail: device.name, fraction: nil) }
         do {
-            message = try await run(tool, on: device).map { Message(text: $0, isError: false) }
+            if let text = try await run(tool, on: device) { say(Message(text: text, isError: false), on: device) }
             if shouldReloadApps(after: tool) { await loadApps(for: device) }
         } catch {
-            message = Self.failure(error)
+            say(Self.failure(error), on: device)
         }
-        isWorking = false
+    }
+
+    /// Does the same to several devices at once. Each runs on its own, so one that fails does not stop the others;
+    /// the result is one message for the group, which names what failed and what was skipped.
+    public func perform(_ tool: DeviceTool, on devices: [Device]) async {
+        guard devices.count > 1 else {
+            if let device = devices.first { await perform(tool, on: device) }
+            return
+        }
+        let capable = devices.filter { tool.isSupported(for: $0) }
+        let skipped = devices.filter { !tool.isSupported(for: $0) }
+        guard !capable.isEmpty else {
+            message = Message(text: "Not available for \(Self.names(skipped))", isError: true)
+            return
+        }
+        // tasks started here stay on the main actor, and run side by side while their commands wait
+        let running = capable.map { device in Task { await perform(tool, on: device) } }
+        for task in running { await task.value }
+        message = Self.summary(of: capable.map { ($0, messages[$0.id]) }, skipped: skipped)
+    }
+
+    private static func names(_ devices: [Device]) -> String { devices.map(\.name).joined(separator: ", ") }
+
+    /// One message for what several devices said: the same text with the number of devices when they all agree and
+    /// succeeded, otherwise how many worked and why the others did not.
+    static func summary(of results: [(device: Device, message: Message?)], skipped: [Device]) -> Message {
+        let failed = results.filter { $0.message?.isError == true }
+        let skippedNote = skipped.isEmpty ? "" : " · skipped \(names(skipped))"
+        guard failed.isEmpty else {
+            let first = failed[0]
+            let more = failed.count > 1 ? " (+\(failed.count - 1) more)" : ""
+            let reason = first.message?.text ?? "failed"
+            return Message(text: "\(results.count - failed.count) of \(results.count) · \(first.device.name): \(reason)\(more)\(skippedNote)",
+                           isError: true, missingTool: first.message?.missingTool)
+        }
+        let texts = Set(results.compactMap { $0.message?.text })
+        if texts.count == 1, results.allSatisfy({ $0.message != nil }), let text = texts.first {
+            return Message(text: "\(text) · \(results.count) devices\(skippedNote)", isError: false)
+        }
+        return Message(text: "Done on \(results.count) devices\(skippedNote)", isError: false)
     }
 
     /// Handles files dropped on a device: installs apps, adds media, copies everything else.
     public func drop(_ paths: [String], on device: Device) async {
         guard !paths.isEmpty else { return }
-        isWorking = true
-        message = nil
+        begin(on: device)
+        defer { end(on: device) }
         var done = 0
         var failures: [String] = []
-        defer { activity = nil }
         for (index, path) in paths.enumerated() {
             let name = (path as NSString).lastPathComponent
             let tool: DeviceTool
@@ -137,9 +211,9 @@ public final class DeviceToolsViewModel {
                 continue
             }
             let several = paths.count > 1
-            activity = Activity(deviceId: device.id, title: tool.activityTitle ?? "Copying \(name)",
-                                detail: several ? "\(device.name) · file \(index + 1) of \(paths.count)" : device.name,
-                                fraction: several ? Double(index) / Double(paths.count) : nil)
+            activities[device.id] = Activity(deviceId: device.id, title: tool.activityTitle ?? "Copying \(name)",
+                                             detail: several ? "\(device.name) · file \(index + 1) of \(paths.count)" : device.name,
+                                             fraction: several ? Double(index) / Double(paths.count) : nil)
             do {
                 _ = try await run(tool, on: device)
                 done += 1
@@ -149,11 +223,10 @@ public final class DeviceToolsViewModel {
         }
         if appsState == .loaded, done > 0 { await loadApps(for: device) }
         if let failure = failures.first {
-            message = Message(text: failures.count > 1 ? "\(failure) (+\(failures.count - 1) more)" : failure, isError: true)
+            say(Message(text: failures.count > 1 ? "\(failure) (+\(failures.count - 1) more)" : failure, isError: true), on: device)
         } else {
-            message = Message(text: done == 1 ? "Dropped 1 file" : "Dropped \(done) files", isError: false)
+            say(Message(text: done == 1 ? "Dropped 1 file" : "Dropped \(done) files", isError: false), on: device)
         }
-        isWorking = false
     }
 
     private func shouldReloadApps(after tool: DeviceTool) -> Bool {
