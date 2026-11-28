@@ -16,9 +16,6 @@ struct LogPanelView: View {
     @AppStorage("logColumnLayout") private var layoutJSON = ""
     /// Following the newest line. Scrolling up with the trackpad or wheel turns it off, reaching the end turns it on.
     @State private var isAtBottom = true
-    @State private var endIsVisible = true
-    @State private var scrollPhase: ScrollPhase = .idle
-    @State private var followTask: Task<Void, Never>?
     @State private var selection: Set<Int> = []
     @State private var selectionAnchor: Int?
     @State private var scrollRequest = 0
@@ -224,30 +221,7 @@ struct LogPanelView: View {
                 .onAppear {
                     if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
                 }
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .onScrollPhaseChange { _, phase in scrollPhase = phase }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 24
-                } action: { _, atEnd in
-                    endIsVisible = atEnd
-                    // only the user's own scrolling changes following: growing content briefly looks like "not at the end"
-                    if scrollPhase == .interacting || scrollPhase == .decelerating { isAtBottom = atEnd }
-                }
-                .onChange(of: model.visible.last?.id) { _, last in
-                    guard isAtBottom, let last else { return }
-                    followTask?.cancel()
-                    // lines can arrive faster than they are drawn, so scroll once per pause
-                    followTask = Task {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(last, anchor: .bottom)
-                    }
-                }
-                .onChange(of: scrollRequest) { _, _ in
-                    isAtBottom = true
-                    if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
+                .followsTail(proxy, last: model.visible.last?.id, isFollowing: $isAtBottom, jump: scrollRequest)
                 .focusable()
                 .focused($listFocused)
                 .focusEffectDisabled()

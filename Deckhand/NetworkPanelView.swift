@@ -19,9 +19,7 @@ struct NetworkPanelView: View {
     @State private var dismissedTrust: Set<String> = []
     @State private var showCustomConditions = false
     @State private var isAtBottom = true
-    @State private var scrollPhase: ScrollPhase = .idle
     @State private var scrollRequest = 0
-    @State private var followTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var model = model
@@ -353,27 +351,7 @@ struct NetworkPanelView: View {
                         }
                     }
                 }
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .onScrollPhaseChange { _, phase in scrollPhase = phase }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 24
-                } action: { _, atEnd in
-                    if scrollPhase == .interacting || scrollPhase == .decelerating { isAtBottom = atEnd }
-                }
-                .onChange(of: model.visible.last?.id) { _, last in
-                    guard isAtBottom, let last else { return }
-                    followTask?.cancel()
-                    followTask = Task {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(last, anchor: .bottom)
-                    }
-                }
-                .onChange(of: scrollRequest) { _, _ in
-                    isAtBottom = true
-                    if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
+                .followsTail(proxy, last: model.visible.last?.id, isFollowing: $isAtBottom, jump: scrollRequest)
             }
         }
     }

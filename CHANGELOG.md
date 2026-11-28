@@ -82,6 +82,11 @@ All notable changes to Deckhand are documented here.
 - Clicking a device opens its management page
 - Settings are grouped into Android, emulator launch and capture sections
 
+### Fixed
+
+- The log and the request list follow their newest row again: reaching the end by scrolling takes hold of it, and the jump-to-end button now lands on the end even when the rows were not drawn yet
+
+
 ## [1.1] - 2026-09-16
 
 ### Added
