@@ -301,7 +301,8 @@ struct HubView: View {
                                 }
                                 Group {
                                     if panelKind == .network {
-                                        NetworkPanelView(device: device, model: network, kind: kindBinding, isFull: logMode == .full,
+                                        NetworkPanelView(device: device, stage: panelDevices, model: network, kind: kindBinding,
+                                                         isFull: logMode == .full,
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                          onClose: { setLogMode(.hidden) })
                                     } else {
