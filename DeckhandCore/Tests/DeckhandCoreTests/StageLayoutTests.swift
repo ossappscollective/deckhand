@@ -5,8 +5,8 @@ import Testing
 private let portrait: CGFloat = 9 / 19.5
 private let landscape: CGFloat = 4 / 3
 
-private func item(_ id: String, _ aspect: CGFloat, bar: CGFloat = 36) -> StageItem {
-    StageItem(id: id, aspect: aspect, bar: bar)
+private func item(_ id: String, _ aspect: CGFloat, bar: CGFloat = 36, minimumWidth: CGFloat = 0) -> StageItem {
+    StageItem(id: id, aspect: aspect, bar: bar, minimumWidth: minimumWidth)
 }
 
 @Test func aSinglePaneIsCentredAndAsBigAsTheHeightAllows() {
@@ -150,4 +150,39 @@ private func item(_ id: String, _ aspect: CGFloat, bar: CGFloat = 36) -> StageIt
 @Test func aWindowTooSmallForTheChromeGivesPicturesOfNoSize() {
     let layout = StageLayout.make(items: [item("a", portrait)], in: CGSize(width: 300, height: 40))
     #expect(layout.pictureHeight == 0)
+}
+
+@Test func aPaneIsAsWideAsItsButtonsNeedAndItsPictureIsCentred() {
+    let items = [item("a", portrait, minimumWidth: 200), item("b", portrait, minimumWidth: 200)]
+    let layout = StageLayout.make(items: items, in: CGSize(width: 500, height: 400), arrangement: .row)
+    for cell in layout.cells {
+        #expect(abs(cell.frame.width - 200) < 0.001)
+        #expect(abs(cell.picture.midX - cell.frame.midX) < 0.001)
+        #expect(cell.picture.width < cell.frame.width)
+    }
+    #expect(layout.cells[0].frame.maxX < layout.cells[1].frame.minX + 0.001)
+}
+
+@Test func aPaneNeverOverlapsItsNeighbourWhateverTheButtonsNeed() {
+    let items = [item("a", portrait, minimumWidth: 200), item("b", landscape, minimumWidth: 200), item("c", portrait, minimumWidth: 200)]
+    for width in [300.0, 450, 700, 1000] {
+        let layout = StageLayout.make(items: items, in: CGSize(width: width, height: 500), arrangement: .row)
+        for (left, right) in zip(layout.cells, layout.cells.dropFirst()) {
+            #expect(left.frame.maxX <= right.frame.minX + 0.001)
+        }
+    }
+}
+
+@Test func aWidePictureIsNotMadeNarrowerByButtonsThatFit() {
+    let wide = [item("a", landscape, minimumWidth: 100)]
+    let plain = [item("a", landscape)]
+    let size = CGSize(width: 600, height: 500)
+    #expect(StageLayout.make(items: wide, in: size).pictureHeight == StageLayout.make(items: plain, in: size).pictureHeight)
+}
+
+@Test func buttonsThatCannotAllFitLeaveThePicturesTheirShape() {
+    let items = [item("a", portrait, minimumWidth: 300), item("b", portrait, minimumWidth: 300)]
+    let layout = StageLayout.make(items: items, in: CGSize(width: 400, height: 600), arrangement: .row)
+    #expect(layout.pictureHeight > 0)
+    for cell in layout.cells { #expect(abs(cell.picture.width / cell.picture.height - portrait) < 0.0001) }
 }

@@ -84,6 +84,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- With several devices in the window, a pane is as wide as its row of buttons needs and the picture is centred in it, so the buttons no longer spill over the next pane and the focus outline follows the pane
 - The log and the request list show the focused device, whose filter and setup they are about: focusing a hidden pane shows its chip, and hiding the focused chip moves the focus to a device that shows
 - The log and the request list follow their newest row again: reaching the end by scrolling takes hold of it, and the jump-to-end button now lands on the end even when the rows were not drawn yet
 

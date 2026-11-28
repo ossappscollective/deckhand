@@ -85,8 +85,9 @@ struct StageView: View {
         let items = devices.map { device -> StageItem in
             let picture = mirrors.controller(for: device, tools: tools).displaySize
             let aspect = picture.map { $0.height > 0 ? $0.width / $0.height : StageItem.defaultAspect } ?? StageItem.defaultAspect
-            let bar = device.platform == .android || !device.isPhysical ? HubView.barHeight : 0
-            return StageItem(id: device.id, aspect: aspect, bar: bar)
+            let hasBar = device.platform == .android || !device.isPhysical
+            return StageItem(id: device.id, aspect: aspect, bar: hasBar ? HubView.barHeight : 0,
+                             minimumWidth: hasBar ? MirrorPane.compactBarWidth(for: device) : 0)
         }
         return StageLayout.make(items: items, in: size, arrangement: workspace.arrangement, autoOrder: workspace.autoOrder,
                                 header: devices.count > 1 ? Self.headerHeight : 0)
@@ -156,6 +157,16 @@ struct MirrorPane: View {
     @State private var toolHelp: OptionalTool?
 
     private var key: String { "\(device.id)|\(device.state)" }
+
+    private static let barSpacing: CGFloat = 4
+
+    /// What the strip of buttons needs at its narrowest, with the keys that always stay and the menu. A pane narrower than
+    /// that would have the strip overflow it.
+    static func compactBarWidth(for device: Device) -> CGFloat {
+        let keys: CGFloat = device.platform == .android ? 5 : 4
+        let divider: CGFloat = 1
+        return keys * BarKey.width + keys * barSpacing + divider + 8
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -285,7 +296,7 @@ struct MirrorPane: View {
     }
 
     private func buttons(volume: Bool, compact: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Self.barSpacing) {
             if device.platform == .android {
                 key(.back, "chevron.left", "Back")
                 key(.home, "circle", "Home")

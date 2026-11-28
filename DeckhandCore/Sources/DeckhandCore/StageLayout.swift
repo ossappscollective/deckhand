@@ -7,11 +7,15 @@ public struct StageItem: Equatable, Sendable {
     public var aspect: CGFloat
     /// The strip of buttons under the picture; it is part of the pane but not of the picture.
     public var bar: CGFloat
+    /// The narrowest the pane can be: the strip of buttons does not shrink with the picture, so a narrow picture is
+    /// centred in a pane as wide as its buttons need.
+    public var minimumWidth: CGFloat
 
-    public init(id: String, aspect: CGFloat, bar: CGFloat) {
+    public init(id: String, aspect: CGFloat, bar: CGFloat, minimumWidth: CGFloat = 0) {
         self.id = id
         self.aspect = aspect
         self.bar = bar
+        self.minimumWidth = minimumWidth
     }
 
     /// What a phone is when its screen has not been seen yet.
@@ -37,7 +41,7 @@ public struct StageLayout: Equatable, Sendable {
         public var id: String
         /// The whole pane: header, picture and button strip.
         public var frame: CGRect
-        /// The picture inside it.
+        /// The picture inside it, centred when the pane is wider than the picture.
         public var picture: CGRect
     }
 
@@ -130,8 +134,7 @@ public struct StageLayout: Equatable, Sendable {
         var byWidth = CGFloat.infinity
         var chrome: CGFloat = 0
         for row in rows {
-            let aspects = row.reduce(0) { $0 + $1.aspect }
-            byWidth = min(byWidth, (available.width - gap * CGFloat(row.count - 1)) / max(aspects, 0.01))
+            byWidth = min(byWidth, tallestPicture(in: row, room: available.width - gap * CGFloat(row.count - 1)))
             chrome += header + (row.map(\.bar).max() ?? 0)
         }
         let byHeight = (available.height - gap * CGFloat(rows.count - 1) - chrome) / CGFloat(rows.count)
@@ -141,16 +144,38 @@ public struct StageLayout: Equatable, Sendable {
         var cells: [Cell] = []
         for row in rows {
             let bar = row.map(\.bar).max() ?? 0
-            let width = row.reduce(0) { $0 + $1.aspect * height } + gap * CGFloat(row.count - 1)
-            var x = (available.width - width) / 2
-            for item in row {
-                let w = item.aspect * height
-                cells.append(Cell(id: item.id, frame: CGRect(x: x, y: y, width: w, height: header + height + bar),
-                                  picture: CGRect(x: x, y: y + header, width: w, height: height)))
-                x += w + gap
+            let widths = paneWidths(of: row, pictureHeight: height, room: available.width - gap * CGFloat(row.count - 1))
+            var x = (available.width - widths.reduce(0, +) - gap * CGFloat(row.count - 1)) / 2
+            for (item, width) in zip(row, widths) {
+                let picture = item.aspect * height
+                cells.append(Cell(id: item.id, frame: CGRect(x: x, y: y, width: width, height: header + height + bar),
+                                  picture: CGRect(x: x + (width - picture) / 2, y: y + header, width: picture, height: height)))
+                x += width + gap
             }
             y += header + height + bar + gap
         }
         return StageLayout(cells: cells, arrangement: shape, rows: rows.map { $0.map(\.id) }, pictureHeight: height)
+    }
+
+    /// The width of each pane of a row for pictures of this height: the picture, or what its buttons need if that is
+    /// more. When the buttons of all the panes cannot fit side by side they are left to overflow rather than shrink
+    /// the pictures to nothing.
+    private static func paneWidths(of row: [StageItem], pictureHeight: CGFloat, room: CGFloat) -> [CGFloat] {
+        let buttonsFit = row.reduce(0) { $0 + $1.minimumWidth } <= room
+        return row.map { max($0.aspect * pictureHeight, buttonsFit ? $0.minimumWidth : 0) }
+    }
+
+    /// The height the pictures of a row can have before the row is wider than `room`.
+    private static func tallestPicture(in row: [StageItem], room: CGFloat) -> CGFloat {
+        let byShape = room / max(row.reduce(0) { $0 + $1.aspect }, 0.01)
+        func width(_ height: CGFloat) -> CGFloat { paneWidths(of: row, pictureHeight: height, room: room).reduce(0, +) }
+        guard width(byShape) > room else { return byShape }
+        // the width grows with the height, so the biggest one that fits is found by halving
+        var fits: CGFloat = 0, tooBig = byShape
+        for _ in 0..<40 {
+            let middle = (fits + tooBig) / 2
+            if width(middle) <= room { fits = middle } else { tooBig = middle }
+        }
+        return fits
     }
 }
