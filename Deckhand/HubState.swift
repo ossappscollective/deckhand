@@ -65,15 +65,17 @@ final class StatusPopover {
     }
 }
 
-/// Which device the Deckhand window shows; set by the popover when it hands over.
+/// Which devices the Deckhand window shows; set by the popover when it hands over.
 @MainActor
 @Observable
 final class HubRouter {
-    private static let key = "hubSelection"
+    /// The panes on the stage, in order, and the one with the focus. Remembered between launches.
+    let workspace = HubWorkspace(defaults: .standard)
 
-    /// Remembered between launches.
-    var selection: String? = UserDefaults.standard.string(forKey: HubRouter.key) {
-        didSet { UserDefaults.standard.set(selection, forKey: Self.key) }
+    /// The device the window acts on: the focused pane. Choosing one shows it alone; nil clears the stage.
+    var selection: String? {
+        get { workspace.focus }
+        set { if let newValue { workspace.show(newValue) } else { workspace.clear() } }
     }
 }
 
