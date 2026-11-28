@@ -8,8 +8,17 @@ import Observation
 public final class HubWorkspace {
     /// The ids of the devices on the stage, in the order the user gave them.
     public private(set) var stage: [String] = [] {
-        didSet { if stage != oldValue { save() } }
+        didSet {
+            guard stage != oldValue else { return }
+            assignTints()
+            save()
+        }
     }
+
+    /// A colour for each pane, as an index, that it keeps while it is on the stage: the colours of the log lines and
+    /// requests of a device are the one of its pane, so they must not change when the panes move.
+    public private(set) var tints: [String: Int] = [:]
+    public static let tintCount = StageLayout.maximumPanes
 
     /// The pane that has the keyboard and that the tools and menus act on.
     public private(set) var focus: String? {
@@ -53,6 +62,17 @@ public final class HubWorkspace {
     }
 
     public func contains(_ id: String) -> Bool { stage.contains(id) }
+
+    public func tint(of id: String) -> Int? { tints[id] }
+
+    /// Panes that stay keep their colour; a new one takes the first colour that is free.
+    private func assignTints() {
+        var kept = tints.filter { stage.contains($0.key) }
+        for id in stage where kept[id] == nil {
+            kept[id] = (0..<Self.tintCount).first { tint in !kept.values.contains(tint) } ?? 0
+        }
+        tints = kept
+    }
 
     public var isFull: Bool { stage.count >= Self.maximumPanes }
 

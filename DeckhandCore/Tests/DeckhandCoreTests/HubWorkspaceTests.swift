@@ -147,3 +147,32 @@ private func freshDefaults() -> UserDefaults {
     defaults.set("gone", forKey: "hubFocus")
     #expect(HubWorkspace(defaults: defaults).focus == "a")
 }
+
+@MainActor
+@Test func eachPaneKeepsItsColourWhileItIsOnTheStage() {
+    let workspace = HubWorkspace()
+    for id in ["a", "b", "c"] { workspace.add(id) }
+    #expect(Set(workspace.stage.compactMap(workspace.tint(of:))).count == 3)
+    let b = workspace.tint(of: "b")
+    workspace.move("c", to: 0)
+    workspace.remove("a")
+    #expect(workspace.tint(of: "b") == b)
+    #expect(workspace.tint(of: "a") == nil)
+}
+
+@MainActor
+@Test func aNewPaneTakesTheColourThatIsFree() {
+    let workspace = HubWorkspace()
+    for id in ["a", "b", "c"] { workspace.add(id) }
+    let freed = workspace.tint(of: "b")
+    workspace.remove("b")
+    workspace.add("d")
+    #expect(workspace.tint(of: "d") == freed)
+}
+
+@MainActor
+@Test func fourPanesUseFourDifferentColours() {
+    let workspace = HubWorkspace()
+    for id in ["a", "b", "c", "d"] { workspace.add(id) }
+    #expect(Set(workspace.tints.values) == [0, 1, 2, 3])
+}
