@@ -158,8 +158,8 @@ public final class DeviceToolsViewModel {
             if let device = devices.first { await perform(tool, on: device) }
             return
         }
-        let capable = devices.filter { tool.isSupported(for: $0) }
-        let skipped = devices.filter { !tool.isSupported(for: $0) }
+        let capable = devices.filter { tool.isSupported(for: $0) && tool.fits($0) }
+        let skipped = devices.filter { !(tool.isSupported(for: $0) && tool.fits($0)) }
         guard !capable.isEmpty else {
             message = Message(text: "Not available for \(Self.names(skipped))", isError: true)
             return
@@ -186,7 +186,7 @@ public final class DeviceToolsViewModel {
         }
         let texts = Set(results.compactMap { $0.message?.text })
         if texts.count == 1, results.allSatisfy({ $0.message != nil }), let text = texts.first {
-            return Message(text: "\(text) · \(results.count) devices\(skippedNote)", isError: false)
+            return Message(text: results.count > 1 ? "\(text) · \(results.count) devices\(skippedNote)" : text + skippedNote, isError: false)
         }
         return Message(text: "Done on \(results.count) devices\(skippedNote)", isError: false)
     }

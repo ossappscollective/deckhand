@@ -550,3 +550,26 @@ private let ipad = Device(id: "UDID-2", name: "iPad Pro", platform: .ios, osVers
     #expect(vm.message(for: sim) == nil)
     #expect(vm.message(for: avd) != nil)
 }
+
+@Test func aBuildFitsTheDevicesThatTakeItsKind() {
+    #expect(DeviceTool.install("/b/app.apk").fits(avd))
+    #expect(!DeviceTool.install("/b/app.apk").fits(sim))
+    #expect(DeviceTool.install("/b/App.app").fits(sim))
+    #expect(DeviceTool.install("https://x.dev/builds/app.tar.gz?token=1").fits(sim))
+    #expect(!DeviceTool.install("https://x.dev/builds/app.tar.gz").fits(avd))
+    let phone = Device(id: "P", name: "Phone", platform: .ios, osVersion: "iOS", state: .running, isPhysical: true)
+    #expect(DeviceTool.install("/b/app.ipa").fits(phone))
+    #expect(!DeviceTool.install("/b/app.apk").fits(phone))
+    #expect(DeviceTool.screenshot.fits(sim))   // everything that is not an install fits
+}
+
+@MainActor
+@Test func anInstallOnSeveralDevicesGoesToTheOnesItFitsAndNamesTheRest() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.install("/b/app.apk"), on: [sim, avd])
+    #expect(runner.commands.contains { $0.contains("emulator-5554") && $0.contains("install") })
+    #expect(!runner.commands.contains { $0.contains("UDID-1") })
+    #expect(vm.message?.text == "Installed app · skipped iPhone 16 Pro")
+    #expect(vm.message?.isError == false)
+}

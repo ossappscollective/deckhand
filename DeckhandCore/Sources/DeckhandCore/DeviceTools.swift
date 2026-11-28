@@ -66,6 +66,15 @@ public enum DeviceTool: Sendable, Equatable {
         }
     }
 
+    /// Whether the build this tool installs is one the device takes: an `.apk` for Android, an `.app` or `.tar.gz` for a
+    /// simulator, an `.ipa` for an iPhone. True for every other tool. It is what lets one install go to several devices
+    /// and skip the ones it does not fit, instead of failing on them.
+    public func fits(_ device: Device) -> Bool {
+        guard case .install(let source) = self else { return true }
+        let path = URL(string: source).flatMap { $0.scheme?.hasPrefix("http") == true ? $0.path : nil } ?? source
+        return FileDrop.action(for: path, on: device) == .install
+    }
+
     /// Physical devices lack the emulator console and most simulator-only switches.
     public func isSupported(for device: Device) -> Bool {
         guard device.isPhysical else { return isSupported(on: device.platform) }
