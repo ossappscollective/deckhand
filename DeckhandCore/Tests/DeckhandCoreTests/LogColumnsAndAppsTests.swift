@@ -203,3 +203,10 @@ private let listApps = """
     let reordered = LogColumnLayout(order: [.message, .app, .time, .level, .tag])
     #expect(reordered.order.firstIndex(of: .device) == reordered.order.firstIndex(of: .time).map { $0 + 1 })
 }
+
+@Test func aPanelCanLeaveColumnsOutWithoutTheUserHidingThem() {
+    var layout = LogColumnLayout()
+    layout.setVisible(.tag, false)
+    #expect(layout.visible(without: [.device]) == [.time, .level, .app, .message])
+    #expect(layout.visible.contains(.device))
+}

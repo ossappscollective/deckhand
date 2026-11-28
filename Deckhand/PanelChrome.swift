@@ -31,11 +31,13 @@ struct PanelKindPicker: View {
 struct PanelColumnHeader<Column: PanelColumn>: View {
     @Binding var layout: ColumnLayout<Column>
     var showsTimeFormat = false
+    /// Columns the panel leaves out for now, which are not in the menu either.
+    var leftOut: Set<Column> = []
 
     var body: some View {
         let layout = layout
         HStack(spacing: 6) {
-            ForEach(layout.visible, id: \.self) { column in
+            ForEach(layout.visible(without: leftOut), id: \.self) { column in
                 cell(column, layout: layout)
             }
         }
@@ -45,7 +47,7 @@ struct PanelColumnHeader<Column: PanelColumn>: View {
         .foregroundStyle(.secondary)
         .background(.quaternary.opacity(0.5))
         .contextMenu {
-            ForEach(Column.allCases.filter { !$0.isFlexible }, id: \.self) { column in
+            ForEach(Column.allCases.filter { !$0.isFlexible && !leftOut.contains($0) }, id: \.self) { column in
                 Toggle(column.title, isOn: Binding(
                     get: { !layout.hidden.contains(column) },
                     set: { value in

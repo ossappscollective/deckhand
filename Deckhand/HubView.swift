@@ -182,6 +182,11 @@ struct HubView: View {
     /// The devices on the stage, in the order the user gave them.
     private var stageDevices: [Device] { workspace.stage.compactMap { list.device(id: $0) } }
 
+    /// The devices on the stage as the log and network panels list them, each in the colour of its pane.
+    private var panelDevices: [PanelDevice] {
+        stageDevices.map { PanelDevice(device: $0, tint: DeviceTint.color(workspace.tint(of: $0.id)) ?? .secondary) }
+    }
+
     private var focusedMirror: MirrorController? { selected.map { mirrors.controller(for: $0, tools: tools) } }
 
     /// What the sidebar selects is the stage: a click shows one device alone, ⌘-click adds or takes off one.
@@ -300,7 +305,8 @@ struct HubView: View {
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                          onClose: { setLogMode(.hidden) })
                                     } else {
-                                        LogPanelView(device: device, model: logs, kind: kindBinding, isFull: logMode == .full,
+                                        LogPanelView(device: device, stage: panelDevices, model: logs, kind: kindBinding,
+                                                     isFull: logMode == .full,
                                                      onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                      onClose: { setLogMode(.hidden) })
                                     }
@@ -329,10 +335,10 @@ struct HubView: View {
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { windowFit.measured(detail: $0) }
             .frame(minWidth: (showMirror ? Self.mirrorMin * (stageDevices.count > 1 ? 2 : 1) : 0)
                    + (showInspector || !showMirror ? inspectorMin : 0))
-            .task(id: LogKey(deviceId: device.id, running: device.state == .running,
+            .task(id: LogKey(devices: stageDevices.map { LogKey.Entry(id: $0.id, running: $0.state == .running) }, focus: device.id,
                              visible: logMode != .hidden && panelKind == .logs && (showInspector || !showMirror))) {
-                if device.state == .running, logMode != .hidden, panelKind == .logs, showInspector || !showMirror {
-                    logs.start(device)
+                if logMode != .hidden, panelKind == .logs, showInspector || !showMirror {
+                    logs.sync(devices: stageDevices, focus: device)
                 } else {
                     logs.stop()
                 }
@@ -446,9 +452,15 @@ struct HubView: View {
 
     private var logMode: PanelMode { PanelMode(rawValue: logModeRaw) ?? .hidden }
 
+    /// What the log follows: the devices on the stage, and whether each runs, which one has the focus, and whether the
+    /// panel shows. A change in any restarts the task that makes the streams match.
     private struct LogKey: Equatable {
-        let deviceId: String
-        let running: Bool
+        struct Entry: Equatable {
+            let id: String
+            let running: Bool
+        }
+        let devices: [Entry]
+        let focus: String
         let visible: Bool
     }
 

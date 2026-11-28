@@ -83,6 +83,9 @@ public struct ColumnLayout<Column: PanelColumn>: Equatable, Codable, Sendable {
 
     public var visible: [Column] { order.filter { !hidden.contains($0) } }
 
+    /// The columns that show when a panel leaves some out for now (the device column of a stage of one).
+    public func visible(without left: Set<Column>) -> [Column] { visible.filter { !left.contains($0) } }
+
     public func width(of column: Column) -> Double { widths[column] ?? column.defaultWidth }
 
     public mutating func resize(_ column: Column, to width: Double) {

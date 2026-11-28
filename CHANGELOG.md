@@ -7,6 +7,7 @@ All notable changes to Deckhand are documented here.
 ### Added
 
 - Several devices in the Deckhand window, up to four: ⌘-click (or shift-click) devices in the sidebar, or right-click → Add to the View. They sit side by side, stacked or two by two, and Automatic picks whichever makes the pictures biggest; Layout in the toolbar chooses the arrangement. Drag a pane's header onto another to swap them, or let Automatic reorder them (dragging by hand turns that off). Each pane has its own colour, header, buttons and progress; the focused pane (click it) takes the keyboard, the Device menu, and the tools, log and network panels
+- Logs of several devices in one list: every device in the window streams into it, each line with a Device column (shown only when there are several) and a stripe in its pane's colour. Chips above the list show one device alone (click) or show or hide devices (⌘-click), and Clear asks which device's lines go
 - A progress over the mirror for what takes a while: installing an app and copying or dropping files (the name, the device, and how many files are done when there are several), and stopping, restarting or erasing a device. With the mirror hidden, a small pill shows it in the corner
 - The mirror's messages (Start, Starting, Retry, errors) stand on a dimmed layer, with large native buttons; Start and Start with Window are stacked
 - The keys under the mirror are larger, and light up when pressed and for a moment after, so a quick click is seen. When the mirror is narrow, Rotate and Screenshot move into the More menu

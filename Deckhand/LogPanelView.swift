@@ -5,6 +5,8 @@ import SwiftUI
 /// The device log: search, level and app filters, and a live list that follows the tail.
 struct LogPanelView: View {
     let device: Device
+    /// The devices on the stage: with several, their lines are in the list together and each can be shown or hidden.
+    let stage: [PanelDevice]
     let model: LogViewModel
     let kind: Binding<PanelKind>
     let isFull: Bool
@@ -27,9 +29,15 @@ struct LogPanelView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if showsDevices {
+                DeviceChips(devices: stage, selection: $model.shownDevices, counts: model.deviceCounts)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                Divider()
+            }
             filterBar(filter: $model.filter)
             Divider()
-            PanelColumnHeader(layout: Binding(get: { layout }, set: { layout = $0 }), showsTimeFormat: true)
+            PanelColumnHeader(layout: Binding(get: { layout }, set: { layout = $0 }), showsTimeFormat: true, leftOut: leftOut)
             Divider()
             content
         }
@@ -40,6 +48,13 @@ struct LogPanelView: View {
             if empty { isAtBottom = true }
         }
     }
+
+    private var showsDevices: Bool { stage.count > 1 }
+
+    /// The device column is there to tell devices apart, so a stage of one has none.
+    private var leftOut: Set<LogColumn> { showsDevices ? [] : [.device] }
+
+    private var tags: [String: PanelDevice] { Dictionary(uniqueKeysWithValues: stage.map { ($0.id, $0) }) }
 
     // MARK: Header
 
@@ -54,7 +69,7 @@ struct LogPanelView: View {
             headerButton("arrow.down.to.line", isAtBottom ? "Following the newest line" : "Jump to the newest line and follow",
                          tint: isAtBottom ? .accentColor : .secondary) { scrollRequest += 1 }
             copyMenu
-            headerButton("trash", "Clear") { model.clear() }
+            clearButton
             Divider().frame(height: 14)
             headerButton(isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          isFull ? "Show the tools again" : "Use the whole right panel", action: onToggleFull)
@@ -68,7 +83,7 @@ struct LogPanelView: View {
     private var status: some View {
         switch model.state {
         case .streaming:
-            Text(model.filter.isActive ? "\(model.visible.count) of \(model.totalCount)" : "\(model.totalCount) lines")
+            Text(model.isFiltering ? "\(model.visible.count) of \(model.totalCount)" : "\(model.totalCount) lines")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             if model.isPaused {
                 Text("paused · \(model.queuedWhilePaused) waiting").font(.system(size: 11)).foregroundStyle(.orange)
@@ -78,6 +93,26 @@ struct LogPanelView: View {
         case .idle:
             Text(device.state == .running ? "" : "Start the device to see its log")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    /// With several devices, clearing asks which one's lines go.
+    @ViewBuilder
+    private var clearButton: some View {
+        if showsDevices {
+            Menu {
+                Button("Everything · \(model.totalCount) lines") { model.clear() }
+                Divider()
+                ForEach(stage) { entry in
+                    Button("\(entry.device.name) · \(model.deviceCounts[entry.id] ?? 0)") { model.clear(device: entry.id) }
+                }
+            } label: {
+                Image(systemName: "trash").foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Clear")
+        } else {
+            headerButton("trash", "Clear") { model.clear() }
         }
     }
 
@@ -175,7 +210,8 @@ struct LogPanelView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(model.visible) { entry in
-                            LogRow(entry: entry, layout: layout, isSelected: selection.contains(entry.id))
+                            LogRow(entry: entry, layout: layout, leftOut: leftOut, device: tags[entry.deviceId],
+                                   isSelected: selection.contains(entry.id))
                                 .id(entry.id)
                                 .contentShape(Rectangle())
                                 .onTapGesture { select(entry) }
@@ -305,11 +341,14 @@ struct LogPanelView: View {
 private struct LogRow: View {
     let entry: LogEntry
     let layout: LogColumnLayout
+    let leftOut: Set<LogColumn>
+    /// The device that wrote the line, when several are on the stage.
+    let device: PanelDevice?
     var isSelected = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            ForEach(layout.visible, id: \.self) { column in
+            ForEach(layout.visible(without: leftOut), id: \.self) { column in
                 cell(column)
             }
         }
@@ -318,6 +357,9 @@ private struct LogRow: View {
         .padding(.vertical, 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? Color.accentColor.opacity(0.28) : Color.clear)
+        .overlay(alignment: .leading) {
+            if let device { Rectangle().fill(device.tint).frame(width: 2) }
+        }
     }
 
     @ViewBuilder
@@ -326,6 +368,12 @@ private struct LogRow: View {
         case .time:
             Text(layout.timeFormat.format(entry.time)).foregroundStyle(.secondary).lineLimit(1)
                 .frame(width: layout.width(of: .time), alignment: .leading)
+        case .device:
+            HStack(spacing: 4) {
+                if let device { RoundedRectangle(cornerRadius: 2).fill(device.tint).frame(width: 7, height: 7) }
+                Text(device?.device.name ?? "").foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: layout.width(of: .device), alignment: .leading)
         case .level:
             Text(entry.level.letter).fontWeight(.bold).foregroundStyle(color)
                 .frame(width: layout.width(of: .level), alignment: .leading)
