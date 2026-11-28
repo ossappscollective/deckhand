@@ -825,3 +825,52 @@ private func seconds(_ work: () async throws -> Void) async rethrows -> TimeInte
     #expect(proxy.port(forDevice: "A") == nil)
     #expect(proxy.port == 0)
 }
+
+@Test func aDeviceCanBeCutOffWithoutTheOthersNoticing() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let proxy = try startProxy(authority, options: ProxyOptions(), recorder: recorder)
+    defer { proxy.stop() }
+    let cut = try proxy.openPort(forDevice: "cut")
+    let free = try proxy.openPort(forDevice: "free")
+    proxy.setConditions(.offlineProfile, forDevice: "cut")
+    #expect(proxy.conditions(forDevice: "cut").offline)
+    #expect(!proxy.conditions(forDevice: "free").offline)
+    #expect(!proxy.conditions.offline)   // what a device without a setting of its own gets
+
+    let url = "http://127.0.0.1:\(upstream.port)/x"
+    let refused = try await curl(proxyPort: cut, url: url)
+    let served = try await curl(proxyPort: free, url: url)
+    #expect(refused.exit != 0)
+    #expect(served.exit == 0 && served.code == "200")
+}
+
+@Test func theConditionsOfADeviceChangeWhileItsConnectionIsOpen() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let proxy = try startProxy(authority, recorder: FlowRecorder())
+    defer { proxy.stop() }
+    let port = try proxy.openPort(forDevice: "A")
+    let urlSession = session(proxyPort: port)
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    _ = try await urlSession.data(from: url)   // keeps its connection
+    proxy.setConditions(.offlineProfile, forDevice: "A")
+    await #expect(throws: (any Error).self) { _ = try await urlSession.data(from: url) }
+    proxy.setConditions(.online, forDevice: "A")
+    _ = try await urlSession.data(from: url)
+}
+
+@Test func aDeviceStartsWithTheConditionsEveryoneHas() {
+    let proxy = ProxyServer(authority: try! makeAuthority(), onFlow: { _ in })
+    proxy.conditions = .offlineProfile
+    #expect(proxy.conditions(forDevice: "new").offline)
+    proxy.setConditions(.online, forDevice: "new")
+    #expect(!proxy.conditions(forDevice: "new").offline)
+}

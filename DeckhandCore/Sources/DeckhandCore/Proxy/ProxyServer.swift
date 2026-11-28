@@ -76,6 +76,8 @@ public final class ProxyServer: @unchecked Sendable {
     private var connections: [ObjectIdentifier: any ByteChannel] = [:]
     private var running = false
     fileprivate let conditionsBox = ConditionsBox()
+    /// The conditions of each device that has its own; a device without one gets `conditions`.
+    private var deviceConditions: [String: ConditionsBox] = [:]
 
     /// The port clients are pointed at.
     public var port: Int { lock.withLock { listeners.first { $0.deviceId == nil }?.port ?? 0 } }
@@ -85,10 +87,36 @@ public final class ProxyServer: @unchecked Sendable {
         lock.withLock { listeners.first { $0.deviceId == id }?.port }
     }
 
-    /// A slower or missing network for the clients being inspected; takes effect at once, also for open connections.
+    /// A slower or missing network for the clients being inspected that have no setting of their own; takes effect at
+    /// once, also for open connections.
     public var conditions: NetworkConditions {
         get { conditionsBox.value }
         set { conditionsBox.value = newValue }
+    }
+
+    /// The conditions of one device, which do not touch the others'. Also take effect at once.
+    public func conditions(forDevice id: String) -> NetworkConditions {
+        box(forDevice: id).value
+    }
+
+    public func setConditions(_ new: NetworkConditions, forDevice id: String) {
+        box(forDevice: id).value = new
+    }
+
+    /// A device's own box starts as what everyone has, and is made when the device first connects or is first set, so that
+    /// a connection that is open when it is set sees the change.
+    private func box(forDevice id: String) -> ConditionsBox {
+        lock.withLock {
+            if let box = deviceConditions[id] { return box }
+            let box = ConditionsBox()
+            box.value = conditionsBox.value
+            deviceConditions[id] = box
+            return box
+        }
+    }
+
+    fileprivate func conditionsBox(for client: ClientInfo) -> ConditionsBox {
+        client.deviceId.map(box(forDevice:)) ?? conditionsBox
     }
 
     public init(authority: CertificateAuthority, attribution: any ClientAttributing = LsofAttribution(),
@@ -302,12 +330,12 @@ private final class ProxySession {
     /// The pause a request or a new connection waits for, and whether the network is down.
     private func connectionDelays() -> (failed: Bool, latency: TimeInterval) {
         guard inspected else { return (false, 0) }
-        let limits = server.conditions
+        let limits = server.conditionsBox(for: client).value
         return (limits.offline, Double(limits.latencyMs) / 1000)
     }
 
     func run() {
-        if inspected { socket.conditions = server.conditionsBox }
+        if inspected { socket.conditions = server.conditionsBox(for: client) }
         defer { upstreams.values.forEach { server.untrack($0.channel); $0.channel.close() } }
         let reader = ByteReader(socket)
         do {
