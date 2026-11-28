@@ -47,6 +47,9 @@ struct DeviceDetailView: View {
 /// The management sections for one device, shared by the popover page and the window inspector.
 struct DeviceManageContent: View {
     let device: Device
+    /// When the window applies the tools to several devices at once, those devices (running ones, the focused first);
+    /// `device` is then only the one that names the page.
+    var group: [Device]?
     let onGone: () -> Void
 
     @Environment(DeviceToolsViewModel.self) private var tools
@@ -56,11 +59,11 @@ struct DeviceManageContent: View {
         case apps, install, url, location, display, network, capture, camera, tools, device
     }
 
-    private var usable: Bool { device.state == .running }
+    private var targets: ToolTargets { ToolTargets(devices: group.flatMap { $0.isEmpty ? nil : $0 } ?? [device]) }
 
-    private func offers(_ candidates: DeviceTool...) -> Bool {
-        candidates.contains { $0.isSupported(for: device) }
-    }
+    private var usable: Bool { targets.devices.contains { $0.state == .running } }
+
+    private var isWorking: Bool { targets.devices.contains { tools.isWorking(on: $0) } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +79,11 @@ struct DeviceManageContent: View {
                             .padding(.horizontal, 6)
                     }
                     runningSections
-                    if !device.isPhysical {
+                    if targets.isGroup {
+                        Hint("Apps, Camera, Tools and the device's own settings are for one device: switch to Focused for those.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 6)
+                    } else if !device.isPhysical {
                         CardSection(title: "Device", systemImage: "iphone", isExpanded: binding(.device)) {
                             ManageDeviceView(device: device, onGone: onGone)
                         }
@@ -84,7 +91,7 @@ struct DeviceManageContent: View {
                 }
                 .padding(10)
             }
-            if let message = tools.message(for: device) { messageBar(message) }
+            if let message = targets.isGroup ? tools.message : tools.message(for: device) { messageBar(message) }
         }
         .onAppear { tools.reset() }
         .onChange(of: device.id) { _, _ in
@@ -96,51 +103,51 @@ struct DeviceManageContent: View {
     @ViewBuilder
     private var runningSections: some View {
         Group {
-            if offers(.launch(app: "")) {
+            if !targets.isGroup, targets.offers(.launch(app: "")) {
                 CardSection(title: "Apps", systemImage: "square.grid.2x2", isExpanded: binding(.apps)) {
                     AppsListView(device: device)
                 }
             }
-            if offers(.install("")) {
+            if targets.offers(.install("")) {
                 CardSection(title: "Install App", systemImage: "square.and.arrow.down", isExpanded: binding(.install)) {
-                    InstallAppView(device: device)
+                    InstallAppView(targets: targets)
                 }
             }
-            if offers(.openURL("")) {
+            if targets.offers(.openURL("")) {
                 CardSection(title: "Open URL", systemImage: "link", isExpanded: binding(.url)) {
-                    OpenURLView(device: device)
+                    OpenURLView(targets: targets)
                 }
             }
-            if offers(.location(latitude: 0, longitude: 0)) {
+            if targets.offers(.location(latitude: 0, longitude: 0)) {
                 CardSection(title: "Location", systemImage: "location", isExpanded: binding(.location)) {
-                    LocationView(device: device)
+                    LocationView(targets: targets)
                 }
             }
-            if offers(.appearance(dark: true)) {
+            if targets.offers(.appearance(dark: true)) {
                 CardSection(title: "Display & Developer", systemImage: "paintbrush", isExpanded: binding(.display)) {
-                    DisplayToolsView(device: device)
+                    DisplayToolsView(targets: targets)
                 }
             }
             CardSection(title: "Network", systemImage: "gauge.with.dots.needle.33percent", isExpanded: binding(.network)) {
-                NetworkToolsView(device: device)
+                NetworkToolsView(targets: targets)
             }
-            if offers(.screenshot) {
+            if targets.offers(.screenshot) {
                 CardSection(title: "Capture", systemImage: "camera", isExpanded: binding(.capture)) {
-                    CaptureToolsView(device: device)
+                    CaptureToolsView(targets: targets)
                 }
             }
-            if device.platform == .ios && !device.isPhysical {
+            if !targets.isGroup, device.platform == .ios && !device.isPhysical {
                 CardSection(title: "Camera", systemImage: "video", isExpanded: binding(.camera)) {
                     CameraToolsView(device: device)
                 }
             }
-            if offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) {
+            if !targets.isGroup, targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) {
                 CardSection(title: "Tools", systemImage: "terminal", isExpanded: binding(.tools)) {
                     SystemToolsView(device: device)
                 }
             }
         }
-        .disabled(!usable || tools.isWorking(on: device))
+        .disabled(!usable || isWorking)
         .opacity(usable ? 1 : 0.5)
     }
 
@@ -267,25 +274,34 @@ private struct AppRow: View {
 }
 
 private struct InstallAppView: View {
-    let device: Device
+    let targets: ToolTargets
     @Environment(DeviceToolsViewModel.self) private var tools
     @State private var source = ""
 
     private var extensions: [String] {
-        guard device.platform == .ios else { return ["apk", "aab", "apks"] }
-        return device.isPhysical ? ["ipa", "app", "gz", "zip"] : ["app", "gz", "zip"]
+        Array(Set(targets.devices.flatMap { device -> [String] in
+            guard device.platform == .ios else { return ["apk", "aab", "apks"] }
+            return device.isPhysical ? ["ipa", "app", "gz", "zip"] : ["app", "gz", "zip"]
+        }))
+    }
+
+    private var hint: String {
+        if targets.isGroup {
+            return "Each device takes the builds that fit it (.apk on Android, .app or .tar.gz on a simulator, .ipa on an iPhone); the others are skipped."
+        }
+        let device = targets.primary
+        guard device.platform == .ios else { return "An .apk, an .apks set, or an .aab (needs bundletool: brew install bundletool)." }
+        return device.isPhysical ? "A signed .ipa or .app, or a .tar.gz / .zip containing one."
+                                 : "A .app, or a .tar.gz / .zip containing one (EAS and Expo builds work)."
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Hint(device.platform == .ios
-                 ? (device.isPhysical ? "A signed .ipa or .app, or a .tar.gz / .zip containing one."
-                                      : "A .app, or a .tar.gz / .zip containing one (EAS and Expo builds work).")
-                 : "An .apk, an .apks set, or an .aab (needs bundletool: brew install bundletool).")
+            Hint(hint)
             HStack {
                 ToolButton(title: "Choose File…", systemImage: "doc") {
                     FilePicker.chooseFile(extensions: extensions) { path in
-                        Task { await tools.perform(.install(path), on: device) }
+                        Task { await tools.perform(.install(path), on: targets.devices) }
                     }
                 }
             }
@@ -302,12 +318,12 @@ private struct InstallAppView: View {
     private func install() {
         let value = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        Task { await tools.perform(.install(value), on: device) }
+        Task { await tools.perform(.install(value), on: targets.devices) }
     }
 }
 
 private struct OpenURLView: View {
-    let device: Device
+    let targets: ToolTargets
     @Environment(DeviceToolsViewModel.self) private var tools
     @State private var url = ""
 
@@ -324,12 +340,12 @@ private struct OpenURLView: View {
     private func open() {
         let value = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        Task { await tools.perform(.openURL(value), on: device) }
+        Task { await tools.perform(.openURL(value), on: targets.devices) }
     }
 }
 
 private struct LocationView: View {
-    let device: Device
+    let targets: ToolTargets
     @Environment(DeviceToolsViewModel.self) private var tools
     @State private var latitude = ""
     @State private var longitude = ""
@@ -350,11 +366,11 @@ private struct LocationView: View {
             HStack {
                 ToolButton(title: "Set Location", systemImage: "location.fill") {
                     guard let (lat, lon) = coordinate else { return }
-                    Task { await tools.perform(.location(latitude: lat, longitude: lon), on: device) }
+                    Task { await tools.perform(.location(latitude: lat, longitude: lon), on: targets.devices) }
                 }
                 .disabled(coordinate == nil)
-                if device.platform == .ios {
-                    ToolButton(title: "Clear") { Task { await tools.perform(.clearLocation, on: device) } }
+                if targets.includes(.ios) {
+                    ToolButton(title: "Clear") { Task { await tools.perform(.clearLocation, on: targets.devices) } }
                 }
             }
         }
@@ -362,7 +378,7 @@ private struct LocationView: View {
 }
 
 private struct DisplayToolsView: View {
-    let device: Device
+    let targets: ToolTargets
     @Environment(DeviceToolsViewModel.self) private var tools
 
     var body: some View {
@@ -371,14 +387,14 @@ private struct DisplayToolsView: View {
                 ToolButton(title: "Dark", systemImage: "moon.fill") { run(.appearance(dark: true)) }
                 ToolButton(title: "Light", systemImage: "sun.max.fill") { run(.appearance(dark: false)) }
             }
-            if DeviceTool.statusBar(clean: true).isSupported(for: device) {
+            if targets.offers(.statusBar(clean: true)) {
                 row("Status bar") {
                     ToolButton(title: "Clean 9:41") { run(.statusBar(clean: true)) }
                     ToolButton(title: "Reset") { run(.statusBar(clean: false)) }
                 }
             }
-            if device.platform == .android {
-                if DeviceTool.rotate.isSupported(for: device) {
+            if targets.includes(.android) {
+                if targets.offers(.rotate) {
                     row("Orientation") {
                         ToolButton(title: "Rotate", systemImage: "rotate.right") { run(.rotate) }
                     }
@@ -404,19 +420,25 @@ private struct DisplayToolsView: View {
     }
 
     private func run(_ tool: DeviceTool) {
-        Task { await tools.perform(tool, on: device) }
+        Task { await tools.perform(tool, on: targets.devices) }
     }
 }
 
 /// Slows the network of the device down: the same presets as the Network panel.
 private struct NetworkToolsView: View {
-    let device: Device
+    let targets: ToolTargets
     @Environment(NetworkViewModel.self) private var network
     @State private var latency = ""
     @State private var down = ""
     @State private var up = ""
 
-    private var current: NetworkConditions { network.conditions(for: device) }
+    private var device: Device { targets.primary }
+
+    /// What the devices have, or Mixed when they do not agree.
+    private var current: NetworkConditions {
+        let all = targets.devices.map { network.conditions(for: $0) }
+        return all.dropFirst().allSatisfy { $0 == all[0] } ? all[0] : NetworkConditions(name: "Mixed")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -437,19 +459,23 @@ private struct NetworkToolsView: View {
                 field("kbps up", $up)
                 Button("Apply") {
                     let custom = NetworkConditions(name: "Custom", latencyMs: Int(latency) ?? 0, downKbps: Int(down) ?? 0, upKbps: Int(up) ?? 0)
-                    Task { await network.setConditions(custom, for: device) }
+                    set(custom)
                 }
                 .controlSize(.small)
             }
             Text(explanation)
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !network.slowsEmulator(device), let message = network.setupMessage {
+            if targets.devices.contains(where: { !network.slowsEmulator($0) }), let message = network.setupMessage {
                 Text(message).font(.system(size: 11)).foregroundStyle(.blue).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     private var explanation: String {
+        if targets.isGroup {
+            return "Each device is slowed on its own: emulators by the emulator, the others through Deckhand's proxy, which starts capturing them. "
+                + "No Limit puts them all back."
+        }
         if network.slowsEmulator(device) {
             return "The emulator slows down all of its traffic, with or without capturing. Offline turns airplane mode on."
         }
@@ -464,32 +490,39 @@ private struct NetworkToolsView: View {
 
     private func choose(_ name: String) {
         guard let preset = NetworkConditions.presets.first(where: { $0.name == name }) else { return }
-        Task { await network.setConditions(preset, for: device) }
+        set(preset)
+    }
+
+    /// One after the other: they share the proxy, and each may have to start capturing first.
+    private func set(_ conditions: NetworkConditions) {
+        Task { for device in targets.devices { await network.setConditions(conditions, for: device) } }
     }
 }
 
 private struct CaptureToolsView: View {
-    let device: Device
+    let targets: ToolTargets
     @Environment(DeviceToolsViewModel.self) private var tools
+
+    private var recording: [Device] { targets.devices.filter { tools.isRecording($0) } }
+    private var notRecording: [Device] { targets.devices.filter { !tools.isRecording($0) && DeviceTool.startRecording.isSupported(for: $0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                ToolButton(title: "Screenshot", systemImage: "camera") { run(.screenshot) }
-                if DeviceTool.startRecording.isSupported(for: device) {
-                    if tools.isRecording(device) {
-                        ToolButton(title: "Stop Recording", systemImage: "stop.circle.fill") { run(.stopRecording) }
-                    } else {
-                        ToolButton(title: "Record", systemImage: "record.circle") { run(.startRecording) }
-                    }
+                ToolButton(title: "Screenshot", systemImage: "camera") { run(.screenshot, on: targets.devices) }
+                if !notRecording.isEmpty {
+                    ToolButton(title: "Record", systemImage: "record.circle") { run(.startRecording, on: notRecording) }
+                }
+                if !recording.isEmpty {
+                    ToolButton(title: "Stop Recording", systemImage: "stop.circle.fill") { run(.stopRecording, on: recording) }
                 }
             }
             Hint("Saved to \(Preferences.captureDirectory). Change it in Settings.")
         }
     }
 
-    private func run(_ tool: DeviceTool) {
-        Task { await tools.perform(tool, on: device) }
+    private func run(_ tool: DeviceTool, on devices: [Device]) {
+        Task { await tools.perform(tool, on: devices) }
     }
 }
 

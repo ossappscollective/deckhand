@@ -23,6 +23,8 @@ struct HubView: View {
     @State private var dragStartWidth: CGFloat?
     @State private var creating: Platform?
     @State private var mirrors = MirrorStage()
+    /// Whether the tools column acts on the focused device or on every running device on the stage.
+    @State private var toolScope = ToolScope.focused
     @State private var deleting: Device?
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var windowFit = WindowFit()
@@ -145,7 +147,11 @@ struct HubView: View {
             tools.didRotate = { [mirrors] device, clockwise in mirrors.existing(device.id)?.rotated(device, clockwise: clockwise) }
             tools.onScreenshotCaptured = { ScreenshotThumbnail.shared.show(path: $0) }
         }
-        .onChange(of: workspace.stage) { _, stage in mirrors.keep(Set(stage)) }
+        .onChange(of: workspace.stage) { _, stage in
+            mirrors.keep(Set(stage))
+            // a device added later must not be hit by an action that was meant for the ones that were there
+            toolScope = .focused
+        }
         .onChange(of: list.iosDevices + list.androidDevices + list.physicalDevices) { _, devices in
             Task { await network.deviceListChanged(devices) }
         }
@@ -185,6 +191,14 @@ struct HubView: View {
     /// The devices on the stage as the log and network panels list them, each in the colour of its pane.
     private var panelDevices: [PanelDevice] {
         stageDevices.map { PanelDevice(device: $0, tint: DeviceTint.color(workspace.tint(of: $0.id)) ?? .secondary) }
+    }
+
+    /// The devices the tools column acts on when it is set to all of them: the running ones, the focused first. Nil when it
+    /// acts on the focused device alone.
+    private var toolGroup: [Device]? {
+        let running = stageDevices.filter { $0.state == .running }
+        guard toolScope == .all, running.count > 1 else { return nil }
+        return running.filter { $0.id == workspace.focus } + running.filter { $0.id != workspace.focus }
     }
 
     private var focusedMirror: MirrorController? { selected.map { mirrors.controller(for: $0, tools: tools) } }
@@ -293,7 +307,7 @@ struct HubView: View {
                             if logMode != .full {
                                 header(device)
                                 Divider()
-                                DeviceManageContent(device: device, onGone: { router.selection = nil })
+                                DeviceManageContent(device: device, group: toolGroup, onGone: { router.selection = nil })
                             }
                             if logMode != .hidden {
                                 if logMode == .split {
@@ -358,10 +372,10 @@ struct HubView: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard device.state == .running else { return false }
+                let targets = (toolGroup ?? [device]).filter { $0.state == .running }
                 let paths = urls.filter(\.isFileURL).map(\.path)
-                guard !paths.isEmpty else { return false }
-                Task { await tools.drop(paths, on: device) }
+                guard !targets.isEmpty, !paths.isEmpty else { return false }
+                for target in targets { Task { await tools.drop(paths, on: target) } }
                 return true
             } isTargeted: { dropTargeted = $0 }
         } else {
@@ -555,14 +569,10 @@ struct HubView: View {
 
     private func header(_ device: Device) -> some View {
         HStack(spacing: 8) {
-            Circle().fill(color(of: device)).frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(device.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text("\(device.osVersion) · \(label(of: device))")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
+            if toolGroup != nil { groupTitle } else { deviceTitle(device) }
             Spacer()
-            if !device.isPhysical, device.state == .running || device.state == .stopped {
+            if stageDevices.count > 1 { scopePicker }
+            if toolGroup == nil, !device.isPhysical, device.state == .running || device.state == .stopped {
                 Button(device.state == .running ? "Stop" : "Start") {
                     // the mirror in this window is the screen, so the device needs no window of its own
                     Task { await list.perform(device.state == .running ? .stop : .startHeadless, on: device) }
@@ -573,6 +583,45 @@ struct HubView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private func deviceTitle(_ device: Device) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color(of: device)).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text("\(device.osVersion) · \(label(of: device))")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// What the tools column is about when it acts on every running device.
+    private var groupTitle: some View {
+        let devices = toolGroup ?? []
+        return HStack(spacing: 8) {
+            HStack(spacing: -3) {
+                ForEach(devices) { device in
+                    RoundedRectangle(cornerRadius: 3).fill(DeviceTint.color(workspace.tint(of: device.id)) ?? .secondary)
+                        .frame(width: 9, height: 9)
+                }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(devices.count) devices").font(.system(size: 14, weight: .semibold))
+                Text(devices.map(\.name).joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    private var scopePicker: some View {
+        let running = stageDevices.filter { $0.state == .running }.count
+        return Picker("", selection: $toolScope) {
+            Text("Focused").tag(ToolScope.focused)
+            Text("All · \(running)").tag(ToolScope.all)
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+        .help("What the tools below act on: the focused device, or every running device in the window")
     }
 
     private func label(of device: Device) -> String {
@@ -587,6 +636,11 @@ struct HubView: View {
     private func color(of device: Device) -> Color {
         SidebarRow.color(for: device.state)
     }
+}
+
+/// What the tools column acts on.
+private enum ToolScope: Hashable {
+    case focused, all
 }
 
 private struct PendingInstall: Identifiable {
