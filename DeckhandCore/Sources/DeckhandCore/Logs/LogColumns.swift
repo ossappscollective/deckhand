@@ -1,11 +1,12 @@
 import Foundation
 
 public enum LogColumn: String, CaseIterable, Codable, Sendable, PanelColumn {
-    case time, level, app, tag, pid, message
+    case time, device, level, app, tag, pid, message
 
     public var title: String {
         switch self {
         case .time: "Time"
+        case .device: "Device"
         case .level: "Level"
         case .app: "App"
         case .tag: "Tag"
@@ -20,6 +21,7 @@ public enum LogColumn: String, CaseIterable, Codable, Sendable, PanelColumn {
     public var defaultWidth: Double {
         switch self {
         case .time: 84
+        case .device: 96
         case .level: 28
         case .app: 110
         case .tag: 110
@@ -32,7 +34,7 @@ public enum LogColumn: String, CaseIterable, Codable, Sendable, PanelColumn {
 
     public var isFlexible: Bool { self == .message }
 
-    public static var defaultOrder: [LogColumn] { [.time, .level, .app, .tag, .message] }
+    public static var defaultOrder: [LogColumn] { [.time, .device, .level, .app, .tag, .message] }
     public static var defaultHidden: Set<LogColumn> { [.pid] }
 }
 

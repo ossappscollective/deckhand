@@ -5,18 +5,19 @@ import SwiftUI
 /// The device log: search, level and app filters, and a live list that follows the tail.
 struct LogPanelView: View {
     let device: Device
+    /// The devices on the stage: with several, their lines are in the list together and each can be shown or hidden.
+    let stage: [PanelDevice]
     let model: LogViewModel
     let kind: Binding<PanelKind>
     let isFull: Bool
+    /// Gives a device of the stage the focus.
+    let onFocus: (String) -> Void
     let onToggleFull: () -> Void
     let onClose: () -> Void
 
     @AppStorage("logColumnLayout") private var layoutJSON = ""
     /// Following the newest line. Scrolling up with the trackpad or wheel turns it off, reaching the end turns it on.
     @State private var isAtBottom = true
-    @State private var endIsVisible = true
-    @State private var scrollPhase: ScrollPhase = .idle
-    @State private var followTask: Task<Void, Never>?
     @State private var selection: Set<Int> = []
     @State private var selectionAnchor: Int?
     @State private var scrollRequest = 0
@@ -27,9 +28,15 @@ struct LogPanelView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if showsDevices {
+                DeviceChips(devices: stage, selection: $model.shownDevices, focus: device.id, onFocus: onFocus)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                Divider()
+            }
             filterBar(filter: $model.filter)
             Divider()
-            PanelColumnHeader(layout: Binding(get: { layout }, set: { layout = $0 }), showsTimeFormat: true)
+            PanelColumnHeader(layout: Binding(get: { layout }, set: { layout = $0 }), showsTimeFormat: true, leftOut: leftOut)
             Divider()
             content
         }
@@ -40,6 +47,13 @@ struct LogPanelView: View {
             if empty { isAtBottom = true }
         }
     }
+
+    private var showsDevices: Bool { stage.count > 1 }
+
+    /// The device column is there to tell devices apart, so a stage of one has none.
+    private var leftOut: Set<LogColumn> { showsDevices ? [] : [.device] }
+
+    private var tags: [String: PanelDevice] { Dictionary(uniqueKeysWithValues: stage.map { ($0.id, $0) }) }
 
     // MARK: Header
 
@@ -54,7 +68,7 @@ struct LogPanelView: View {
             headerButton("arrow.down.to.line", isAtBottom ? "Following the newest line" : "Jump to the newest line and follow",
                          tint: isAtBottom ? .accentColor : .secondary) { scrollRequest += 1 }
             copyMenu
-            headerButton("trash", "Clear") { model.clear() }
+            clearButton
             Divider().frame(height: 14)
             headerButton(isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          isFull ? "Show the tools again" : "Use the whole right panel", action: onToggleFull)
@@ -68,16 +82,32 @@ struct LogPanelView: View {
     private var status: some View {
         switch model.state {
         case .streaming:
-            Text(model.filter.isActive ? "\(model.visible.count) of \(model.totalCount)" : "\(model.totalCount) lines")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            if model.isPaused {
-                Text("paused · \(model.queuedWhilePaused) waiting").font(.system(size: 11)).foregroundStyle(.orange)
-            }
+            if model.isPaused { Text("paused").font(.system(size: 11)).foregroundStyle(.orange) }
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1)
         case .idle:
             Text(device.state == .running ? "" : "Start the device to see its log")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    /// With several devices, clearing asks which one's lines go.
+    @ViewBuilder
+    private var clearButton: some View {
+        if showsDevices {
+            Menu {
+                Button("Everything") { model.clear() }
+                Divider()
+                ForEach(stage) { entry in
+                    Button(entry.device.name) { model.clear(device: entry.id) }
+                }
+            } label: {
+                Image(systemName: "trash").foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Clear")
+        } else {
+            headerButton("trash", "Clear") { model.clear() }
         }
     }
 
@@ -171,70 +201,41 @@ struct LogPanelView: View {
             }
             .frame(maxWidth: .infinity)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(model.visible) { entry in
-                            LogRow(entry: entry, layout: layout, isSelected: selection.contains(entry.id))
-                                .id(entry.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture { select(entry) }
-                                .contextMenu { contextMenu(for: entry) }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                // the native anchor keeps the end in view as lines arrive; scrolling up releases it and the view stays put
-                .onAppear {
-                    if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .onScrollPhaseChange { _, phase in scrollPhase = phase }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 24
-                } action: { _, atEnd in
-                    endIsVisible = atEnd
-                    // only the user's own scrolling changes following: growing content briefly looks like "not at the end"
-                    if scrollPhase == .interacting || scrollPhase == .decelerating { isAtBottom = atEnd }
-                }
-                .onChange(of: model.visible.last?.id) { _, last in
-                    guard isAtBottom, let last else { return }
-                    followTask?.cancel()
-                    // lines can arrive faster than they are drawn, so scroll once per pause
-                    followTask = Task {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(last, anchor: .bottom)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.visible) { entry in
+                        LogRow(entry: entry, layout: layout, leftOut: leftOut, device: tags[entry.deviceId],
+                               isSelected: selection.contains(entry.id))
+                            .contentShape(Rectangle())
+                            .onTapGesture { select(entry) }
+                            .contextMenu { contextMenu(for: entry) }
                     }
                 }
-                .onChange(of: scrollRequest) { _, _ in
-                    isAtBottom = true
-                    if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
-                .focusable()
-                .focused($listFocused)
-                .focusEffectDisabled()
-                .onKeyPress(characters: CharacterSet(charactersIn: "a"), phases: .down) { press in
-                    guard press.modifiers.contains(.command) else { return .ignored }
-                    selection = Set(model.visible.map(\.id))
-                    return .handled
-                }
-                .onKeyPress(.escape) {
-                    guard !selection.isEmpty else { return .ignored }
-                    selection = []
-                    return .handled
-                }
-                .onCopyCommand {
-                    let text = model.text(of: selectedEntries)
-                    return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
-                }
+                .padding(.vertical, 2)
+            }
+            .followsTail(isFollowing: $isAtBottom, jump: scrollRequest)
+            .focusable()
+            .focused($listFocused)
+            .focusEffectDisabled()
+            .onKeyPress(characters: CharacterSet(charactersIn: "a"), phases: .down) { press in
+                guard press.modifiers.contains(.command) else { return .ignored }
+                selection = Set(model.visible.map(\.id))
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard !selection.isEmpty else { return .ignored }
+                selection = []
+                return .handled
+            }
+            .onCopyCommand {
+                let text = model.text(of: selectedEntries)
+                return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
             }
         }
     }
 
     private var emptyText: String {
-        if model.state == .streaming, model.totalCount > 0 { return "No line matches the filter" }
+        if model.state == .streaming, model.isFiltering { return "No line matches the filter" }
         return model.state == .streaming ? "Waiting for log lines…" : ""
     }
 
@@ -305,11 +306,14 @@ struct LogPanelView: View {
 private struct LogRow: View {
     let entry: LogEntry
     let layout: LogColumnLayout
+    let leftOut: Set<LogColumn>
+    /// The device that wrote the line, when several are on the stage.
+    let device: PanelDevice?
     var isSelected = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            ForEach(layout.visible, id: \.self) { column in
+            ForEach(layout.visible(without: leftOut), id: \.self) { column in
                 cell(column)
             }
         }
@@ -318,6 +322,9 @@ private struct LogRow: View {
         .padding(.vertical, 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? Color.accentColor.opacity(0.28) : Color.clear)
+        .overlay(alignment: .leading) {
+            if let device { Rectangle().fill(device.tint).frame(width: 2) }
+        }
     }
 
     @ViewBuilder
@@ -326,6 +333,12 @@ private struct LogRow: View {
         case .time:
             Text(layout.timeFormat.format(entry.time)).foregroundStyle(.secondary).lineLimit(1)
                 .frame(width: layout.width(of: .time), alignment: .leading)
+        case .device:
+            HStack(spacing: 4) {
+                if let device { RoundedRectangle(cornerRadius: 2).fill(device.tint).frame(width: 7, height: 7) }
+                Text(device?.device.name ?? "").foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: layout.width(of: .device), alignment: .leading)
         case .level:
             Text(entry.level.letter).fontWeight(.bold).foregroundStyle(color)
                 .frame(width: layout.width(of: .level), alignment: .leading)

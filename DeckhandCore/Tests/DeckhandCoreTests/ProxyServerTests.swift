@@ -760,3 +760,171 @@ private func seconds(_ work: () async throws -> Void) async rethrows -> TimeInte
     #expect(model.conditions(for: avd) == edge)
     #expect(model.conditions == .online)        // nothing selected: the panel shows nothing
 }
+
+// MARK: Ports of devices
+
+@Test func whatComesThroughADevicesPortIsThatDevicesAndNothingElses() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    var options = ProxyOptions()
+    options.inspects = { $0.deviceId != nil || $0.app == "TestApp" }
+    let proxy = try startProxy(authority, options: options, recorder: recorder)
+    defer { proxy.stop() }
+    let first = try proxy.openPort(forDevice: "emulator-A")
+    let second = try proxy.openPort(forDevice: "emulator-B")
+    #expect(Set([first, second, proxy.port]).count == 3)
+    #expect(proxy.port(forDevice: "emulator-A") == first)
+
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    _ = try await session(proxyPort: first).data(from: url)
+    _ = try await session(proxyPort: second).data(from: url)
+    _ = try await session(proxyPort: proxy.port).data(from: url)
+
+    let flows = await recorder.waitForFlows(3)
+    #expect(flows.map(\.client.deviceId) == ["emulator-A", "emulator-B", nil])
+}
+
+@Test func openingADevicesPortTwiceGivesTheSamePort() throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let proxy = try startProxy(authority, recorder: FlowRecorder())
+    defer { proxy.stop() }
+    #expect(try proxy.openPort(forDevice: "A") == proxy.openPort(forDevice: "A"))
+}
+
+@Test func aClosedDevicePortRefusesConnectionsAndTheOthersKeepWorking() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let proxy = try startProxy(authority, recorder: recorder)
+    defer { proxy.stop() }
+    let gone = try proxy.openPort(forDevice: "A")
+    let kept = try proxy.openPort(forDevice: "B")
+    proxy.closePort(forDevice: "A")
+    #expect(proxy.port(forDevice: "A") == nil)
+
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    await #expect(throws: (any Error).self) { _ = try await session(proxyPort: gone).data(from: url) }
+    _ = try await session(proxyPort: kept).data(from: url)
+    #expect((await recorder.waitForFlows(1)).first?.client.deviceId == "B")
+}
+
+@Test func stoppingTheProxyClosesTheDevicePortsToo() throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let proxy = try startProxy(authority, recorder: FlowRecorder())
+    try proxy.openPort(forDevice: "A")
+    proxy.stop()
+    #expect(proxy.port(forDevice: "A") == nil)
+    #expect(proxy.port == 0)
+}
+
+@Test func aDeviceCanBeCutOffWithoutTheOthersNoticing() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let proxy = try startProxy(authority, options: ProxyOptions(), recorder: recorder)
+    defer { proxy.stop() }
+    let cut = try proxy.openPort(forDevice: "cut")
+    let free = try proxy.openPort(forDevice: "free")
+    proxy.setConditions(.offlineProfile, forDevice: "cut")
+    #expect(proxy.conditions(forDevice: "cut").offline)
+    #expect(!proxy.conditions(forDevice: "free").offline)
+    #expect(!proxy.conditions.offline)   // what a device without a setting of its own gets
+
+    let url = "http://127.0.0.1:\(upstream.port)/x"
+    let refused = try await curl(proxyPort: cut, url: url)
+    let served = try await curl(proxyPort: free, url: url)
+    #expect(refused.exit != 0)
+    #expect(served.exit == 0 && served.code == "200")
+}
+
+@Test func theConditionsOfADeviceChangeWhileItsConnectionIsOpen() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let proxy = try startProxy(authority, recorder: FlowRecorder())
+    defer { proxy.stop() }
+    let port = try proxy.openPort(forDevice: "A")
+    let urlSession = session(proxyPort: port)
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    _ = try await urlSession.data(from: url)   // keeps its connection
+    proxy.setConditions(.offlineProfile, forDevice: "A")
+    await #expect(throws: (any Error).self) { _ = try await urlSession.data(from: url) }
+    proxy.setConditions(.online, forDevice: "A")
+    _ = try await urlSession.data(from: url)
+}
+
+@Test func aDeviceStartsWithTheConditionsEveryoneHas() {
+    let proxy = ProxyServer(authority: try! makeAuthority(), onFlow: { _ in })
+    proxy.conditions = .offlineProfile
+    #expect(proxy.conditions(forDevice: "new").offline)
+    proxy.setConditions(.online, forDevice: "new")
+    #expect(!proxy.conditions(forDevice: "new").offline)
+}
+
+// MARK: Several devices
+
+@MainActor
+@Test func eachDeviceHasItsOwnSlowdown() async throws {
+    let runner = MockShellRunner()
+    let backup = NSTemporaryDirectory() + "deckhand-test-\(UUID().uuidString).json"
+    let model = NetworkViewModel(runner: runner, systemProxy: SystemProxy(runner: runner, backupPath: backup),
+                                 makeAuthority: { try makeAuthority() }, locateSDK: { nil })
+    let a = Device(id: "a", name: "A", platform: .ios, osVersion: "26", state: .running)
+    let b = Device(id: "b", name: "B", platform: .ios, osVersion: "26", state: .running)
+    let threeG = NetworkConditions.presets.first { $0.name == "3G" }!
+    let edge = NetworkConditions.presets.first { $0.name == "Edge" }!
+    await model.start(routeMac: false, for: b)
+    await model.setConditions(threeG, for: a)
+    #expect(model.conditions(for: a) == threeG)
+    #expect(model.conditions(for: b) == .online)   // the other one did not follow
+    await model.setConditions(edge, for: b)
+    #expect(model.conditions(for: a) == threeG && model.conditions(for: b) == edge)
+    // lifting one ends the capturing the slowdown started for it, and only for it
+    await model.setConditions(.online, for: a)
+    #expect(!model.isCapturing(a) && model.isCapturing(b))
+    #expect(model.conditions(for: b) == edge)
+    await model.stop()
+}
+
+@MainActor
+@Test func anAndroidDeviceIsPointedAtAPortOfItsOwn() async throws {
+    let runner = MockShellRunner()
+    let adb = "/sdk/platform-tools/adb"
+    runner.responses["\(adb) devices"] = .success("List of devices attached\nemulator-5554\tdevice\nemulator-5556\tdevice\n")
+    for serial in ["emulator-5554", "emulator-5556"] {
+        runner.responses["\(adb) -s \(serial) shell pm path \(DeviceProxySetup.helperPackage)"] = .success("package:/data/app/helper.apk")
+    }
+    let backup = NSTemporaryDirectory() + "deckhand-test-\(UUID().uuidString).json"
+    let model = NetworkViewModel(runner: runner, systemProxy: SystemProxy(runner: runner, backupPath: backup),
+                                 makeAuthority: { try makeAuthority() }, helperAPK: { "/helper.apk" },
+                                 locateSDK: { AndroidSDK(root: "/sdk") })
+    let first = Device(id: "A", name: "A", platform: .android, osVersion: "API 36", state: .running, serial: "emulator-5554")
+    let second = Device(id: "B", name: "B", platform: .android, osVersion: "API 36", state: .running, serial: "emulator-5556")
+    await model.start(routeMac: false, for: first)
+    await model.start(routeMac: false, for: second)
+    func reverse(_ serial: String) -> Int? {
+        runner.commands.compactMap { command -> Int? in
+            guard command.contains("-s \(serial) reverse tcp:\(DeviceProxySetup.devicePort) tcp:") else { return nil }
+            return Int(command.components(separatedBy: "tcp:").last ?? "")
+        }.last
+    }
+    let a = try #require(reverse("emulator-5554"))
+    let b = try #require(reverse("emulator-5556"))
+    #expect(a != b)
+    #expect(a != model.port && b != model.port)
+    await model.stop()
+}

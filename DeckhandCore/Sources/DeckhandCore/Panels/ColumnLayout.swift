@@ -51,12 +51,25 @@ public struct ColumnLayout<Column: PanelColumn>: Equatable, Codable, Sendable {
 
     public init(order: [Column]? = nil, hidden: Set<Column>? = nil, widths: [Column: Double] = [:],
                 timeFormat: TimeFormat = .milliseconds) {
-        let order = order ?? Column.defaultOrder
-        // every column is always in `order`, so a column added later is not lost from a saved layout
-        self.order = order + Column.allCases.filter { !order.contains($0) }
+        self.order = Self.complete(order ?? Column.defaultOrder)
         self.hidden = (hidden ?? Column.defaultHidden).filter { !$0.isFlexible }
         self.widths = widths
         self.timeFormat = timeFormat
+    }
+
+    /// Every column is always in `order`, so a column added later is not lost from a saved layout. It goes where the default
+    /// order puts it, after the column that comes before it there, rather than at the end.
+    private static func complete(_ order: [Column]) -> [Column] {
+        var order = order
+        for column in Column.allCases where !order.contains(column) {
+            let before = Column.defaultOrder.prefix { $0 != column }.reversed().first { order.contains($0) }
+            if let before, let index = order.firstIndex(of: before), Column.defaultOrder.contains(column) {
+                order.insert(column, at: index + 1)
+            } else {
+                order.append(column)
+            }
+        }
+        return order
     }
 
     public init?(json: String) {
@@ -69,6 +82,9 @@ public struct ColumnLayout<Column: PanelColumn>: Equatable, Codable, Sendable {
     }
 
     public var visible: [Column] { order.filter { !hidden.contains($0) } }
+
+    /// The columns that show when a panel leaves some out for now (the device column of a stage of one).
+    public func visible(without left: Set<Column>) -> [Column] { visible.filter { !left.contains($0) } }
 
     public func width(of column: Column) -> Double { widths[column] ?? column.defaultWidth }
 

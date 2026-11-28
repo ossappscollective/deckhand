@@ -5,9 +5,13 @@ import SwiftUI
 /// HTTP and HTTPS traffic of the selected device: a request list with search and filters, and a detail pane.
 struct NetworkPanelView: View {
     let device: Device
+    /// The devices on the stage: with several, their requests are in the list together and each can be shown or hidden.
+    let stage: [PanelDevice]
     let model: NetworkViewModel
     let kind: Binding<PanelKind>
     let isFull: Bool
+    /// Gives a device of the stage the focus.
+    let onFocus: (String) -> Void
     let onToggleFull: () -> Void
     let onClose: () -> Void
 
@@ -17,19 +21,21 @@ struct NetworkPanelView: View {
     @State private var dismissedTrust: Set<String> = []
     @State private var showCustomConditions = false
     @State private var isAtBottom = true
-    @State private var scrollPhase: ScrollPhase = .idle
     @State private var scrollRequest = 0
-    @State private var followTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
             header
             Divider()
+            if showsDevices {
+                deviceChips(selection: $model.shownDevices)
+                Divider()
+            }
             filterBar(filter: $model.filter)
             Divider()
             banner
-            PanelColumnHeader(layout: Binding(get: { layout }, set: { layout = $0 }), showsTimeFormat: true)
+            PanelColumnHeader(layout: Binding(get: { layout }, set: { layout = $0 }), showsTimeFormat: true, leftOut: leftOut)
             Divider()
             if model.selectedFlow != nil {
                 VSplitView {
@@ -43,7 +49,54 @@ struct NetworkPanelView: View {
         }
         .background(.background)
         .onAppear { isAtBottom = true }
-        .task(id: device.id) { await model.select(device) }
+        .task(id: StageKey(devices: stage.map(\.device), focus: device.id)) {
+            await model.setStage(stage.map(\.device), focus: device)
+        }
+    }
+
+    /// What the model follows: the devices on the stage, and which has the focus.
+    private struct StageKey: Equatable {
+        let devices: [Device]
+        let focus: String
+    }
+
+    private var showsDevices: Bool { stage.count > 1 }
+
+    /// The device column is there to tell devices apart, so a stage of one has none.
+    private var leftOut: Set<HTTPColumn> { showsDevices ? [] : [.device] }
+
+    private var tags: [String: PanelDevice] { Dictionary(uniqueKeysWithValues: stage.map { ($0.id, $0) }) }
+
+    // MARK: Devices
+
+    /// A chip for each device: its name shows or hides its requests, and its record button starts or stops capturing it,
+    /// which changes the device's proxy and so is never done by putting a device on the stage.
+    private func deviceChips(selection: Binding<DeviceSelection>) -> some View {
+        DeviceChips(devices: stage, selection: selection, focus: device.id, onFocus: onFocus) { entry in
+            HStack(spacing: 4) {
+                if model.conditions(for: entry.device).isLimited {
+                    Text(model.conditions(for: entry.device).name).font(.system(size: 10)).foregroundStyle(.orange)
+                }
+                Button { Task { await toggleCapture(entry.device) } } label: {
+                    Image(systemName: model.isCapturing(entry.device) ? "record.circle.fill" : "record.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(model.isCapturing(entry.device) ? Color.red : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(entry.device.state != .running)
+                .help(model.isCapturing(entry.device) ? "Stop capturing \(entry.device.name)" : "Start capturing \(entry.device.name)")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+    }
+
+    private func toggleCapture(_ device: Device) async {
+        if model.isCapturing(device) {
+            await model.stopCapture(device)
+        } else {
+            await model.start(routeMac: routesMac && device.platform == .ios && !device.isPhysical, for: device)
+        }
     }
 
     private var layout: HTTPColumnLayout {
@@ -56,7 +109,7 @@ struct NetworkPanelView: View {
     private var header: some View {
         HStack(spacing: 8) {
             PanelKindPicker(kind: kind)
-            captureToggle
+            if !showsDevices { captureToggle }
             statusText
             Spacer()
             conditionsMenu
@@ -134,8 +187,8 @@ struct NetworkPanelView: View {
     @ViewBuilder
     private var statusText: some View {
         switch model.state {
-        case .running(let port) where model.isCapturing(device):
-            Text(model.filter.isActive || model.limitsToDevice ? "\(model.visible.count) of \(model.totalCount) · :\(String(port))" : "\(model.totalCount) requests · :\(String(port))")
+        case .running(let port) where model.isCapturing(device) || showsDevices && !model.captured.isEmpty:
+            Text("port \(String(port))")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1)
@@ -207,7 +260,7 @@ struct NetworkPanelView: View {
                             onCurrentApp: {}, loadYourApps: {}, seenTitle: "Seen in the traffic", showsCurrentApp: false)
 
             Menu {
-                Toggle("Only this device", isOn: Binding(get: { model.limitsToDevice }, set: { model.limitsToDevice = $0 }))
+                Toggle(showsDevices ? "Only devices in the view" : "Only this device", isOn: Binding(get: { model.limitsToDevice }, set: { model.limitsToDevice = $0 }))
                 Toggle("Hide tunnels", isOn: filter.hidesTunnels)
             } label: {
                 Image(systemName: "ellipsis")
@@ -271,51 +324,34 @@ struct NetworkPanelView: View {
 
     // MARK: List
 
+    private var waitingText: String {
+        if showsDevices { return stage.contains { model.isCapturing($0.device) } ? "Waiting for requests…" : "Capture is off" }
+        return model.isCapturing(device) ? "Waiting for requests from \(device.name)…" : "Capture is off"
+    }
+
     @ViewBuilder
     private var list: some View {
         if model.visible.isEmpty {
             VStack(spacing: 6) {
                 Spacer()
-                Text(model.isCapturing(device) ? "Waiting for requests from \(device.name)…" : "Capture is off")
+                Text(waitingText)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
             }
             .frame(maxWidth: .infinity)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.visible) { flow in
-                            FlowRow(flow: flow, layout: layout, isSelected: model.selectedFlowId == flow.id)
-                                .id(flow.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture { model.selectedFlowId = flow.id }
-                                .contextMenu { FlowActions(flow: flow, model: model) }
-                        }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.visible) { flow in
+                        FlowRow(flow: flow, layout: layout, leftOut: leftOut, device: model.deviceId(of: flow).flatMap { tags[$0] },
+                                isSelected: model.selectedFlowId == flow.id)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.selectedFlowId = flow.id }
+                            .contextMenu { FlowActions(flow: flow, model: model) }
                     }
-                }
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .onScrollPhaseChange { _, phase in scrollPhase = phase }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 24
-                } action: { _, atEnd in
-                    if scrollPhase == .interacting || scrollPhase == .decelerating { isAtBottom = atEnd }
-                }
-                .onChange(of: model.visible.last?.id) { _, last in
-                    guard isAtBottom, let last else { return }
-                    followTask?.cancel()
-                    followTask = Task {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(last, anchor: .bottom)
-                    }
-                }
-                .onChange(of: scrollRequest) { _, _ in
-                    isAtBottom = true
-                    if let last = model.visible.last?.id { proxy.scrollTo(last, anchor: .bottom) }
                 }
             }
+            .followsTail(isFollowing: $isAtBottom, jump: scrollRequest)
         }
     }
 }
@@ -323,17 +359,23 @@ struct NetworkPanelView: View {
 private struct FlowRow: View {
     let flow: HTTPFlow
     let layout: HTTPColumnLayout
+    let leftOut: Set<HTTPColumn>
+    /// The device that sent the request, when several are on the stage.
+    let device: PanelDevice?
     let isSelected: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            ForEach(layout.visible, id: \.self) { column in cell(column) }
+            ForEach(layout.visible(without: leftOut), id: \.self) { column in cell(column) }
         }
         .font(.system(size: 11, design: .monospaced))
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? Color.accentColor.opacity(0.28) : (flow.state == .failed ? Color.red.opacity(0.08) : Color.clear))
+        .overlay(alignment: .leading) {
+            if let device { Rectangle().fill(device.tint).frame(width: 2) }
+        }
     }
 
     @ViewBuilder
@@ -341,6 +383,12 @@ private struct FlowRow: View {
         let width = layout.width(of: column)
         switch column {
         case .id: Text("\(flow.id)").foregroundStyle(.secondary).frame(width: width, alignment: .leading)
+        case .device:
+            HStack(spacing: 4) {
+                if let device { RoundedRectangle(cornerRadius: 2).fill(device.tint).frame(width: 7, height: 7) }
+                Text(device?.device.name ?? "").foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: width, alignment: .leading)
         case .time: Text(layout.timeFormat.format(flow.timeText)).foregroundStyle(.secondary).frame(width: width, alignment: .leading)
         case .status: Text(flow.statusText).foregroundStyle(statusColor).frame(width: width, alignment: .leading)
         case .method: Text(flow.method).fontWeight(.semibold).frame(width: width, alignment: .leading)

@@ -140,11 +140,96 @@ private let simulator = Device(id: "SIM", name: "iPhone", platform: .ios, osVers
 
 @Test func httpColumnsAreAConfigurableLayout() throws {
     var layout = HTTPColumnLayout()
-    #expect(layout.visible == [.status, .method, .host, .path, .app, .type, .size, .duration])
+    #expect(layout.visible == [.device, .status, .method, .host, .path, .app, .type, .size, .duration])
     layout.setVisible(.path, false)
     #expect(layout.visible.contains(.path))   // the URL cannot be hidden
     layout.setVisible(.time, true)
-    layout.move(.time, to: .status)
+    layout.move(.time, to: .device)
     #expect(layout.visible.first == .time)
     #expect(try #require(HTTPColumnLayout(json: layout.json)) == layout)
+}
+
+// MARK: Several devices
+
+private let tablet = Device(id: "TAB", name: "iPad", platform: .ios, osVersion: "iOS", state: .running)
+private let emulator = Device(id: "Pixel", name: "Pixel", platform: .android, osVersion: "API 36", state: .running, serial: "emulator-5554")
+
+@MainActor
+@Test func theRequestsOfEveryDeviceOnTheStageShowTogether() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.receive(flow(3, device: "ELSEWHERE"))
+    model.flushPending()
+    #expect(model.visible.map(\.id) == [1, 2])   // what a device off the stage sent does not
+    #expect(model.deviceId(of: model.visible[1]) == "TAB")
+}
+
+@MainActor
+@Test func aDeviceCanBeShownAloneAndComesBackWhenAllAreChosen() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.flushPending()
+    model.shownDevices.solo("TAB")
+    #expect(model.visible.map(\.id) == [2])
+    model.shownDevices.solo("TAB")
+    #expect(model.visible.map(\.id) == [1, 2])
+}
+
+@MainActor
+@Test func theFocusedDeviceOfTheNetworkAlwaysShows() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.flushPending()
+    model.shownDevices.solo("SIM")
+    // the filter and the setup are the focused device's, so its requests are not the ones to hide
+    await model.setStage([simulator, tablet], focus: tablet)
+    #expect(model.shownDevices.shows("TAB"))
+    #expect(model.visible.map(\.id) == [1, 2])
+}
+
+@MainActor
+@Test func aDeviceThatLeavesTheStageIsNotWhatIsChosenAnyMore() async {
+    let model = makeModel()
+    await model.setStage([simulator, tablet], focus: simulator)
+    model.receive(flow(1, device: "SIM"))
+    model.receive(flow(2, device: "TAB"))
+    model.flushPending()
+    model.shownDevices.solo("TAB")
+    await model.setStage([simulator], focus: simulator)
+    #expect(model.shownDevices.isAll)
+    #expect(model.visible.map(\.id) == [1])
+}
+
+@MainActor
+@Test func androidRequestsAreToldApartByTheirDeviceNotByTheirToolchain() async {
+    let model = makeModel()
+    await model.setStage([emulator], focus: emulator)
+    model.receive(flow(1, app: "Android (adb)", device: "Pixel"))
+    model.receive(flow(2, app: "Android (adb)", device: "OtherPixel"))
+    model.flushPending()
+    #expect(model.visible.map(\.id) == [1])
+}
+
+@MainActor
+@Test func theFocusedDeviceKeepsItsFilterWhileAnotherDeviceIsAdded() async {
+    let model = makeModel()
+    await model.setStage([simulator], focus: simulator)
+    model.filter = HTTPFilter(query: "mine")
+    await model.setStage([simulator, tablet], focus: simulator)
+    #expect(model.filter.query == "mine")
+    await model.setStage([simulator, tablet], focus: tablet)
+    #expect(model.filter == HTTPFilter())
+}
+
+@Test func theDeviceColumnOfARequestListSitsAfterTheNumberInASavedLayout() {
+    // saved before the device column existed
+    let saved = HTTPColumnLayout(order: [.id, .status, .method, .host, .path, .app, .type, .size, .duration, .time])
+    #expect(saved.order.prefix(3) == [.id, .device, .status])
+    #expect(saved.visible(without: [.device]).first == .status)
 }

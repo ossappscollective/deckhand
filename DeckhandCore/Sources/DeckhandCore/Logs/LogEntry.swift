@@ -39,9 +39,13 @@ public struct LogEntry: Identifiable, Equatable, Sendable {
     /// Android tag, or the subsystem and category on iOS.
     public let tag: String
     public let message: String
+    /// The device the line came from, set when it is read from that device's stream.
+    public var deviceId: String
 
-    public init(id: Int = 0, time: String, level: LogLevel, pid: Int?, app: String?, tag: String, message: String) {
+    public init(id: Int = 0, time: String, level: LogLevel, pid: Int?, app: String?, tag: String, message: String,
+                deviceId: String = "") {
         self.id = id
+        self.deviceId = deviceId
         self.time = time
         self.level = level
         self.pid = pid

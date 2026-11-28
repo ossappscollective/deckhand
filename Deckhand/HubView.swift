@@ -22,7 +22,9 @@ struct HubView: View {
     @AppStorage("hubInspectorFraction") private var inspectorFraction = 0.38
     @State private var dragStartWidth: CGFloat?
     @State private var creating: Platform?
-    @State private var mirror = MirrorController()
+    @State private var mirrors = MirrorStage()
+    /// Whether the tools column acts on the focused device or on every running device on the stage.
+    @State private var toolScope = ToolScope.focused
     @State private var deleting: Device?
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var windowFit = WindowFit()
@@ -32,19 +34,18 @@ struct HubView: View {
     @State private var pinGeneration = 0
 
     var body: some View {
-        @Bindable var router = router
-        content(router: $router.selection)
+        content()
             .frame(minHeight: 360)
     }
 
     // The modifiers are applied in a few steps: one chain this long is more than the compiler can type-check in time.
-    private func content(router selection: Binding<String?>) -> some View {
-        presenting(observing(split(router: selection)))
+    private func content() -> some View {
+        presenting(observing(split()))
     }
 
-    private func split(router selection: Binding<String?>) -> some View {
+    private func split() -> some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            sidebar(selection: selection)
+            sidebar(selection: stageSelection)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
             detail
@@ -68,6 +69,7 @@ struct HubView: View {
                     Label("New Device", systemImage: "plus")
                 }
             }
+            ToolbarItem { layoutMenu }
             ToolbarItem {
                 Toggle(isOn: Binding(get: { showMirror }, set: { value in changePanels { showMirror = value } })) {
                     Label("Mirror", systemImage: "rectangle.on.rectangle")
@@ -100,6 +102,26 @@ struct HubView: View {
             }
     }
 
+    /// How the devices on the stage share the window: where they go and whether they may change places.
+    private var layoutMenu: some View {
+        Menu {
+            Picker("Arrangement", selection: Binding(get: { workspace.arrangement }, set: { workspace.arrangement = $0 })) {
+                Label("Automatic", systemImage: "sparkles.rectangle.stack").tag(StageArrangement.auto)
+                Label("Side by Side", systemImage: "rectangle.split.2x1").tag(StageArrangement.row)
+                Label("Stacked", systemImage: "rectangle.split.1x2").tag(StageArrangement.column)
+                Label("Grid", systemImage: "rectangle.split.2x2").tag(StageArrangement.grid)
+            }
+            .pickerStyle(.inline)
+            Toggle("Reorder Automatically", isOn: Binding(get: { workspace.autoOrder }, set: { workspace.autoOrder = $0 }))
+            Divider()
+            Button("Show Only the Focused Device") { if let id = workspace.focus { workspace.show(id) } }
+                .disabled(workspace.stage.count < 2)
+        } label: {
+            Label("Layout", systemImage: "rectangle.split.2x1")
+        }
+        .help("Several devices in the window: ⌘-click a device in the sidebar to add it. Drag a header onto another pane to swap them.")
+    }
+
     private func observing(_ view: some View) -> some View {
         view
         .focusedSceneValue(\.hubActions, HubActions(device: selected, isRecording: selected.map { tools.isRecording($0) } ?? false,
@@ -122,9 +144,13 @@ struct HubView: View {
             windowFit.barHeight = selected.map { $0.platform == .android || !$0.isPhysical } == true ? Self.barHeight : 0
         }
         .onAppear {
-            tools.didRotate = { mirror.rotated($0, clockwise: $1) }
+            tools.didRotate = { [mirrors] device, clockwise in mirrors.existing(device.id)?.rotated(device, clockwise: clockwise) }
             tools.onScreenshotCaptured = { ScreenshotThumbnail.shared.show(path: $0) }
-            mirror.orientationProvider = { tools.orientation(of: $0) }
+        }
+        .onChange(of: workspace.stage) { _, stage in
+            mirrors.keep(Set(stage))
+            // a device added later must not be hit by an action that was meant for the ones that were there
+            toolScope = .focused
         }
         .onChange(of: list.iosDevices + list.androidDevices + list.physicalDevices) { _, devices in
             Task { await network.deviceListChanged(devices) }
@@ -154,11 +180,50 @@ struct HubView: View {
         }
     }
 
+    private var workspace: HubWorkspace { router.workspace }
+
+    /// The device that has the focus: what the tools, the log, the network panel and the menus act on.
     private var selected: Device? { router.selection.flatMap { list.device(id: $0) } }
+
+    /// The devices on the stage, in the order the user gave them.
+    private var stageDevices: [Device] { workspace.stage.compactMap { list.device(id: $0) } }
+
+    /// The devices on the stage as the log and network panels list them, each in the colour of its pane.
+    private var panelDevices: [PanelDevice] {
+        stageDevices.map { PanelDevice(device: $0, tint: DeviceTint.color(workspace.tint(of: $0.id)) ?? .secondary) }
+    }
+
+    /// The devices the tools column acts on when it is set to all of them: the running ones, the focused first. Nil when it
+    /// acts on the focused device alone.
+    private var toolGroup: [Device]? {
+        let running = stageDevices.filter { $0.state == .running }
+        guard toolScope == .all, running.count > 1 else { return nil }
+        return running.filter { $0.id == workspace.focus } + running.filter { $0.id != workspace.focus }
+    }
+
+    private var focusedMirror: MirrorController? { selected.map { mirrors.controller(for: $0, tools: tools) } }
+
+    /// What the sidebar selects is the stage: a click shows one device alone, ⌘-click adds or takes off one.
+    private var stageSelection: Binding<Set<String>> {
+        Binding(get: { Set(workspace.stage) }, set: { select($0) })
+    }
+
+    private func select(_ ids: Set<String>) {
+        let current = Set(workspace.stage)
+        guard ids != current else { return }
+        guard ids.count > 1 else {
+            if let id = ids.first { workspace.show(id) } else { workspace.clear() }
+            return
+        }
+        for id in workspace.stage where !ids.contains(id) { workspace.remove(id) }
+        for device in list.iosDevices + list.androidDevices + list.physicalDevices where ids.contains(device.id) && !current.contains(device.id) {
+            workspace.add(device.id)
+        }
+    }
 
     // MARK: Sidebar
 
-    private func sidebar(selection: Binding<String?>) -> some View {
+    private func sidebar(selection: Binding<Set<String>>) -> some View {
         List(selection: selection) {
             deviceSection("iOS Simulators", list.iosDevices, error: list.iosError)
             deviceSection("Android Emulators", list.androidDevices, error: list.androidError)
@@ -177,7 +242,8 @@ struct HubView: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             ForEach(devices) { device in
-                SidebarRow(device: device, isBusy: list.busyDeviceIds.contains(device.id))
+                SidebarRow(device: device, isBusy: list.busyDeviceIds.contains(device.id),
+                           tint: workspace.stage.count > 1 ? DeviceTint.color(workspace.tint(of: device.id)) : nil)
                     .tag(device.id)
                     .contextMenu { contextMenu(for: device) }
             }
@@ -186,6 +252,12 @@ struct HubView: View {
 
     @ViewBuilder
     private func contextMenu(for device: Device) -> some View {
+        if workspace.contains(device.id) {
+            Button("Take off the View") { workspace.remove(device.id) }.disabled(workspace.stage.count < 2)
+        } else {
+            Button("Add to the View") { workspace.add(device.id) }
+        }
+        Divider()
         if !device.isPhysical {
             if device.state == .running {
                 Button("Stop") { Task { await list.perform(.stop, on: device) } }
@@ -205,7 +277,7 @@ struct HubView: View {
     private func delete(_ device: Device) {
         Task {
             if await management.delete(device) {
-                if router.selection == device.id { router.selection = nil }
+                workspace.remove(device.id)
                 await list.refresh()
             }
         }
@@ -224,7 +296,7 @@ struct HubView: View {
                 let split = splitWidths(total: geometry.size.width)
                 HStack(spacing: 0) {
                     if showMirror {
-                        MirrorPane(device: device, controller: mirror)
+                        StageView(devices: stageDevices, workspace: workspace, mirrors: mirrors)
                             .frame(width: split.mirror)
                             // the window's own animation moves things; a second one on the width would lag behind it
                             .animation(nil, value: split.mirror)
@@ -235,7 +307,7 @@ struct HubView: View {
                             if logMode != .full {
                                 header(device)
                                 Divider()
-                                DeviceManageContent(device: device, onGone: { router.selection = nil })
+                                DeviceManageContent(device: device, group: toolGroup, onGone: { router.selection = nil })
                             }
                             if logMode != .hidden {
                                 if logMode == .split {
@@ -243,11 +315,13 @@ struct HubView: View {
                                 }
                                 Group {
                                     if panelKind == .network {
-                                        NetworkPanelView(device: device, model: network, kind: kindBinding, isFull: logMode == .full,
+                                        NetworkPanelView(device: device, stage: panelDevices, model: network, kind: kindBinding,
+                                                         isFull: logMode == .full, onFocus: { workspace.focus($0) },
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                          onClose: { setLogMode(.hidden) })
                                     } else {
-                                        LogPanelView(device: device, model: logs, kind: kindBinding, isFull: logMode == .full,
+                                        LogPanelView(device: device, stage: panelDevices, model: logs, kind: kindBinding,
+                                                     isFull: logMode == .full, onFocus: { workspace.focus($0) },
                                                      onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                      onClose: { setLogMode(.hidden) })
                                     }
@@ -274,20 +348,21 @@ struct HubView: View {
             }
             // narrower than this, the picture or the tools column would be pushed out of the window
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { windowFit.measured(detail: $0) }
-            .frame(minWidth: (showMirror ? Self.mirrorMin : 0) + (showInspector || !showMirror ? inspectorMin : 0))
-            .task(id: LogKey(deviceId: device.id, running: device.state == .running,
+            .frame(minWidth: (showMirror ? Self.mirrorMin * (stageDevices.count > 1 ? 2 : 1) : 0)
+                   + (showInspector || !showMirror ? inspectorMin : 0))
+            .task(id: LogKey(devices: stageDevices.map { LogKey.Entry(id: $0.id, running: $0.state == .running) }, focus: device.id,
                              visible: logMode != .hidden && panelKind == .logs && (showInspector || !showMirror))) {
-                if device.state == .running, logMode != .hidden, panelKind == .logs, showInspector || !showMirror {
-                    logs.start(device)
+                if logMode != .hidden, panelKind == .logs, showInspector || !showMirror {
+                    logs.sync(devices: stageDevices, focus: device)
                 } else {
                     logs.stop()
                 }
             }
-            .overlay(alignment: .bottom) { toast(showsAlways: !(showInspector || !showMirror)) }
+            .overlay(alignment: .bottom) { toast(for: device, showsAlways: !(showInspector || !showMirror)) }
             .overlay(alignment: .topTrailing) {
                 // over the mirror the activity has a card of its own
-                if tools.isWorking, !(showMirror && tools.activity?.deviceId == device.id) {
-                    ActivityPill(activity: tools.activity)
+                if tools.isWorking(on: device), !(showMirror && tools.activity(for: device) != nil) {
+                    ActivityPill(activity: tools.activity(for: device))
                 }
             }
             .overlay {
@@ -297,10 +372,10 @@ struct HubView: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard device.state == .running else { return false }
+                let targets = (toolGroup ?? [device]).filter { $0.state == .running }
                 let paths = urls.filter(\.isFileURL).map(\.path)
-                guard !paths.isEmpty else { return false }
-                Task { await tools.drop(paths, on: device) }
+                guard !targets.isEmpty, !paths.isEmpty else { return false }
+                for target in targets { Task { await tools.drop(paths, on: target) } }
                 return true
             } isTargeted: { dropTargeted = $0 }
         } else {
@@ -311,8 +386,8 @@ struct HubView: View {
 
     /// Result of the last action, for when the tools panel that normally shows it is hidden.
     @ViewBuilder
-    private func toast(showsAlways: Bool) -> some View {
-        if showsAlways, let message = tools.message {
+    private func toast(for device: Device, showsAlways: Bool) -> some View {
+        if showsAlways, let message = tools.message(for: device) {
             HStack(spacing: 8) {
                 Text(message.text)
                     .font(.system(size: 11))
@@ -326,7 +401,7 @@ struct HubView: View {
                 .padding(.bottom, 52)
                 .task(id: message) {
                     try? await Task.sleep(for: .seconds(message.missingTool != nil ? 30 : message.isError ? 8 : 4))
-                    if tools.message == message { tools.dismissMessage() }
+                    if tools.message(for: device) == message { tools.dismissMessage(for: device) }
                 }
         }
     }
@@ -347,8 +422,8 @@ struct HubView: View {
 
     /// Whether a drag of a corner of the window keeps the picture's shape: only a portrait picture is in the window.
     private var aspectLock: Bool {
-        guard showMirror, !showInspector, columnVisibility == .detailOnly, creating == nil,
-              let device = selected, device.state == .running, mirror.state == .live,
+        guard showMirror, !showInspector, columnVisibility == .detailOnly, creating == nil, stageDevices.count == 1,
+              let device = selected, device.state == .running, let mirror = focusedMirror, mirror.state == .live,
               let size = mirror.displaySize else { return false }
         return size.height > size.width
     }
@@ -368,8 +443,8 @@ struct HubView: View {
     /// Gives the window the width at which the picture, with the height it has now, has no bars beside it.
     private func fitWindowToPicture() {
         windowFit.refreshSidebarWidth()   // the sidebar may never have been measured, if it has not changed since the window opened
-        guard showMirror, creating == nil, let device = selected, device.state == .running, mirror.state == .live,
-              let size = mirror.displaySize, size.width > 0, size.height > 0 else { return }
+        guard showMirror, creating == nil, stageDevices.count == 1, let device = selected, device.state == .running,
+              let mirror = focusedMirror, mirror.state == .live, let size = mirror.displaySize, size.width > 0, size.height > 0 else { return }
         let detail = windowFit.detailSize
         let bar = device.platform == .android || !device.isPhysical ? Self.barHeight : 0
         let pictureHeight = detail.height - bar
@@ -392,9 +467,15 @@ struct HubView: View {
 
     private var logMode: PanelMode { PanelMode(rawValue: logModeRaw) ?? .hidden }
 
+    /// What the log follows: the devices on the stage, and whether each runs, which one has the focus, and whether the
+    /// panel shows. A change in any restarts the task that makes the streams match.
     private struct LogKey: Equatable {
-        let deviceId: String
-        let running: Bool
+        struct Entry: Equatable {
+            let id: String
+            let running: Bool
+        }
+        let devices: [Entry]
+        let focus: String
         let visible: Bool
     }
 
@@ -407,6 +488,7 @@ struct HubView: View {
     /// The Device and Panels menus. Keys go to the mirror's input rather than to the simulator or emulator window.
     private func perform(_ command: HubCommand) {
         guard let device = selected else { return }
+        let mirror = mirrors.controller(for: device, tools: tools)
         let ios = device.platform == .ios
         func run(_ tool: DeviceTool) { Task { await tools.perform(tool, on: device) } }
         func panel(_ kind: PanelKind) { togglePanel(kind, on: !(logMode != .hidden && showInspector && panelKind == kind)) }
@@ -487,14 +569,10 @@ struct HubView: View {
 
     private func header(_ device: Device) -> some View {
         HStack(spacing: 8) {
-            Circle().fill(color(of: device)).frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(device.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text("\(device.osVersion) · \(label(of: device))")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
+            if toolGroup != nil { groupTitle } else { deviceTitle(device) }
             Spacer()
-            if !device.isPhysical, device.state == .running || device.state == .stopped {
+            if stageDevices.count > 1 { scopePicker }
+            if toolGroup == nil, !device.isPhysical, device.state == .running || device.state == .stopped {
                 Button(device.state == .running ? "Stop" : "Start") {
                     // the mirror in this window is the screen, so the device needs no window of its own
                     Task { await list.perform(device.state == .running ? .stop : .startHeadless, on: device) }
@@ -505,6 +583,45 @@ struct HubView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private func deviceTitle(_ device: Device) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color(of: device)).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text("\(device.osVersion) · \(label(of: device))")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// What the tools column is about when it acts on every running device.
+    private var groupTitle: some View {
+        let devices = toolGroup ?? []
+        return HStack(spacing: 8) {
+            HStack(spacing: -3) {
+                ForEach(devices) { device in
+                    RoundedRectangle(cornerRadius: 3).fill(DeviceTint.color(workspace.tint(of: device.id)) ?? .secondary)
+                        .frame(width: 9, height: 9)
+                }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(devices.count) devices").font(.system(size: 14, weight: .semibold))
+                Text(devices.map(\.name).joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    private var scopePicker: some View {
+        let running = stageDevices.filter { $0.state == .running }.count
+        return Picker("", selection: $toolScope) {
+            Text("Focused").tag(ToolScope.focused)
+            Text("All · \(running)").tag(ToolScope.all)
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+        .help("What the tools below act on: the focused device, or every running device in the window")
     }
 
     private func label(of device: Device) -> String {
@@ -521,15 +638,22 @@ struct HubView: View {
     }
 }
 
+/// What the tools column acts on.
+private enum ToolScope: Hashable {
+    case focused, all
+}
+
 private struct PendingInstall: Identifiable {
     let request: InstallRequest
     var id: URL { request.url }
 }
 
-private struct SidebarRow: View {
+struct SidebarRow: View {
     @Environment(NetworkViewModel.self) private var network
     let device: Device
     let isBusy: Bool
+    /// The colour of the device's pane, when it is on the stage.
+    var tint: Color?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -538,7 +662,8 @@ private struct SidebarRow: View {
                 Text(device.name).lineLimit(1)
                 Text(device.osVersion).font(.system(size: 10)).foregroundStyle(.secondary)
             }
-            if isBusy || network.isCapturing(device) { Spacer(minLength: 4) }
+            if isBusy || network.isCapturing(device) || tint != nil { Spacer(minLength: 4) }
+            if let tint { RoundedRectangle(cornerRadius: 3).fill(tint).frame(width: 9, height: 9).help("On the view") }
             if network.isCapturing(device) {
                 Button { Task { await network.stopCapture(device) } } label: {
                     Image(systemName: "record.circle.fill").foregroundStyle(.red).font(.system(size: 12))
@@ -557,245 +682,6 @@ private struct SidebarRow: View {
         case .stopped: Color(nsColor: .tertiaryLabelColor)
         case .unavailable: .red
         }
-    }
-}
-
-// MARK: Mirror
-
-private struct MirrorPane: View {
-    let device: Device
-    let controller: MirrorController
-    @Environment(DeviceToolsViewModel.self) private var tools
-    @Environment(DeviceListViewModel.self) private var list
-    @State private var toolHelp: OptionalTool?
-
-    private var key: String { "\(device.id)|\(device.state)" }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                MirrorView(controller: controller)
-                overlay
-            }
-            if device.platform == .android || !device.isPhysical { buttonBar }
-        }
-        .task(id: key) {
-            controller.stop()
-            if device.state == .running { controller.start(device) }
-        }
-        .onDisappear { controller.stop() }
-    }
-
-    /// What stands over the picture: a dimmed layer so that text and buttons read on any frame, the state of the mirror
-    /// in the middle, and what Deckhand is doing to the device (an install, a copy) on top of that.
-    @ViewBuilder
-    private var overlay: some View {
-        ZStack {
-            state
-            if let activity = tools.activity, activity.deviceId == device.id { ActivityCard(activity: activity) }
-        }
-        .animation(.easeOut(duration: 0.2), value: tools.activity)
-    }
-
-    /// What is being done to the device that takes the picture away: the mirror ends or restarts with it.
-    private var ending: String? {
-        switch list.busyAction(for: device) {
-        case .stop: "Stopping \(device.name)…"
-        case .coldBoot: "Restarting \(device.name)…"
-        case .erase: device.platform == .ios ? "Erasing \(device.name)…" : "Wiping \(device.name)…"
-        default: nil
-        }
-    }
-
-    @ViewBuilder
-    private var state: some View {
-        if let ending {
-            scrim {
-                ProgressView().controlSize(.large)
-                Text(ending).font(.title3).multilineTextAlignment(.center)
-            }
-        } else {
-            mirrorState
-        }
-    }
-
-    @ViewBuilder
-    private var mirrorState: some View {
-        switch controller.state {
-        case .idle:
-            if device.state == .running {
-                EmptyView()
-            } else if device.state == .booting || list.busyDeviceIds.contains(device.id) {
-                scrim {
-                    ProgressView().controlSize(.large)
-                    Text("Starting \(device.name)…").font(.title3)
-                }
-            } else if device.isPhysical {
-                scrim { Text("Connect and unlock the device to mirror it").font(.title3).multilineTextAlignment(.center) }
-            } else {
-                scrim {
-                    Text("Start the device to mirror it").font(.title3).multilineTextAlignment(.center)
-                    VStack(spacing: 10) {
-                        Button { Task { await list.perform(.startHeadless, on: device) } } label: {
-                            Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .help(device.platform == .ios
-                              ? "Boots the simulator without opening the Simulator app: this mirror is its only screen"
-                              : "Starts the emulator without its own window: this mirror is its only screen")
-                        Button { Task { await list.perform(.start, on: device) } } label: {
-                            Label("Start with Window", systemImage: "macwindow").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .help(device.platform == .ios
-                              ? "Opens the Simulator app as well"
-                              : "Starts the emulator with its own window as well")
-                    }
-                    .controlSize(.large)
-                    .frame(width: 220)
-                    .disabled(device.state == .unavailable)
-                }
-            }
-        case .starting:
-            scrim { ProgressView().controlSize(.large) }
-        case .live:
-            EmptyView()
-        case .failed(let message):
-            scrim {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 28)).foregroundStyle(.yellow)
-                Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary)
-                Button { controller.start(device) } label: {
-                    Label("Retry", systemImage: "arrow.clockwise").frame(minWidth: 120)
-                }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-            }
-        }
-    }
-
-    private func scrim<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 14) { content() }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.opacity(0.6))
-            .environment(\.colorScheme, .dark)
-    }
-
-    /// The strip under the picture: navigation, power and rotation stay; what is only occasionally needed is in the menu.
-    private var buttonBar: some View {
-        ViewThatFits(in: .horizontal) {
-            buttons(volume: true, compact: false)
-            buttons(volume: false, compact: false)
-            buttons(volume: false, compact: true)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
-        .frame(height: HubView.barHeight)
-        .background(.bar)
-        .disabled(controller.state != .live && device.platform == .android)
-    }
-
-    private func buttons(volume: Bool, compact: Bool) -> some View {
-        HStack(spacing: 4) {
-            if device.platform == .android {
-                key(.back, "chevron.left", "Back")
-                key(.home, "circle", "Home")
-                key(.appSwitch, "square", "Overview")
-                if volume {
-                    Divider().frame(height: 20)
-                    key(.volumeDown, "speaker.wave.1", "Volume down")
-                    key(.volumeUp, "speaker.wave.3", "Volume up")
-                }
-                key(.power, "power", "Power")
-            } else if controller.supportsInput {
-                simulatorKey(.home, "circle", "Home")
-                simulatorKey(.appSwitcher, "square.on.square", "App Switcher")
-                simulatorKey(.lock, "power", "Lock")
-                if volume {
-                    Divider().frame(height: 20)
-                    simulatorKey(.volumeDown, "speaker.wave.1", "Volume down")
-                    simulatorKey(.volumeUp, "speaker.wave.3", "Volume up")
-                }
-            } else if let tool = controller.missingTool {
-                if volume { Text("View only.").font(.system(size: 11)) }
-                InstallToolButton(tool: tool, title: "Touch and keys: install \(tool.displayName)")
-            } else if let notice = controller.inputNotice, volume {
-                Text(notice).font(.system(size: 11))
-            }
-            Divider().frame(height: 20)
-            if !compact {
-                if DeviceTool.rotate.isSupported(for: device) {
-                    BarKey(symbol: "rotate.right", help: "Rotate") { Task { await tools.perform(.rotate, on: device) } }
-                }
-                BarKey(symbol: "camera", help: "Screenshot") { Task { await tools.perform(.screenshot, on: device) } }
-            }
-            moreMenu(compact: compact)
-        }
-        .fixedSize()
-    }
-
-    /// What is not needed all the time: which engine draws the picture, the device's own window, a recording.
-    private func moreMenu(compact: Bool) -> some View {
-        Menu {
-            if compact {
-                if DeviceTool.rotate.isSupported(for: device) {
-                    Button("Rotate") { Task { await tools.perform(.rotate, on: device) } }
-                }
-                Button("Screenshot") { Task { await tools.perform(.screenshot, on: device) } }
-                Divider()
-            }
-            if let engine = controller.engine {
-                Text("Mirror engine: \(engine)")
-            }
-            if device.platform == .android {
-                if let tool = controller.missingTool {
-                    Button("Faster mirror: install \(tool.displayName)…") { toolHelp = tool }
-                }
-                if DeviceTool.scrcpy.isSupported(for: device) {
-                    Button("Open scrcpy Window") { Task { await tools.perform(.scrcpy, on: device) } }
-                }
-                Button("Volume Down") { controller.press(AndroidInput.Key.volumeDown) }
-                Button("Volume Up") { controller.press(AndroidInput.Key.volumeUp) }
-            } else {
-                Button("Open Simulator") { openSimulatorApp() }
-                if let notice = controller.inputNotice { Text(notice) }
-                Button("Volume Down") { controller.press(SimulatorInputSession.Button.volumeDown) }
-                    .disabled(!controller.supportsInput)
-                Button("Volume Up") { controller.press(SimulatorInputSession.Button.volumeUp) }
-                    .disabled(!controller.supportsInput)
-            }
-            if DeviceTool.startRecording.isSupported(for: device) {
-                Divider()
-                if tools.isRecording(device) {
-                    Button("Stop Recording") { Task { await tools.perform(.stopRecording, on: device) } }
-                } else {
-                    Button("Start Recording") { Task { await tools.perform(.startRecording, on: device) } }
-                }
-            }
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: BarKey.symbolSize, weight: .medium)).frame(width: BarKey.width, height: BarKey.height)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help("More")
-        .popover(item: $toolHelp, arrowEdge: .top) { MissingToolPopover(tool: $0) }
-    }
-
-    private func simulatorKey(_ button: SimulatorInputSession.Button, _ symbol: String, _ help: String) -> some View {
-        BarKey(symbol: symbol, help: help) { controller.press(button) }
-    }
-
-    private func openSimulatorApp() {
-        for identifier in SimulatorHost.bundleIdentifiers {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                return
-            }
-        }
-    }
-
-    private func key(_ key: AndroidInput.Key, _ symbol: String, _ help: String) -> some View {
-        BarKey(symbol: symbol, help: help) { controller.press(key) }
     }
 }
 
@@ -840,15 +726,15 @@ private struct InstallRequestSheet: View {
                     ForEach(targets) { Text("\($0.name) · \($0.osVersion)").tag(Optional($0.id)) }
                 }
             }
-            if let message = tools.message, started {
+            if let target = selectedTarget, let message = tools.message(for: target), started {
                 Text(message.text).font(.system(size: 11)).foregroundStyle(message.isError ? Color.red : Color.green)
             }
             HStack {
                 Spacer()
-                Button(started && !tools.isWorking ? "Done" : "Cancel", action: onClose)
+                Button(started && !installing ? "Done" : "Cancel", action: onClose)
                 Button("Download & Install", action: install)
                     .buttonStyle(.borderedProminent)
-                    .disabled(tools.isWorking || selectedTarget == nil)
+                    .disabled(installing || selectedTarget == nil)
             }
         }
         .padding(20)
@@ -859,6 +745,8 @@ private struct InstallRequestSheet: View {
     private var selectedTarget: Device? {
         targets.first { $0.id == targetId } ?? targets.first
     }
+
+    private var installing: Bool { selectedTarget.map { tools.isWorking(on: $0) } ?? false }
 
     private func install() {
         guard let device = selectedTarget else { return }

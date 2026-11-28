@@ -485,3 +485,91 @@ private func bundleTools(_ runner: MockShellRunner, bundletool: String? = "/bt/b
     #expect(DeviceTool.addMedia("/tmp/photo.png").activityTitle == "Adding photo.png")
     #expect(DeviceTool.screenshot.activityTitle == nil)
 }
+
+// MARK: Several devices
+
+private let ipad = Device(id: "UDID-2", name: "iPad Pro", platform: .ios, osVersion: "iPadOS 18", state: .running)
+
+@MainActor
+@Test func anActionOnSeveralDevicesRunsOnEachAndSaysSoOnce() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.appearance(dark: true), on: [sim, avd])
+    #expect(Set(runner.commands) == [
+        "/usr/bin/xcrun simctl ui UDID-1 appearance dark",
+        "\(adb) shell cmd uimode night yes"])
+    #expect(vm.message == DeviceToolsViewModel.Message(text: "Dark mode on · 2 devices", isError: false))
+    #expect(vm.message(for: sim)?.text == "Dark mode on")
+    #expect(vm.message(for: avd)?.text == "Dark mode on")
+    #expect(!vm.isWorking)
+}
+
+@MainActor
+@Test func aDeviceThatFailsDoesNotStopTheOthers() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl ui UDID-1 appearance dark"] =
+        .failure(ShellError(command: "simctl", exitCode: 1, stderr: "Unable to set appearance"))
+    let vm = makeToolsModel(runner)
+    await vm.perform(.appearance(dark: true), on: [sim, avd])
+    #expect(runner.commands.contains("\(adb) shell cmd uimode night yes"))
+    #expect(vm.message == DeviceToolsViewModel.Message(text: "1 of 2 · iPhone 16 Pro: Unable to set appearance", isError: true))
+    #expect(vm.message(for: avd)?.isError == false)
+    #expect(vm.message(for: sim)?.isError == true)
+}
+
+@MainActor
+@Test func aDeviceThatCannotDoItIsSkippedAndNamed() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.animations(enabled: false), on: [sim, avd])
+    #expect(!runner.commands.contains { $0.contains("UDID-1") })
+    #expect(vm.message?.text.hasSuffix("· skipped iPhone 16 Pro") == true)
+    #expect(vm.message?.isError == false)
+}
+
+@MainActor
+@Test func nothingToRunOnSaysSo() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.animations(enabled: false), on: [sim, ipad])
+    #expect(vm.message == DeviceToolsViewModel.Message(text: "Not available for iPhone 16 Pro, iPad Pro", isError: true))
+    #expect(runner.commands.isEmpty)
+}
+
+@MainActor
+@Test func theMessagesOfDevicesAreKeptApart() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl ui UDID-1 appearance dark"] =
+        .failure(ShellError(command: "simctl", exitCode: 1, stderr: "Unable to set appearance"))
+    let vm = makeToolsModel(runner)
+    await vm.perform(.appearance(dark: true), on: sim)
+    await vm.perform(.appearance(dark: true), on: avd)
+    #expect(vm.message(for: sim)?.isError == true)
+    #expect(vm.message(for: avd)?.isError == false)
+    vm.dismissMessage(for: sim)
+    #expect(vm.message(for: sim) == nil)
+    #expect(vm.message(for: avd) != nil)
+}
+
+@Test func aBuildFitsTheDevicesThatTakeItsKind() {
+    #expect(DeviceTool.install("/b/app.apk").fits(avd))
+    #expect(!DeviceTool.install("/b/app.apk").fits(sim))
+    #expect(DeviceTool.install("/b/App.app").fits(sim))
+    #expect(DeviceTool.install("https://x.dev/builds/app.tar.gz?token=1").fits(sim))
+    #expect(!DeviceTool.install("https://x.dev/builds/app.tar.gz").fits(avd))
+    let phone = Device(id: "P", name: "Phone", platform: .ios, osVersion: "iOS", state: .running, isPhysical: true)
+    #expect(DeviceTool.install("/b/app.ipa").fits(phone))
+    #expect(!DeviceTool.install("/b/app.apk").fits(phone))
+    #expect(DeviceTool.screenshot.fits(sim))   // everything that is not an install fits
+}
+
+@MainActor
+@Test func anInstallOnSeveralDevicesGoesToTheOnesItFitsAndNamesTheRest() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.install("/b/app.apk"), on: [sim, avd])
+    #expect(runner.commands.contains { $0.contains("emulator-5554") && $0.contains("install") })
+    #expect(!runner.commands.contains { $0.contains("UDID-1") })
+    #expect(vm.message?.text == "Installed app · skipped iPhone 16 Pro")
+    #expect(vm.message?.isError == false)
+}

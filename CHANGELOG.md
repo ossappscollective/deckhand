@@ -6,6 +6,10 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- Several devices in the Deckhand window, up to four: ⌘-click (or shift-click) devices in the sidebar, or right-click → Add to the View. They sit side by side, stacked or two by two, and Automatic picks whichever makes the pictures biggest; Layout in the toolbar chooses the arrangement. Drag a pane's header onto another to swap them, or let Automatic reorder them (dragging by hand turns that off). Each pane has its own colour, header, buttons and progress; the focused pane (click it) takes the keyboard, the Device menu, and the tools, log and network panels
+- Logs of several devices in one list: every device in the window streams into it, each line with a Device column (shown only when there are several) and a stripe in its pane's colour. Chips above the list show one device alone (click) or show or hide devices (⌘-click), and Clear asks which device's lines go
+- Network requests of several devices in one list: every device in the window shows in it, each request with a Device column (shown only when there are several) and a stripe in its pane's colour. A chip for each device shows it alone (click) or shows or hides devices (⌘-click), and its record button captures that device (staging a device never starts capturing). Android devices each reach the proxy through a port of their own, so two emulators are told apart; the slowdown is per device too
+- With several devices in the window, the tools column can act on all of them: a Focused / All switch applies Install App (each build goes to the devices it fits), Open URL, Location, Display & Developer, Network and Capture to every running device at once, with one message for the group that names what failed or was skipped. A file dropped on the window goes to all of them too. The switch returns to Focused when the devices in the window change
 - A progress over the mirror for what takes a while: installing an app and copying or dropping files (the name, the device, and how many files are done when there are several), and stopping, restarting or erasing a device. With the mirror hidden, a small pill shows it in the corner
 - The mirror's messages (Start, Starting, Retry, errors) stand on a dimmed layer, with large native buttons; Start and Start with Window are stacked
 - The keys under the mirror are larger, and light up when pressed and for a moment after, so a quick click is seen. When the mirror is narrow, Rotate and Screenshot move into the More menu
@@ -73,10 +77,18 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- The headers of the log and the network panel no longer count lines or requests: the log says only when it is paused, and the network panel which port it listens on
 - Renamed from BootBar to Deckhand (a fork of BootBar by Dipendra Sharma, still MIT): the app, the `DeckhandCore` package, the bundle id `com.ossappscollective.Deckhand`, the Android helper `com.deckhand.helper`, the `deckhand://` link scheme and `deckhand.proxy`. Settings and the certificate of the old name are not carried over
 
 - Clicking a device opens its management page
 - Settings are grouped into Android, emulator launch and capture sections
+
+### Fixed
+
+- With several devices in the window, a pane is as wide as its row of buttons needs and the picture is centred in it, so the buttons no longer spill over the next pane and the focus outline follows the pane
+- The log and the request list show the focused device, whose filter and setup they are about: focusing a hidden pane shows its chip, and hiding the focused chip moves the focus to a device that shows
+- The log and the request list follow their newest row again: reaching the end by scrolling takes hold of it, and the jump-to-end button now lands on the end even when the rows were not drawn yet
+
 
 ## [1.1] - 2026-09-16
 
