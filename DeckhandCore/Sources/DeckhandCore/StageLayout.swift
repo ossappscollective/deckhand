@@ -70,6 +70,9 @@ public struct StageLayout: Equatable, Sendable {
 
     public static let maximumPanes = 4
 
+    /// How much bigger the pictures must get, as a share, for auto order to take another order than the one given.
+    static let minimumOrderGain: CGFloat = 0.1
+
     /// Lays `items` out in `available`.
     /// - Parameters:
     ///   - arrangement: how the panes are set; `auto` tries them all.
@@ -83,11 +86,13 @@ public struct StageLayout: Equatable, Sendable {
         let items = Array(items.prefix(maximumPanes))
         let shapes: [StageArrangement] = arrangement == .auto ? [.row, .grid, .column] : [arrangement]
         var best: StageLayout?
-        for order in orders(of: items, all: autoOrder) {
+        for (index, order) in orders(of: items, all: autoOrder).enumerated() {
             for shape in shapes {
                 let candidate = place(rows(order, shape), shape: shape, in: available, header: header, gap: gap)
-                // strictly better: a tie keeps the earlier one, which is the order that was given and the row
-                if candidate.pictureArea > (best?.pictureArea ?? -1) + 0.5 { best = candidate }
+                // strictly better: a tie keeps the earlier one, which is the order that was given and the row. Another
+                // order has to be clearly better: a few pixels more are not worth moving panes about while the window is resized
+                let margin = index == 0 ? 0.5 : (best?.pictureArea ?? 0) * minimumOrderGain
+                if candidate.pictureArea > (best?.pictureArea ?? -1) + margin { best = candidate }
             }
         }
         return best!

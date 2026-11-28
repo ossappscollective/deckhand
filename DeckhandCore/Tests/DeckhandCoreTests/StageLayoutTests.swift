@@ -113,6 +113,16 @@ private func item(_ id: String, _ aspect: CGFloat, bar: CGFloat = 36) -> StageIt
     #expect(Set(ordered.rows[0].map { $0.hasPrefix("p") }).count == 2)
 }
 
+@Test func autoOrderLeavesThePanesAloneForAGainTooSmallToSee() {
+    // another order makes the pictures about 4% bigger: not worth moving panes about
+    let items = [item("a", 0.8), item("b", 0.79), item("c", 0.4), item("d", 0.48)]
+    let size = CGSize(width: 450, height: 700)
+    let kept = StageLayout.make(items: items, in: size, arrangement: .grid, autoOrder: false)
+    let layout = StageLayout.make(items: items, in: size, arrangement: .grid, autoOrder: true)
+    #expect(layout.order == ["a", "b", "c", "d"])
+    #expect(layout.pictureArea == kept.pictureArea)
+}
+
 @Test func withoutAutoOrderThePanesNeverChangePlaces() {
     let items = [item("a", portrait), item("b", landscape), item("c", portrait)]
     let layout = StageLayout.make(items: items, in: CGSize(width: 600, height: 800), autoOrder: false)
