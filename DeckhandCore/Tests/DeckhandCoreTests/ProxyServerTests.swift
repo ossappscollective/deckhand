@@ -760,3 +760,68 @@ private func seconds(_ work: () async throws -> Void) async rethrows -> TimeInte
     #expect(model.conditions(for: avd) == edge)
     #expect(model.conditions == .online)        // nothing selected: the panel shows nothing
 }
+
+// MARK: Ports of devices
+
+@Test func whatComesThroughADevicesPortIsThatDevicesAndNothingElses() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    var options = ProxyOptions()
+    options.inspects = { $0.deviceId != nil || $0.app == "TestApp" }
+    let proxy = try startProxy(authority, options: options, recorder: recorder)
+    defer { proxy.stop() }
+    let first = try proxy.openPort(forDevice: "emulator-A")
+    let second = try proxy.openPort(forDevice: "emulator-B")
+    #expect(Set([first, second, proxy.port]).count == 3)
+    #expect(proxy.port(forDevice: "emulator-A") == first)
+
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    _ = try await session(proxyPort: first).data(from: url)
+    _ = try await session(proxyPort: second).data(from: url)
+    _ = try await session(proxyPort: proxy.port).data(from: url)
+
+    let flows = await recorder.waitForFlows(3)
+    #expect(flows.map(\.client.deviceId) == ["emulator-A", "emulator-B", nil])
+}
+
+@Test func openingADevicesPortTwiceGivesTheSamePort() throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let proxy = try startProxy(authority, recorder: FlowRecorder())
+    defer { proxy.stop() }
+    #expect(try proxy.openPort(forDevice: "A") == proxy.openPort(forDevice: "A"))
+}
+
+@Test func aClosedDevicePortRefusesConnectionsAndTheOthersKeepWorking() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let proxy = try startProxy(authority, recorder: recorder)
+    defer { proxy.stop() }
+    let gone = try proxy.openPort(forDevice: "A")
+    let kept = try proxy.openPort(forDevice: "B")
+    proxy.closePort(forDevice: "A")
+    #expect(proxy.port(forDevice: "A") == nil)
+
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    await #expect(throws: (any Error).self) { _ = try await session(proxyPort: gone).data(from: url) }
+    _ = try await session(proxyPort: kept).data(from: url)
+    #expect((await recorder.waitForFlows(1)).first?.client.deviceId == "B")
+}
+
+@Test func stoppingTheProxyClosesTheDevicePortsToo() throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let proxy = try startProxy(authority, recorder: FlowRecorder())
+    try proxy.openPort(forDevice: "A")
+    proxy.stop()
+    #expect(proxy.port(forDevice: "A") == nil)
+    #expect(proxy.port == 0)
+}

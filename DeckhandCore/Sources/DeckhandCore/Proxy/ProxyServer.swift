@@ -64,14 +64,26 @@ public final class ProxyServer: @unchecked Sendable {
     private let attribution: any ClientAttributing
     private let onFlow: @Sendable (HTTPFlow) -> Void
     private let lock = NSLock()
-    private var listener: Int32 = -1
-    private var boundPort = 0
+    /// A socket that accepts clients. The main one takes whatever connects to the proxy's port; one for a device takes
+    /// only what comes through that device's own port, which is how its traffic is told from every other device's.
+    private struct Listener {
+        let descriptor: Int32
+        let port: Int
+        let deviceId: String?
+    }
+    private var listeners: [Listener] = []
     private var nextFlowId = 1
     private var connections: [ObjectIdentifier: any ByteChannel] = [:]
     private var running = false
     fileprivate let conditionsBox = ConditionsBox()
 
-    public var port: Int { lock.withLock { boundPort } }
+    /// The port clients are pointed at.
+    public var port: Int { lock.withLock { listeners.first { $0.deviceId == nil }?.port ?? 0 } }
+
+    /// The port of the device's own listener, once `openPort(forDevice:)` has opened it.
+    public func port(forDevice id: String) -> Int? {
+        lock.withLock { listeners.first { $0.deviceId == id }?.port }
+    }
 
     /// A slower or missing network for the clients being inspected; takes effect at once, also for open connections.
     public var conditions: NetworkConditions {
@@ -90,6 +102,27 @@ public final class ProxyServer: @unchecked Sendable {
     // MARK: Lifecycle
 
     public func start() throws {
+        _ = try openListener(port: options.port, allowsNetwork: options.allowsNetworkClients, deviceId: nil)
+    }
+
+    /// Opens a port for one device and returns it. What arrives on it is that device's, whatever else is known about the
+    /// connection: Android devices reach the proxy through adb, where every device looks the same. Loopback only.
+    @discardableResult
+    public func openPort(forDevice id: String) throws -> Int {
+        if let existing = port(forDevice: id) { return existing }
+        return try openListener(port: 0, allowsNetwork: false, deviceId: id)
+    }
+
+    /// Closes the port of a device. Connections that are open go on until they end.
+    public func closePort(forDevice id: String) {
+        let closed = lock.withLock { () -> Listener? in
+            guard let index = listeners.firstIndex(where: { $0.deviceId == id }) else { return nil }
+            return listeners.remove(at: index)
+        }
+        if let closed { close(closed) }
+    }
+
+    private func openListener(port requested: Int, allowsNetwork: Bool, deviceId: String?) throws -> Int {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw ProxyError.bind("could not create a socket") }
         var one: Int32 = 1
@@ -97,9 +130,9 @@ public final class ProxyServer: @unchecked Sendable {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = UInt16(options.port).bigEndian
+        address.sin_port = UInt16(requested).bigEndian
         // loopback only, unless phones on the network were asked for
-        address.sin_addr = in_addr(s_addr: (options.allowsNetworkClients ? UInt32(0) : UInt32(0x7f000001)).bigEndian)
+        address.sin_addr = in_addr(s_addr: (allowsNetwork ? UInt32(0) : UInt32(0x7f000001)).bigEndian)
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -108,41 +141,44 @@ public final class ProxyServer: @unchecked Sendable {
         guard bound == 0, listen(descriptor, 128) == 0 else {
             let reason = String(cString: strerror(errno))
             Darwin.close(descriptor)
-            throw ProxyError.bind(options.port == 0 ? "no free port: \(reason)" : "port \(options.port) is not available: \(reason)")
+            throw ProxyError.bind(requested == 0 ? "no free port: \(reason)" : "port \(requested) is not available: \(reason)")
         }
         var actual = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &actual) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
         }
+        let port = Int(UInt16(bigEndian: actual.sin_port))
         lock.withLock {
-            listener = descriptor
-            boundPort = Int(UInt16(bigEndian: actual.sin_port))
+            listeners.append(Listener(descriptor: descriptor, port: port, deviceId: deviceId))
             running = true
         }
-        let thread = Thread { [weak self] in self?.acceptLoop(descriptor) }
-        thread.name = "deckhand.proxy.accept"
+        let thread = Thread { [weak self] in self?.acceptLoop(descriptor, deviceId: deviceId) }
+        thread.name = deviceId == nil ? "deckhand.proxy.accept" : "deckhand.proxy.accept.device"
         thread.start()
+        return port
     }
 
     public func stop() {
-        let (descriptor, open) = lock.withLock { () -> (Int32, [any ByteChannel]) in
+        let (open, connected) = lock.withLock { () -> ([Listener], [any ByteChannel]) in
             running = false
             defer {
-                listener = -1
+                listeners = []
                 connections = [:]
             }
-            return (listener, Array(connections.values))
+            return (listeners, Array(connections.values))
         }
-        if descriptor >= 0 {
-            shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
-        }
-        open.forEach { $0.close() }
+        open.forEach(close)
+        connected.forEach { $0.close() }
     }
 
-    private func acceptLoop(_ descriptor: Int32) {
-        while lock.withLock({ running }) {
+    private func close(_ listener: Listener) {
+        shutdown(listener.descriptor, SHUT_RDWR)
+        Darwin.close(listener.descriptor)
+    }
+
+    private func acceptLoop(_ descriptor: Int32, deviceId: String?) {
+        while lock.withLock({ running && listeners.contains { $0.descriptor == descriptor } }) {
             let client = accept(descriptor, nil, nil)
             if client < 0 {
                 if errno == EINTR { continue }
@@ -153,7 +189,7 @@ public final class ProxyServer: @unchecked Sendable {
                 continue
             }
             let channel = SocketChannel(descriptor: client)
-            let thread = Thread { [self] in serve(channel) }
+            let thread = Thread { [self] in serve(channel, deviceId: deviceId) }
             thread.name = "deckhand.proxy.client"
             thread.start()
         }
@@ -176,7 +212,7 @@ public final class ProxyServer: @unchecked Sendable {
 
     // MARK: A client connection
 
-    private func serve(_ socket: SocketChannel) {
+    private func serve(_ socket: SocketChannel, deviceId: String?) {
         track(socket)
         defer {
             socket.close()
@@ -184,7 +220,10 @@ public final class ProxyServer: @unchecked Sendable {
         }
         let peer = peer(of: socket.descriptor)
         let client: ClientInfo
-        if let peer, peer.address != "127.0.0.1" {
+        if let deviceId {
+            // reached through the device's own port: nothing to look up
+            client = ClientInfo(app: "Android (adb)", deviceId: deviceId)
+        } else if let peer, peer.address != "127.0.0.1" {
             client = ClientInfo(app: "Device \(peer.address)", remoteAddress: peer.address)
         } else {
             client = peer.map { attribution.client(forLocalPort: $0.port) } ?? .unknown
