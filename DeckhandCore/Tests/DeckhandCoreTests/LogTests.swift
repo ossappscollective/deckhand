@@ -263,3 +263,151 @@ private struct ProbedStreamer: ByteStreaming {
     try await Task.sleep(for: .milliseconds(150))
     #expect(probe.counts.started == 3 && probe.counts.ended == 3)   // every stream that started has been ended
 }
+
+// MARK: Several devices
+
+private let phoneA = Device(id: "AAAA", name: "iPhone", platform: .ios, osVersion: "iOS", state: .running)
+private let phoneB = Device(id: "BBBB", name: "iPad", platform: .ios, osVersion: "iOS", state: .running)
+private let phoneC = Device(id: "CCCC", name: "iPod", platform: .ios, osVersion: "iOS", state: .running)
+
+/// Answers each simulator's `log stream` with the lines it was given for its udid, then stays open like a real one.
+private final class ScriptedStreamer: ByteStreaming, @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String: [String]]
+    private(set) var opened: [String] = []
+
+    init(_ lines: [String: [String]] = [:]) { self.lines = lines }
+
+    func stream(_ executable: String, _ arguments: [String]) -> AsyncThrowingStream<Data, Error> {
+        let udid = arguments.first { $0.count == 4 } ?? ""
+        let mine = lock.withLock { () -> [String] in
+            opened.append(udid)
+            return lines[udid] ?? []
+        }
+        return AsyncThrowingStream { continuation in
+            for message in mine {
+                let json = #"{"eventMessage":"\#(message)","messageType":"Info","processImagePath":"/x/App","processID":1,"timestamp":"2026-11-24 16:20:00.123456+0100"}"#
+                continuation.yield(Data((json + "\n").utf8))
+            }
+        }
+    }
+}
+
+@MainActor
+private func waitUntil(_ condition: () -> Bool) async throws {
+    for _ in 0..<150 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+}
+
+@MainActor
+private func makeStageModel(_ streamer: ScriptedStreamer) -> LogViewModel {
+    LogViewModel(streamer: streamer, debounce: .milliseconds(10)) { AndroidSDK(root: "/sdk") }
+}
+
+@MainActor
+@Test func theLogsOfTheDevicesOnTheStageShareOneBufferAndSayWhoWrote() async throws {
+    let streamer = ScriptedStreamer(["AAAA": ["from a"], "BBBB": ["from b"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA, phoneB], focus: phoneA)
+    try await waitUntil { model.totalCount == 2 }
+    #expect(Set(model.visible.map(\.message)) == ["from a", "from b"])
+    #expect(model.visible.first { $0.message == "from a" }?.deviceId == "AAAA")
+    #expect(model.visible.first { $0.message == "from b" }?.deviceId == "BBBB")
+    #expect(model.deviceCounts == ["AAAA": 1, "BBBB": 1])
+    model.stop()
+}
+
+@MainActor
+@Test func addingADeviceDoesNotRestartTheOnesThatRun() async throws {
+    let streamer = ScriptedStreamer()
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA], focus: phoneA)
+    model.sync(devices: [phoneA, phoneB], focus: phoneB)
+    model.sync(devices: [phoneA, phoneB], focus: phoneB)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(streamer.opened.sorted() == ["AAAA", "BBBB"])
+    model.stop()
+}
+
+@MainActor
+@Test func aDeviceThatLeavesTheStageTakesItsLinesAndStreamWithIt() async throws {
+    let streamer = ScriptedStreamer(["AAAA": ["from a"], "BBBB": ["from b"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA, phoneB], focus: phoneA)
+    try await waitUntil { model.totalCount == 2 }
+    model.shownDevices = ["BBBB"]
+    model.sync(devices: [phoneA], focus: phoneA)
+    #expect(model.visible.map(\.deviceId) == ["AAAA"])
+    #expect(model.deviceCounts == ["AAAA": 1])
+    #expect(model.shownDevices.isEmpty)   // a choice of a device that is gone would show nothing
+    model.stop()
+}
+
+@MainActor
+@Test func aDeviceThatStopsKeepsItsLinesAndStreamsAgainWhenItRuns() async throws {
+    let streamer = ScriptedStreamer(["AAAA": ["from a"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA], focus: phoneA)
+    try await waitUntil { model.totalCount == 1 }
+    model.sync(devices: [phoneA.withState(.stopped)], focus: phoneA)
+    #expect(model.visible.count == 1)
+    #expect(model.state == .idle)
+    model.sync(devices: [phoneA], focus: phoneA)
+    try await waitUntil { streamer.opened.count == 2 }
+    #expect(streamer.opened == ["AAAA", "AAAA"])
+    model.stop()
+}
+
+@MainActor
+@Test func theDevicesToShowLimitTheLinesAndTheirCounts() async throws {
+    let streamer = ScriptedStreamer(["AAAA": ["a1", "a2"], "BBBB": ["b1"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA, phoneB], focus: phoneA)
+    try await waitUntil { model.totalCount == 3 }
+    model.shownDevices = ["AAAA"]
+    try await waitUntil { model.visible.count == 2 }
+    #expect(Set(model.visible.map(\.message)) == ["a1", "a2"])
+    #expect(model.isFiltering)
+    #expect(model.deviceCounts["BBBB"] == 1)   // hidden lines are still kept and counted
+    model.shownDevices = []
+    try await waitUntil { model.visible.count == 3 }
+    #expect(!model.isFiltering)
+    model.stop()
+}
+
+@MainActor
+@Test func clearingOneDeviceLeavesTheOthers() async throws {
+    let streamer = ScriptedStreamer(["AAAA": ["a1"], "BBBB": ["b1", "b2"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phoneA, phoneB], focus: phoneA)
+    try await waitUntil { model.totalCount == 3 }
+    model.clear(device: "BBBB")
+    #expect(model.visible.map(\.message) == ["a1"])
+    #expect(model.totalCount == 1)
+    #expect(model.deviceCounts == ["AAAA": 1])
+    model.stop()
+}
+
+@MainActor
+@Test func aDeviceWhoseLogCannotBeReadDoesNotStopTheOthers() async throws {
+    let phone = Device(id: "P", name: "Phone", platform: .ios, osVersion: "iOS", state: .running, isPhysical: true)
+    let streamer = ScriptedStreamer(["AAAA": ["from a"]])
+    let model = makeStageModel(streamer)
+    model.sync(devices: [phone, phoneA], focus: phoneA)
+    try await waitUntil { model.totalCount == 1 }
+    #expect(model.state == .streaming)
+    if case .failed(let message) = model.state(of: phone) { #expect(message.contains("Console.app")) } else { Issue.record("expected failure") }
+    #expect(model.state(of: phoneA) == .streaming)
+    model.stop()
+}
+
+@MainActor
+@Test func theFilterFollowsTheFocusedDevice() {
+    let model = makeStageModel(ScriptedStreamer())
+    model.sync(devices: [phoneA, phoneB, phoneC], focus: phoneA)
+    model.filter = LogFilter(query: "alpha")
+    model.sync(devices: [phoneA, phoneB, phoneC], focus: phoneB)
+    #expect(model.filter == LogFilter())
+    model.sync(devices: [phoneA, phoneB, phoneC], focus: phoneA)
+    #expect(model.filter.query == "alpha")
+    model.stop()
+}
