@@ -140,11 +140,11 @@ private let simulator = Device(id: "SIM", name: "iPhone", platform: .ios, osVers
 
 @Test func httpColumnsAreAConfigurableLayout() throws {
     var layout = HTTPColumnLayout()
-    #expect(layout.visible == [.status, .method, .host, .path, .app, .type, .size, .duration])
+    #expect(layout.visible == [.device, .status, .method, .host, .path, .app, .type, .size, .duration])
     layout.setVisible(.path, false)
     #expect(layout.visible.contains(.path))   // the URL cannot be hidden
     layout.setVisible(.time, true)
-    layout.move(.time, to: .status)
+    layout.move(.time, to: .device)
     #expect(layout.visible.first == .time)
     #expect(try #require(HTTPColumnLayout(json: layout.json)) == layout)
 }
@@ -211,4 +211,11 @@ private let emulator = Device(id: "Pixel", name: "Pixel", platform: .android, os
     #expect(model.filter.query == "mine")
     await model.setStage([simulator, tablet], focus: tablet)
     #expect(model.filter == HTTPFilter())
+}
+
+@Test func theDeviceColumnOfARequestListSitsAfterTheNumberInASavedLayout() {
+    // saved before the device column existed
+    let saved = HTTPColumnLayout(order: [.id, .status, .method, .host, .path, .app, .type, .size, .duration, .time])
+    #expect(saved.order.prefix(3) == [.id, .device, .status])
+    #expect(saved.visible(without: [.device]).first == .status)
 }
