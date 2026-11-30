@@ -131,7 +131,13 @@ private struct PaneHeader: View {
         }
         .padding(.horizontal, 8)
         .frame(height: StageView.headerHeight)
-        .background(chrome.isFocused ? Color.accentColor.opacity(0.16) : Color(nsColor: .windowBackgroundColor))
+        .background {
+            // the tint goes over the opaque window colour: alone it let the black behind the pane show through
+            ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                if chrome.isFocused { Color.accentColor.opacity(0.16) }
+            }
+        }
         .overlay(alignment: .top) { Rectangle().fill(chrome.isFocused ? Color.accentColor : .clear).frame(height: 2) }
         .contentShape(Rectangle())
         .onTapGesture(perform: chrome.onFocus)
