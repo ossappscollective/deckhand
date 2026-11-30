@@ -24,6 +24,15 @@
       // no release yet, or the API is rate limited: the buttons keep pointing at the releases page
     });
 
+  // the split view recording plays while it is on screen, unless the visitor asked for less motion
+  const video = document.querySelector("video[data-autoplay]");
+  if (video && "IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) video.play().catch(() => {});
+      else video.pause();
+    }, { threshold: 0.5 }).observe(video);
+  }
+
   document.querySelectorAll("[data-copy]").forEach((copy) => {
     copy.addEventListener("click", async () => {
       const text = document.getElementById(copy.dataset.copy).innerText;

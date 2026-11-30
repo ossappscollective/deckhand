@@ -25,7 +25,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero.png" width="860" alt="Deckhand: a device list, the live mirror of an Android emulator, and the tools and network panels">
+  <img src="docs/assets/hero.png" width="860" alt="Deckhand with two iOS Simulators and two Android Emulators side by side in one window">
+</p>
+
+<p align="center">
+  <a href="https://ossappscollective.github.io/deckhand/#split"><b>Watch the split view in action</b></a>
 </p>
 
 ## What it is
@@ -36,7 +40,8 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 
 ## Highlights
 
-- **Mirror and control.** The live screen of any simulator, emulator or phone, with touch, keyboard, clipboard sync, drag and drop installs, and an animated rotation. The mirror and the tools share the window like Xcode's Device Hub, and up to four devices can share it too, side by side or in a grid.
+- **Split view.** ⌘-click up to four devices into one window, side by side, stacked or in a grid. Their logs share one list and so do their network requests, each line striped in the colour of its device, and a Focused / All switch applies Install App, Open URL, Location, dark mode and network speed to all of them at once.
+- **Mirror and control.** The live screen of any simulator, emulator or phone, with touch, keyboard, clipboard sync, drag and drop installs, and an animated rotation. The mirror and the tools share the window like Xcode's Device Hub.
 - **Network inspector.** Capture the HTTP and HTTPS requests of a simulator, an Android device or an iPhone, in the spirit of Proxyman and HTTP Toolkit: search, filters, headers, bodies, timing, copy as cURL. A small Android helper app (a VPN) points the device at the proxy by itself, and Deckhand puts the certificate where apps trust it.
 - **Slow networks.** Wi-Fi, LTE, 3G, Edge, a very bad network or no connection, from the Network Link Conditioner presets or your own numbers.
 - **Logs.** `logcat` and `log stream` with search, levels, per-app filters and columns you can arrange.
@@ -79,6 +84,10 @@ Each side works without the other: with no Xcode the iOS section shows a hint an
 ## Using it
 
 Click the phone icon in the menu bar, press ▶ to start a device and ■ to stop it. The **⋯** menu has Cold Boot, Wipe and the quick tools. **Open in the Deckhand window** opens the hub: pick a device in the sidebar, and use the toolbar to show the mirror, logs, network and tools. The [guide](docs/guide.md) covers every panel, the shortcuts, the network inspector and its limits.
+
+## Demo apps
+
+[`demo/`](demo/README.md) holds a small shop app for the iOS Simulator (SwiftUI) and for Android (Kotlin). It logs at every level and sends a mix of 200, 201, 404 and 500 requests, so the log and the network panel have something to show. The website's split view video was recorded with it, and the scripts for that are in `demo/video/`.
 
 ## Architecture
 

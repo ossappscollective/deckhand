@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- GitHub social preview, 1280x640. Render with:
+  /Applications/Chromium.app/Contents/MacOS/Chromium --headless --no-sandbox --hide-scrollbars --force-device-scale-factor=1 \
+    --window-size=1280,640 --screenshot=docs/assets/social-preview.png docs/assets/social-preview.html
+Then upload it in the repository settings (General, Social preview). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+    color: #eef0f7; -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(640px 520px at 18% 12%, rgba(59,130,246,.34), transparent 70%),
+      radial-gradient(620px 520px at 88% 96%, rgba(99,102,241,.38), transparent 70%),
+      #080a11;
+    position: relative;
+  }
+  .copy { position: absolute; left: 64px; top: 56px; width: 470px; }
+  .brand { display: flex; align-items: center; gap: 20px; }
+  .brand img { width: 72px; height: 72px; }
+  .brand span { font-size: 52px; font-weight: 700; letter-spacing: -.02em; }
+  h1 { margin-top: 38px; font-size: 40px; line-height: 1.12; font-weight: 700; letter-spacing: -.025em; }
+  h1 em { font-style: normal; background: linear-gradient(90deg, #60a5fa, #818cf8); -webkit-background-clip: text; color: transparent; }
+  .pills { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 10px; }
+  .pills b { font-weight: 600; font-size: 18px; padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #cfd6e6; }
+  .pills b:first-child { background: #3b82f6; border-color: transparent; color: #fff; }
+  .foot { position: absolute; left: 64px; bottom: 44px; font-size: 18px; color: #8f98af; letter-spacing: .01em; }
+  .shot {
+    position: absolute; left: 552px; top: 112px; width: 860px; border-radius: 18px; overflow: hidden;
+    box-shadow: 0 50px 90px -20px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.12);
+  }
+  .shot img { display: block; width: 100%; }
+</style>
+</head>
+<body>
+  <div class="copy">
+    <div class="brand"><img src="../../site/assets/icon.svg" alt=""><span>Deckhand</span></div>
+    <h1>Every simulator, emulator and phone <em>on one deck.</em></h1>
+    <div class="pills"><b>Split view</b><b>Logs</b><b>Network</b><b>Dark mode</b></div>
+  </div>
+  <div class="foot">Open source · native macOS app</div>
+  <div class="shot"><img src="split-network.webp" alt=""></div>
+</body>
+</html>

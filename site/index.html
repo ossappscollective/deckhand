@@ -4,12 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Deckhand: simulators, emulators and test phones on one deck</title>
-  <meta name="description" content="A native macOS app to start, mirror, inspect and control iOS Simulators, Android Emulators and test phones: live mirror, network inspector, logs and tools. Open source.">
+  <meta name="description" content="A native macOS app to start, mirror, inspect and control iOS Simulators, Android Emulators and test phones. Put up to four side by side in one window, with one log, one request list and one set of tools. Open source.">
   <meta name="theme-color" content="#3b82f6">
   <meta property="og:title" content="Deckhand">
-  <meta property="og:description" content="Every simulator, emulator and test phone on one deck. A native macOS app: live mirror, network inspector, logs and tools.">
+  <meta property="og:description" content="Every simulator, emulator and test phone on one deck. Four devices side by side in one window, with one log, one request list and one set of tools. A native macOS app.">
   <meta property="og:type" content="website">
-  <meta property="og:image" content="https://ossappscollective.github.io/deckhand/assets/hero.png">
+  <meta property="og:image" content="https://ossappscollective.github.io/deckhand/assets/social.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Deckhand showing two iOS Simulators and two Android Emulators side by side in one window">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -50,6 +53,7 @@
   <div class="wrap">
     <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="30" height="30">Deckhand</a>
     <nav class="nav-links">
+      <a href="#split">Split view</a>
       <a href="#mirror">Mirror</a>
       <a href="#network">Network</a>
       <a href="#more">Features</a>
@@ -68,7 +72,7 @@
   <div class="wrap">
     <span class="eyebrow"><i></i><b>Open source</b> · MIT · for macOS 26</span>
     <h1>Every simulator, emulator and test phone <em>on one deck.</em></h1>
-    <p class="lead">Start them, mirror them, read their network traffic and logs, and drive them with the keys you already know. One native app instead of Xcode, Android Studio and a pile of terminals.</p>
+    <p class="lead">Start them, mirror them, put up to four side by side, read their network traffic and logs, and drive them with the keys you already know. One native app instead of Xcode, Android Studio and a pile of terminals.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/ossappscollective/deckhand/releases/latest" data-download><svg><use href="#i-dl"/></svg><span data-download-label>Download for macOS</span></a>
       <a class="btn" href="https://github.com/ossappscollective/deckhand"><svg><use href="#i-github"/></svg>View on GitHub</a>
@@ -160,6 +164,39 @@
   </div>
 </div>
 
+<!-- ================= Split view ================= -->
+<section id="split">
+  <div class="wrap">
+    <div class="center">
+      <div class="kicker">Split view</div>
+      <h2>Four devices. One window.</h2>
+      <p class="sub">⌘-click devices to put them side by side: an iPhone, an older iOS, two Android phones. Every picture is live, and the log, the request list and the tools are shared by all of them.</p>
+    </div>
+    <div class="stage vstage">
+      <div class="vframe">
+        <video data-autoplay muted loop playsinline controls preload="none" poster="assets/split-view-poster.jpg" aria-label="A recording of Deckhand: four devices added to the window, their logs and network requests in one list, dark mode on all four at once, and the layout following the window as it is resized">
+          <source src="assets/split-view.mp4" type="video/mp4">
+        </video>
+      </div>
+    </div>
+    <p class="fine">A real recording: two iOS Simulators and two Android Emulators running the small shop app in <a href="https://github.com/ossappscollective/deckhand/tree/main/demo" rel="noopener" style="text-decoration:underline">demo/</a>.</p>
+    <div class="trio">
+      <figure>
+        <img src="assets/split-logs.webp" width="1200" height="675" loading="lazy" decoding="async" alt="The log panel with the lines of four devices in one list, a coloured chip for each device above it">
+        <figcaption><h3>One log for every device</h3><p>Lines arrive in the order they happen, each with a Device column and a stripe in its pane's colour. A chip isolates one device, or hides it.</p></figcaption>
+      </figure>
+      <figure>
+        <img src="assets/split-network.webp" width="1200" height="675" loading="lazy" decoding="async" alt="The network panel with the requests of four devices in one list, each with a coloured device stripe, and a record button on every device chip">
+        <figcaption><h3>One request list</h3><p>HTTPS from simulators and emulators together. Capture starts per device from its chip, and each Android emulator reaches the proxy on a port of its own.</p></figcaption>
+      </figure>
+      <figure>
+        <img src="assets/split-dark.webp" width="1600" height="900" loading="lazy" decoding="async" alt="Four devices after Dark was applied to all of them at once, with the Focused and All switch in the tools column">
+        <figcaption><h3>Tools for all of them</h3><p>Switch the tools column to All: install a build, open a link, set the location, go dark or slow the network on every running device in one click.</p></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
 <!-- ================= Mirror ================= -->
 <section id="mirror">
   <div class="wrap spot">
@@ -169,6 +206,7 @@
       <p class="sub">The live screen of whatever you pick, in the same window as its tools. Click, drag, type and paste; drop an app on it to install it.</p>
       <ul class="checks">
         <li><span><b>Simulators, emulators and phones</b> in one list, all with the same buttons.</span></li>
+        <li><span><b>Up to four at once.</b> Side by side, stacked or in a grid; Automatic picks the arrangement that shows the pictures biggest.</span></li>
         <li><span><b>Device Hub layout.</b> The mirror and the tools share the window; drag the edge between them.</span></li>
         <li><span><b>Real rotation.</b> The picture turns the way a phone does, on Android and iOS.</span></li>
         <li><span><b>Start headless.</b> No second window to hide: the mirror is the only screen.</span></li>
@@ -208,6 +246,7 @@
         <li><span><b>An Android helper that sets itself up.</b> A tiny VPN app points the device at the proxy while you capture, and lets go when you stop.</span></li>
         <li><span><b>Search, filter, copy as cURL.</b> Headers, bodies, JSON, images, timing, and a per-device filter it remembers.</span></li>
         <li><span><b>Slow networks.</b> Wi-Fi, LTE, 3G, Edge, a very bad network or none at all.</span></li>
+        <li><span><b>Several devices, one list.</b> Every request carries its device, and a chip for each device shows it alone or hides it.</span></li>
       </ul>
     </div>
     <div style="display:grid;gap:18px">
@@ -249,6 +288,7 @@
         <li><span><b>Per-app filters</b> with your own apps first, and a button for the app in the foreground.</span></li>
         <li><span><b>Follows the end</b> until you scroll up, and stays where you are.</span></li>
         <li><span><b>Remembers each device</b> across launches.</span></li>
+        <li><span><b>Several devices, one log.</b> Each line shows which device said it, in the colour of its pane.</span></li>
       </ul>
     </div>
     <div class="shot">
@@ -275,6 +315,8 @@
       <p class="sub">Deckhand is a menu bar app first. The quick actions are one click away, and the window opens when you want more.</p>
     </div>
     <div class="grid">
+      <div class="tile"><div class="ic"><svg><use href="#i-side"/></svg></div><h3>Split view</h3><p>Up to four devices in one window, each with its own colour, header and buttons. Drag a header onto another pane to swap them.</p></div>
+      <div class="tile"><div class="ic"><svg><use href="#i-apps"/></svg></div><h3>Tools for all</h3><p>A Focused and All switch applies Install App, Open URL, Location, dark mode and network speed to every running device at once.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-headless"/></svg></div><h3>Start headless</h3><p>Boot an emulator without its window, or a simulator without the Simulator app. The mirror is the only screen.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-keys"/></svg></div><h3>Real shortcuts</h3><p>⇧⌘H for Home, ⇧⌘A for dark mode, ⌘L to lock: the Simulator's own keys, on Android too.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-install"/></svg></div><h3>Install anything</h3><p>.app, .apk, .aab, .ipa, a .tar.gz from EAS, or a link. Drop a file on the window and it goes to the right place.</p></div>
@@ -294,6 +336,7 @@
       <div class="key">Screenshot <kbd>⌘S</kbd></div>
       <div class="key">Record <kbd>⌥⌘R</kbd></div>
       <div class="key">Mirror · Logs · Network · Tools <kbd>⌥⌘1…4</kbd></div>
+      <div class="key">Add a device to the view <kbd>⌘</kbd> click</div>
     </div>
   </div>
 </section>
@@ -321,6 +364,7 @@
         <tbody>
           <tr><th scope="row">Start iOS Simulators and Android Emulators</th><td class="y" aria-label="Yes">✓</td><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td></tr>
           <tr><th scope="row">Live mirror with touch and keyboard</th><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td></tr>
+          <tr><th scope="row">Several devices side by side in one window</th><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td></tr>
           <tr><th scope="row">iOS Simulators</th><td class="y" aria-label="Yes">✓</td><td class="y" aria-label="Yes">✓</td><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td></tr>
           <tr><th scope="row">Android emulators and phones</th><td class="y" aria-label="Yes">✓</td><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td><td class="y" aria-label="Yes">✓</td><td class="y" aria-label="Yes">✓</td></tr>
           <tr><th scope="row">HTTP and HTTPS inspector</th><td class="y" aria-label="Yes">✓</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td><td class="n" aria-label="No">–</td><td class="y" aria-label="Yes">✓</td></tr>
@@ -391,6 +435,7 @@ DeckhandHelper/build.sh
   <div class="wrap">
     <div class="center"><div class="kicker">Questions</div><h2>Before you ask.</h2></div>
     <div class="faq">
+      <details><summary>How many devices fit in one window?</summary><p>Up to four, in any mix of simulators, emulators and phones. The log, the network list and the tools column are shared by all of them, so a click on a pane only decides which device the keyboard and the focused tools talk to. The <a href="https://github.com/ossappscollective/deckhand/blob/main/docs/guide.md" style="text-decoration:underline">guide</a> covers the layouts and what the All switch does.</p></details>
       <details><summary>Does it work without Xcode, or without Android Studio?</summary><p>Yes. Each side works without the other. With no Xcode the iOS section shows a hint and Android keeps working, and the other way round. Only the Android SDK's <code>emulator</code> and <code>platform-tools</code> are needed for Android.</p></details>
       <details><summary>Why can't it decrypt some apps' HTTPS?</summary><p>Android apps that target Android 7 or later ignore certificates the user installs, so only the system certificate store works for them. That needs an emulator image that allows <code>adb root</code> (AOSP or Google APIs, not Google Play). Deckhand reads the device and says so, and a banner offers to trust the certificate system-wide when the image allows it. Apps that pin their certificates cannot be decrypted by any proxy.</p></details>
       <details><summary>Does it phone home?</summary><p>No. Deckhand makes no network requests of its own. The only download is the one you trigger yourself, such as installing a build from a URL.</p></details>
