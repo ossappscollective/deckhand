@@ -8,6 +8,7 @@ Thanks for your interest in improving Deckhand.
 - Build the core package: `cd DeckhandCore && swift build`
 - Run tests: `cd DeckhandCore && swift test`
 - Open the app: `open Deckhand.xcodeproj`
+- Something to look at: `demo/` has a shop app for the Simulator and for Android that logs and makes requests by itself (see `demo/README.md`)
 
 ## Workflow
 

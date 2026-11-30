@@ -321,3 +321,15 @@ body.shotmode .cols { height: 640px; }
 .compare td.y { color: var(--green); font-weight: 700; }
 .compare td.n { color: var(--muted); opacity: .5; }
 .fine { max-width: 780px; margin: 22px auto 0; text-align: center; color: var(--muted); font-size: 14px; }
+
+/* ---------- Split view ---------- */
+.vstage { width: min(1180px, 100%); margin-top: 48px; }
+.vframe { border-radius: 16px; overflow: hidden; background: #0b1020; border: 1px solid var(--win-line); box-shadow: var(--shadow); }
+.vframe video { display: block; width: 100%; height: auto; aspect-ratio: 1920 / 1174; background: #0b1020; }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 52px; }
+.trio figure { margin: 0; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); overflow: hidden; }
+.trio img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-bottom: 1px solid var(--line); }
+.trio figcaption { padding: 20px 22px 24px; }
+.trio h3 { margin: 0 0 6px; font-size: 19px; }
+.trio p { margin: 0; color: var(--muted); font-size: 15.5px; }
+@media (max-width: 900px) { .trio { grid-template-columns: 1fr; } }
