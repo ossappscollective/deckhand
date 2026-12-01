@@ -6,6 +6,7 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- The sidebar of the Deckhand window shows a round Start/Stop button and the … menu of a device under the pointer, as the menu bar popover does (Start, Start with Window, Cold Boot, Erase, Screenshot, Recording, Appearance, Delete). A middle click on a pane, its header or its sidebar row takes the device off the view
 - Several devices in the Deckhand window, up to four: ⌘-click (or shift-click) devices in the sidebar, or right-click → Add to the View. They sit side by side, stacked or two by two, and Automatic picks whichever makes the pictures biggest; Layout in the toolbar chooses the arrangement. Drag a pane's header onto another to swap them, or let Automatic reorder them (dragging by hand turns that off). Each pane has its own colour, header, buttons and progress; the focused pane (click it) takes the keyboard, the Device menu, and the tools, log and network panels
 - Logs of several devices in one list: every device in the window streams into it, each line with a Device column (shown only when there are several) and a stripe in its pane's colour. Chips above the list show one device alone (click) or show or hide devices (⌘-click), and Clear asks which device's lines go
 - Network requests of several devices in one list: every device in the window shows in it, each request with a Device column (shown only when there are several) and a stripe in its pane's colour. A chip for each device shows it alone (click) or shows or hides devices (⌘-click), and its record button captures that device (staging a device never starts capturing). Android devices each reach the proxy through a port of their own, so two emulators are told apart; the slowdown is per device too
@@ -85,6 +86,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- The screenshot picture of the simulator mirror (used without Baguette) is drawn at the full resolution of a Retina screen
 - The simulator mirror allows Baguette a higher bitrate (24 Mbit/s instead of 8) for busy screens
 - Dragging the home indicator of a simulator in the mirror works again: up for the home screen, up and hold for the app switcher (Deckhand marked only the first event of the drag as starting at the edge)
 - The Android mirror starts again by itself when its stream drops (an adb restart, an emulator hiccup), with the last picture kept on screen, instead of showing Retry at once; Retry appears only after it fails five times in a minute. Starting scrcpy is quicker, and the adb engine restarts after a failed stream too
