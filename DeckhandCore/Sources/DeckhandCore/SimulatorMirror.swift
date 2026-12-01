@@ -94,16 +94,18 @@ public final class SimulatorMirrorSession: @unchecked Sendable {
     private let udid: String
     private let fps: Int
     private let scale: Int
+    private let bitrate: Int
     private let lock = NSLock()
     private var task: Task<Void, Never>?
 
     public init(executable: String, udid: String, streamer: any ByteStreaming = ProcessByteStreamer(),
-                fps: Int = 60, scale: Int = 1) {
+                fps: Int = 60, scale: Int = 1, bitrate: Int = 24_000_000) {
         self.executable = executable
         self.udid = udid
         self.streamer = streamer
         self.fps = fps
         self.scale = scale
+        self.bitrate = bitrate
     }
 
     /// `onEnd` receives a message when the stream could not start or died.
@@ -127,7 +129,8 @@ public final class SimulatorMirrorSession: @unchecked Sendable {
         var produced = false
         do {
             for try await data in streamer.stream(executable, ["stream", "--udid", udid, "--format", "avcc",
-                                                               "--fps", "\(fps)", "--scale", "\(scale)"]) {
+                                                               "--fps", "\(fps)", "--scale", "\(scale)",
+                                                               "--bitrate", "\(bitrate)"]) {
                 for chunk in try parser.push(data) {
                     switch AVCCStreamParser.Tag(rawValue: chunk.tag) {
                     case .description:

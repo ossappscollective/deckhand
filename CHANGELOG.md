@@ -85,6 +85,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- The simulator mirror allows Baguette a higher bitrate (24 Mbit/s instead of 8) for busy screens
 - Dragging the home indicator of a simulator in the mirror works again: up for the home screen, up and hold for the app switcher (Deckhand marked only the first event of the drag as starting at the edge)
 - The Android mirror starts again by itself when its stream drops (an adb restart, an emulator hiccup), with the last picture kept on screen, instead of showing Retry at once; Retry appears only after it fails five times in a minute. Starting scrcpy is quicker, and the adb engine restarts after a failed stream too
 - Stopping a device no longer spins for ever when `adb` or `simctl` stops answering: the device lists give up on a command after 20 seconds (and the command is ended), show what did not answer, and keep the last list; stop, start and erase give up after two minutes
