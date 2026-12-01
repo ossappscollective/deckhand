@@ -85,3 +85,20 @@ private func packet(_ payload: [UInt8], flags: UInt8 = 0) -> Data {
     #expect(parser.width == 2400)
     #expect(parser.height == 1080)
 }
+
+@Test func reconnectPolicyBacksOffAndThenGivesUp() {
+    var policy = ReconnectPolicy(window: .seconds(60), maxAttempts: 3)
+    let start = ContinuousClock.now
+    #expect(policy.delayAfterFailure(at: start) == .milliseconds(250))
+    #expect(policy.delayAfterFailure(at: start + .seconds(1)) == .milliseconds(500))
+    #expect(policy.delayAfterFailure(at: start + .seconds(2)) == .milliseconds(1000))
+    #expect(policy.delayAfterFailure(at: start + .seconds(3)) == nil)
+}
+
+@Test func reconnectPolicyForgetsFailuresOutsideItsWindow() {
+    var policy = ReconnectPolicy(window: .seconds(60), maxAttempts: 2)
+    let start = ContinuousClock.now
+    _ = policy.delayAfterFailure(at: start)
+    _ = policy.delayAfterFailure(at: start + .seconds(1))
+    #expect(policy.delayAfterFailure(at: start + .seconds(120)) == .milliseconds(250))
+}

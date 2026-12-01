@@ -243,8 +243,13 @@ struct HubView: View {
             }
             ForEach(devices) { device in
                 SidebarRow(device: device, isBusy: list.busyDeviceIds.contains(device.id),
-                           tint: workspace.stage.count > 1 ? DeviceTint.color(workspace.tint(of: device.id)) : nil)
+                           tint: workspace.stage.count > 1 ? DeviceTint.color(workspace.tint(of: device.id)) : nil,
+                           onAction: { action in Task { await list.perform(action, on: device) } },
+                           onDelete: { deleting = device })
                     .tag(device.id)
+                    .onMiddleClick {
+                        if workspace.contains(device.id), workspace.stage.count > 1 { workspace.remove(device.id) }
+                    }
                     .contextMenu { contextMenu(for: device) }
             }
         }
@@ -654,6 +659,9 @@ struct SidebarRow: View {
     let isBusy: Bool
     /// The colour of the device's pane, when it is on the stage.
     var tint: Color?
+    let onAction: (DeviceAction) -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -662,7 +670,7 @@ struct SidebarRow: View {
                 Text(device.name).lineLimit(1)
                 Text(device.osVersion).font(.system(size: 10)).foregroundStyle(.secondary)
             }
-            if isBusy || network.isCapturing(device) || tint != nil { Spacer(minLength: 4) }
+            Spacer(minLength: 4)
             if let tint { RoundedRectangle(cornerRadius: 3).fill(tint).frame(width: 9, height: 9).help("On the view") }
             if network.isCapturing(device) {
                 Button { Task { await network.stopCapture(device) } } label: {
@@ -671,7 +679,29 @@ struct SidebarRow: View {
                 .buttonStyle(.plain)
                 .help("Capturing network traffic. Click to stop.")
             }
-            if isBusy { ProgressView().controlSize(.small) }
+            if isBusy {
+                ProgressView().controlSize(.small)
+            } else {
+                // like the popover's rows: under the pointer anywhere on the row, and the space stays so nothing shifts
+                DeviceActionControls(device: device, startAction: .startHeadless, onAction: onAction, onDelete: onDelete)
+                    .opacity(hovering ? 1 : 0)
+            }
+        }
+        // the list's own padding above and below the content is not part of the content, and a pointer there would not
+        // count as on the row: the row takes that room as its own padding, so the whole row is hoverable
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(hoverBackground)
+    }
+
+    /// The same pill as the selection's: inset from the edges of the list, with the same corners.
+    @ViewBuilder
+    private var hoverBackground: some View {
+        if hovering {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.08)).padding(.horizontal, 10)
         }
     }
 

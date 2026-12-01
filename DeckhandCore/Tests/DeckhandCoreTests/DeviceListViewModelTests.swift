@@ -280,3 +280,35 @@ private func emptyAndroid(_ runner: MockShellRunner) {
     #expect(vm.runningDevices.map(\.name) == ["iPhone 16"])
     #expect(vm.bootingDevices.map(\.name) == ["iPad"])
 }
+
+@MainActor
+@Test func aHungAdbDoesNotKeepADeviceBusyForEver() async {
+    let runner = MockShellRunner()
+    let vm = DeviceListViewModel(runner: runner, showPhysicalDevices: { true }, listDeadline: .milliseconds(100)) {
+        AndroidSDK(root: "/sdk")
+    }
+    emptySimctl(runner)
+    runner.responses["/usr/bin/xcrun simctl shutdown A"] = .success("")
+    runner.responses["/sdk/emulator/emulator -list-avds"] = .success("")
+    runner.responses["/sdk/platform-tools/adb devices"] = .success("List of devices attached\n")
+    runner.delays["/sdk/platform-tools/adb devices -l"] = .seconds(60)   // what a wedged adb server does
+    let device = Device(id: "A", name: "iPhone 16", platform: .ios, osVersion: "iOS 18.5", state: .running)
+
+    await vm.perform(.stop, on: device)
+
+    #expect(vm.busyDeviceIds.isEmpty)
+    #expect(vm.physicalError?.contains("did not answer") == true)
+}
+
+@MainActor
+@Test func refreshesThatPileUpBehindASlowOneShareTheNextReload() async {
+    let (vm, runner) = makeViewModel()
+    emptySimctl(runner)
+    emptyAndroid(runner)
+    runner.delays["/usr/bin/xcrun simctl list devices --json"] = .milliseconds(150)
+    await withTaskGroup(of: Void.self) { group in
+        for _ in 0..<6 { group.addTask { await vm.refresh() } }
+    }
+    // one reload running when the first call came, one for all the calls that arrived while it ran
+    #expect(runner.commands.filter { $0 == "/usr/bin/xcrun simctl list devices --json" }.count <= 2)
+}

@@ -274,7 +274,29 @@ final class TCPConnection: @unchecked Sendable {
     }
 }
 
+/// How often a dropped stream is started again: a few times in a minute, each after a longer wait, so a device
+/// that really is gone is reported instead of retried for ever.
+struct ReconnectPolicy {
+    let window: Duration
+    let maxAttempts: Int
+    private var failures: [ContinuousClock.Instant] = []
+
+    init(window: Duration = .seconds(60), maxAttempts: Int = 5) {
+        self.window = window
+        self.maxAttempts = maxAttempts
+    }
+
+    /// The wait before the next try, or nil when it is time to give up.
+    mutating func delayAfterFailure(at now: ContinuousClock.Instant = .now) -> Duration? {
+        failures.append(now)
+        failures.removeAll { now - $0 > window }
+        guard failures.count <= maxAttempts else { return nil }
+        return .milliseconds(min(250 << (failures.count - 1), 3000))
+    }
+}
+
 /// Low-latency mirror and input for an Android device through scrcpy's server, without scrcpy's own window.
+/// A stream that drops (the adb server restarted, the emulator hiccuped) is started again by itself.
 public final class ScrcpySession: @unchecked Sendable {
     private let runner: any ShellRunner
     private let streamer: any ByteStreaming
@@ -293,6 +315,11 @@ public final class ScrcpySession: @unchecked Sendable {
     private var frameHeight = 0
     private var stopped = false
 
+    private enum Ending {
+        case stopped
+        case failed(String, producedPicture: Bool)
+    }
+
     private static let remoteServer = "/data/local/tmp/deckhand-scrcpy-server.jar"
 
     public init(streamer: any ByteStreaming = ProcessByteStreamer(), runner: any ShellRunner = ProcessShellRunner(),
@@ -306,32 +333,83 @@ public final class ScrcpySession: @unchecked Sendable {
         self.bitRate = bitRate
     }
 
-    /// `onEnd` gets a message when the session could not start or died; nil after a clean `stop()`.
+    /// `onEnd` gets a message when the session could not start or kept dying; nil after a clean `stop()`.
     public func start(onFrame: @escaping @Sendable (VideoFrame) -> Void,
                       onEnd: @escaping @Sendable (String?) -> Void,
                       onClipboard: (@Sendable (String) -> Void)? = nil) {
         lock.withLock {
             stopped = false
-            setupTask = Task { [self] in
-                do {
-                    try await launchServer()
-                    let thread = Thread { [self] in readLoop(onFrame: onFrame, onEnd: onEnd, onClipboard: onClipboard) }
-                    thread.name = "deckhand.scrcpy.video"
-                    thread.start()
-                } catch {
-                    if !Task.isCancelled { onEnd(ErrorMessage.friendly(error)) }
-                }
-            }
+            setupTask = Task { [self] in await supervise(onFrame: onFrame, onEnd: onEnd, onClipboard: onClipboard) }
         }
     }
 
     public func stop() {
-        let (port, tasks, sockets): (UInt16?, [Task<Void, Never>?], [TCPConnection?]) = lock.withLock {
+        let task = lock.withLock {
             stopped = true
-            defer { forwardedPort = nil }
-            return (forwardedPort, [setupTask, serverTask], [video, control])
+            return setupTask
         }
-        tasks.forEach { $0?.cancel() }
+        task?.cancel()
+        releaseConnection()
+    }
+
+    /// Runs the stream, and runs it again after it drops. Before the first picture there is one retry only: a
+    /// device that cannot stream at all is for the caller to deal with (it falls back to another engine).
+    private func supervise(onFrame: @escaping @Sendable (VideoFrame) -> Void,
+                           onEnd: @escaping @Sendable (String?) -> Void,
+                           onClipboard: (@Sendable (String) -> Void)?) async {
+        var policy = ReconnectPolicy()
+        var everProduced = false
+        var initialFailures = 0
+        while !Task.isCancelled {
+            let ending = await runOnce(onFrame: onFrame, onClipboard: onClipboard)
+            releaseConnection()
+            guard case .failed(let message, let produced) = ending, !isStopped else { return }
+            everProduced = everProduced || produced
+            let delay: Duration?
+            if everProduced {
+                delay = policy.delayAfterFailure()
+            } else {
+                initialFailures += 1
+                delay = initialFailures < 2 ? .milliseconds(300) : nil
+            }
+            guard let delay else {
+                onEnd(message)
+                return
+            }
+            try? await Task.sleep(for: delay)
+        }
+    }
+
+    private var isStopped: Bool { lock.withLock { stopped } }
+
+    private func runOnce(onFrame: @escaping @Sendable (VideoFrame) -> Void,
+                         onClipboard: (@Sendable (String) -> Void)?) async -> Ending {
+        do {
+            try await launchServer()
+        } catch {
+            return isStopped || Task.isCancelled ? .stopped : .failed(ErrorMessage.friendly(error), producedPicture: false)
+        }
+        return await withCheckedContinuation { continuation in
+            let thread = Thread { [self] in
+                continuation.resume(returning: readLoop(onFrame: onFrame, onClipboard: onClipboard))
+            }
+            thread.name = "deckhand.scrcpy.video"
+            thread.start()
+        }
+    }
+
+    /// Closes what one stream used: its sockets, the server on the device, the port forward.
+    private func releaseConnection() {
+        let (port, server, sockets): (UInt16?, Task<Void, Never>?, [TCPConnection?]) = lock.withLock {
+            defer {
+                forwardedPort = nil
+                serverTask = nil
+                video = nil
+                control = nil
+            }
+            return (forwardedPort, serverTask, [video, control])
+        }
+        server?.cancel()
         sockets.forEach { $0?.close() }
         if let port {
             Task { _ = try? await runner.run(sdk.adbPath, ["-s", serial, "forward", "--remove", "tcp:\(port)"]) }
@@ -384,8 +462,13 @@ public final class ScrcpySession: @unchecked Sendable {
             throw ShellError(command: "scrcpy", exitCode: 1, stderr: "No free local port")
         }
         let scid = String(UInt32.random(in: 1...0x7fff_ffff), radix: 16)
-        try await runner.run(sdk.adbPath, ["-s", serial, "push", install.serverPath, Self.remoteServer])
-        try await runner.run(sdk.adbPath, ["-s", serial, "forward", "tcp:\(port)", "localabstract:scrcpy_\(scid)"])
+        let (runner, adb, serial, serverPath) = (self.runner, sdk.adbPath, self.serial, install.serverPath)
+        _ = try await withDeadline(.seconds(20), "adb push") {
+            try await runner.run(adb, ["-s", serial, "push", serverPath, Self.remoteServer])
+        }
+        _ = try await withDeadline(.seconds(10), "adb forward") {
+            try await runner.run(adb, ["-s", serial, "forward", "tcp:\(port)", "localabstract:scrcpy_\(scid)"])
+        }
         let command = "CLASSPATH=\(Self.remoteServer) app_process / com.genymobile.scrcpy.Server \(install.version) "
             + "scid=\(scid) log_level=warn audio=false control=true max_size=\(maxSize) video_bit_rate=\(bitRate) "
             + "max_fps=60 tunnel_forward=true cleanup=false clipboard_autosync=true"
@@ -398,7 +481,7 @@ public final class ScrcpySession: @unchecked Sendable {
 
     private func connectSockets(port: UInt16) -> (TCPConnection, TCPConnection)? {
         // the forward accepts connections before the server listens; only a dummy byte proves it is ready
-        for _ in 0..<50 {
+        for _ in 0..<200 {
             if lock.withLock({ stopped }) { return nil }
             if let video = TCPConnection.connect(port: port) {
                 if video.read(max: 1).count == 1, let control = TCPConnection.connect(port: port) {
@@ -406,17 +489,16 @@ public final class ScrcpySession: @unchecked Sendable {
                 }
                 video.close()
             }
-            Thread.sleep(forTimeInterval: 0.2)
+            Thread.sleep(forTimeInterval: 0.05)
         }
         return nil
     }
 
+    /// Blocks until the video socket ends, handing every frame to `onFrame`.
     private func readLoop(onFrame: @escaping @Sendable (VideoFrame) -> Void,
-                          onEnd: @escaping @Sendable (String?) -> Void,
-                          onClipboard: (@Sendable (String) -> Void)?) {
+                          onClipboard: (@Sendable (String) -> Void)?) -> Ending {
         guard let port = lock.withLock({ forwardedPort }), let (video, control) = connectSockets(port: port) else {
-            if !lock.withLock({ stopped }) { onEnd("scrcpy did not start on the device") }
-            return
+            return isStopped ? .stopped : .failed("scrcpy did not start on the device", producedPicture: false)
         }
         lock.withLock {
             self.video = video
@@ -456,10 +538,10 @@ public final class ScrcpySession: @unchecked Sendable {
                 }
             }
         } catch {
-            onEnd("Unsupported scrcpy stream: \(error)")
-            return
+            return isStopped ? .stopped : .failed("Unsupported scrcpy stream: \(error)", producedPicture: produced)
         }
-        if lock.withLock({ stopped }) { return }
-        onEnd(produced ? "The device stopped streaming its screen" : "scrcpy did not deliver any picture")
+        if isStopped { return .stopped }
+        return .failed(produced ? "The device stopped streaming its screen" : "scrcpy did not deliver any picture",
+                       producedPicture: produced)
     }
 }

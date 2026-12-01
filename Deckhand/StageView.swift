@@ -141,6 +141,7 @@ private struct PaneHeader: View {
         .overlay(alignment: .top) { Rectangle().fill(chrome.isFocused ? Color.accentColor : .clear).frame(height: 2) }
         .contentShape(Rectangle())
         .onTapGesture(perform: chrome.onFocus)
+        .onMiddleClick(perform: chrome.onRemove)
         .draggable(device.id) {
             Text(device.name).font(.system(size: 11, weight: .semibold)).padding(6)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
@@ -179,7 +180,8 @@ struct MirrorPane: View {
             if let chrome { PaneHeader(device: device, chrome: chrome) }
             ZStack {
                 Color.black
-                MirrorView(controller: controller, isFocused: chrome?.isFocused ?? true, onActivate: { chrome?.onFocus() })
+                MirrorView(controller: controller, isFocused: chrome?.isFocused ?? true, onActivate: { chrome?.onFocus() },
+                           onMiddleClick: chrome.map { chrome in { chrome.onRemove() } })
                 overlay
             }
             if device.platform == .android || !device.isPhysical { buttonBar }

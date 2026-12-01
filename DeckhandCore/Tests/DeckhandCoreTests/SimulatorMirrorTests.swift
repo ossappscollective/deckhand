@@ -57,7 +57,7 @@ private struct FakeStreamer: ByteStreaming {
     let chunks: [Data]
     func stream(_ executable: String, _ arguments: [String]) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
-            #expect(arguments == ["stream", "--udid", "U", "--format", "avcc", "--fps", "60", "--scale", "1"])
+            #expect(arguments == ["stream", "--udid", "U", "--format", "avcc", "--fps", "60", "--scale", "1", "--bitrate", "24000000"])
             for chunk in chunks { continuation.yield(chunk) }
             continuation.finish()
         }

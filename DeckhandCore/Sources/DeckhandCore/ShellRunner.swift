@@ -64,6 +64,9 @@ private final class LaunchedProcess: @unchecked Sendable {
             isCancelled = true
             guard let process, process.isRunning else { return }
             process.terminate()
+            // a client stuck waiting for a wedged server can ignore SIGTERM, and then nothing behind it ever ends
+            let pid = process.processIdentifier
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if process.isRunning { kill(pid, SIGKILL) } }
         }
     }
 }

@@ -78,6 +78,7 @@ public final class AndroidMirrorSession: @unchecked Sendable {
         while !Task.isCancelled {
             let started = ContinuousClock.now
             var produced = false
+            var failure: String?
             let decoder = H264StreamDecoder()
             let flusher = Task {
                 while !Task.isCancelled {
@@ -95,15 +96,16 @@ public final class AndroidMirrorSession: @unchecked Sendable {
                 }
             } catch {
                 if Task.isCancelled { return }
-                onEnd(ErrorMessage.friendly(error))
-                return
+                failure = ErrorMessage.friendly(error)
             }
-            // screenrecord stops by itself after three minutes; restart quietly unless it keeps dying at once
+            // screenrecord stops by itself after three minutes, and a hiccup of the adb server ends it with an error:
+            // restart quietly unless it keeps dying at once
             if !produced || ContinuousClock.now - started < .seconds(2) { quickFailures += 1 } else { quickFailures = 0 }
             if quickFailures >= 3 {
-                onEnd("The device stopped streaming its screen")
+                onEnd(failure ?? "The device stopped streaming its screen")
                 return
             }
+            if failure != nil { try? await Task.sleep(for: .milliseconds(300)) }
         }
     }
 }

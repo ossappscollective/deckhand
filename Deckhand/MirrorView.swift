@@ -8,6 +8,8 @@ struct MirrorView: NSViewRepresentable {
     var isFocused = true
     /// A click in the picture: the pane takes the focus.
     var onActivate: () -> Void = {}
+    /// A click of the middle button: with several devices in the window, it takes this one off.
+    var onMiddleClick: (() -> Void)?
 
     func makeNSView(context: Context) -> MirrorHostView {
         let view = MirrorHostView(displayLayer: controller.displayLayer)
@@ -15,6 +17,7 @@ struct MirrorView: NSViewRepresentable {
         view.onPointer = { phase, point in controller.pointer(phase, at: point) }
         view.onKey = { event in controller.handleKey(event) }
         view.onActivate = onActivate
+        view.onMiddleClick = onMiddleClick
         return view
     }
 
@@ -23,6 +26,7 @@ struct MirrorView: NSViewRepresentable {
         view.frameSize = controller.displaySize
         view.acceptsInput = controller.supportsInput
         view.onActivate = onActivate
+        view.onMiddleClick = onMiddleClick
         view.isActivePane = isFocused
         if controller.state == .live, controller.supportsInput, isFocused { view.takeFocusIfUnclaimed() }
         view.show(controller.content)
@@ -35,6 +39,7 @@ final class MirrorHostView: NSView {
     var frameSize: CGSize? { didSet { needsLayout = true } }
     var acceptsInput = false
     var onActivate: (() -> Void)?
+    var onMiddleClick: (() -> Void)?
     /// Whether this pane has the focus of the stage. It takes the keyboard when it gets it, and gives it up when it loses it.
     var isActivePane = true {
         didSet {
@@ -113,10 +118,19 @@ final class MirrorHostView: NSView {
         displayLayer.add(group, forKey: "rotation")
     }
 
+    /// Layers added by hand start at 1x and AppKit leaves them so: a screenshot would be drawn at half the pixels of a
+    /// Retina screen and blown up.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        for hosted in [displayLayer, imageLayer, previewLayer].compactMap({ $0 }) { hosted.contentsScale = scale }
         // a simulator's stream is its native portrait picture: lay the layer out on its side and turn it upright
         if contentRotation == 0 {
             displayLayer.transform = CATransform3DIdentity
@@ -163,6 +177,10 @@ final class MirrorHostView: NSView {
         guard acceptsInput, let point = normalizedPoint(for: event, clamped: false) else { return }
         pressed = true
         onPointer?(.down, point)
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2, let onMiddleClick { onMiddleClick() } else { super.otherMouseUp(with: event) }
     }
 
     override func mouseDragged(with event: NSEvent) {

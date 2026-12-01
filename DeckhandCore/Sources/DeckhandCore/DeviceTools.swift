@@ -309,7 +309,8 @@ public struct SimulatorTools: Sendable {
     public func captureFrame(_ device: Device) async throws -> Data {
         let path = "\(temporaryDirectory)/deckhand-frame-\(device.id).jpg"
         defer { try? FileManager.default.removeItem(atPath: path) }
-        try await simctl(["io", device.id, "screenshot", "--type=jpeg", path])
+        // a simulator that has just shut down leaves `simctl io` waiting for ever
+        _ = try await withDeadline(.seconds(5), "simctl io screenshot") { try await simctl(["io", device.id, "screenshot", "--type=jpeg", path]) }
         return try Data(contentsOf: URL(fileURLWithPath: path))
     }
 

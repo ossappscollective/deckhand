@@ -31,7 +31,12 @@ public final class DeviceListViewModel {
     private let bootTimeout: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
     private var bootDeadlines: [String: ContinuousClock.Instant] = [:]
-    private var refreshChain: Task<Void, Never>?
+    private let listDeadline: Duration
+    private let actionDeadline: Duration
+    /// The reload that is running, and the one waiting for it. A third caller joins the waiting one, so a slow
+    /// reload never piles up a queue of them.
+    private var reloading: Task<Void, Never>?
+    private var reloadWaiting: Task<Void, Never>?
 
     public init(runner: any ShellRunner = ProcessShellRunner(),
                 bootTimeout: Duration = .seconds(60),
@@ -39,6 +44,8 @@ public final class DeviceListViewModel {
                 launchOptions: @escaping @Sendable () -> AndroidLaunchOptions = { AndroidLaunchOptions() },
                 showPhysicalDevices: @escaping @Sendable () -> Bool = { false },
                 physicalIOSInterval: Duration = .seconds(15),
+                listDeadline: Duration = .seconds(20),
+                actionDeadline: Duration = .seconds(120),
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.simulatorService = SimulatorService(runner: runner)
@@ -47,6 +54,8 @@ public final class DeviceListViewModel {
         self.launchOptions = launchOptions
         self.showPhysicalDevices = showPhysicalDevices
         self.physicalIOSInterval = physicalIOSInterval
+        self.listDeadline = listDeadline
+        self.actionDeadline = actionDeadline
         self.locateSDK = locateSDK
     }
 
@@ -54,15 +63,26 @@ public final class DeviceListViewModel {
         (iosDevices + androidDevices + physicalDevices).first { $0.id == id }
     }
 
+    /// Reads the device lists again. A reload that is already running began before this call, so one more follows it.
     public func refresh() async {
-        let previous = refreshChain
-        let task = Task { @MainActor in
-            await previous?.value
-            await self.reload()
+        if let reloadWaiting { return await reloadWaiting.value }
+        guard let running = reloading else { return await startReload().value }
+        let next = Task { @MainActor in
+            await running.value
+            self.reloadWaiting = nil
+            await self.startReload().value
         }
-        refreshChain = task
-        await task.value
-        if refreshChain == task { refreshChain = nil }
+        reloadWaiting = next
+        await next.value
+    }
+
+    private func startReload() -> Task<Void, Never> {
+        let task = Task { @MainActor in
+            await self.reload()
+            self.reloading = nil
+        }
+        reloading = task
+        return task
     }
 
     private func reload() async {
@@ -82,7 +102,7 @@ public final class DeviceListViewModel {
         busyActions[device.id] = action
         rowErrors[device.id] = nil
         do {
-            try await execute(action, on: device)
+            try await withDeadline(actionDeadline, "\(device.name)") { try await self.execute(action, on: device) }
             if expectsBoot(action, device) {
                 bootDeadlines[device.id] = now() + bootTimeout
             } else {
@@ -100,17 +120,23 @@ public final class DeviceListViewModel {
     private func loadPhysical() async -> ([Device], String?) {
         guard showPhysicalDevices() else { return ([], nil) }
         let service = PhysicalDeviceService(runner: runner)
+        let deadline = listDeadline
         var devices: [Device] = []
         var errors: [String] = []
 
         if let sdk = locateSDK() {
-            do { devices += try await service.listAndroid(sdk: sdk) } catch { errors.append(friendlyMessage(error)) }
+            do {
+                devices += try await withDeadline(deadline, "adb devices") { try await service.listAndroid(sdk: sdk) }
+            } catch {
+                errors.append(friendlyMessage(error))
+                devices += physicalDevices.filter { $0.platform == .android }
+            }
         }
         if let cache = physicalIOSCache, now() < cache.at + physicalIOSInterval {
             devices += cache.devices
         } else {
             do {
-                let ios = try await service.listIOS()
+                let ios = try await withDeadline(deadline, "devicectl") { try await service.listIOS() }
                 physicalIOSCache = (now(), ios)
                 devices += ios
             } catch {
@@ -122,8 +148,9 @@ public final class DeviceListViewModel {
     }
 
     private func loadIOS() async -> ([Device], String?) {
+        let service = simulatorService
         do {
-            return (try await simulatorService.listDevices(), nil)
+            return (try await withDeadline(listDeadline, "simctl") { try await service.listDevices() }, nil)
         } catch {
             return (iosDevices, friendlyMessage(error))
         }
@@ -134,7 +161,7 @@ public final class DeviceListViewModel {
             return ([], "Android SDK not found — set path in Settings")
         }
         do {
-            return (try await service.listDevices(), nil)
+            return (try await withDeadline(listDeadline, "adb") { try await service.listDevices() }, nil)
         } catch {
             return (androidDevices, friendlyMessage(error))
         }
