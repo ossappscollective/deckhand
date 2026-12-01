@@ -64,8 +64,8 @@ private func lines(of path: String, expecting count: Int) async throws -> [Strin
     session.stop()
     try #require(sent.count == 9)
     #expect(sent[0].contains("\"edge\":\"bottom\"") && sent[0].contains("\"type\":\"touch1-down\""))
-    #expect(sent[1].contains("touch1-move") && !sent[1].contains("edge"))
-    #expect(sent[2].contains("touch1-up"))
+    #expect(sent[1].contains("touch1-move") && sent[1].contains("\"edge\":\"bottom\""))   // the whole drag is the gesture
+    #expect(sent[2].contains("touch1-up") && sent[2].contains("\"edge\":\"bottom\""))
     #expect(!sent[3].contains("edge"))
     #expect(sent[4].contains("\"edge\":\"top\""))
     #expect(sent[5] == "{\"button\":\"app-switcher\",\"type\":\"button\"}")

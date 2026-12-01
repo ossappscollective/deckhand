@@ -22,6 +22,7 @@ public final class SimulatorInputSession: @unchecked Sendable {
     private var process: Process?
     private var input: FileHandle?
     private var lastError: String?
+    private var touchEdge: String?
 
     private static let executablePaths = ["/opt/homebrew/bin/baguette", "/usr/local/bin/baguette"]
 
@@ -95,10 +96,17 @@ public final class SimulatorInputSession: @unchecked Sendable {
     /// Coordinates may be in any unit as long as `width` and `height` use the same one.
     public func touch(_ phase: Phase, x: Double, y: Double, width: Double, height: Double) {
         var message: [String: Any] = ["type": "touch1-\(phase.rawValue)", "x": x, "y": y, "width": width, "height": height]
-        // a touch that starts in a band along an edge is a system gesture (home indicator, Lock Screen, Notification Center)
-        if phase == .down {
-            if y >= height * 0.97 { message["edge"] = "bottom" } else if y <= height * 0.02 { message["edge"] = "top" }
+        // a touch that starts in a band along an edge is a system gesture (home indicator, Lock Screen, Notification Center),
+        // and Baguette wants the edge on every event of it: with the edge on the first one only, the drag is an ordinary
+        // swipe on the app and the home indicator does nothing
+        let edge: String? = lock.withLock {
+            if phase == .down {
+                touchEdge = y >= height * 0.97 ? "bottom" : y <= height * 0.02 ? "top" : nil
+            }
+            defer { if phase == .up { touchEdge = nil } }
+            return touchEdge
         }
+        if let edge { message["edge"] = edge }
         send(message)
     }
 
