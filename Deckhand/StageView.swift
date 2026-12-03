@@ -55,6 +55,8 @@ struct StageView: View {
     @Environment(DeviceToolsViewModel.self) private var tools
 
     static let headerHeight: CGFloat = 26
+    /// Told the size of the stage whenever it changes, for fitting the window to it.
+    var onMeasured: (CGSize) -> Void = { _ in }
 
     var body: some View {
         GeometryReader { geometry in
@@ -77,20 +79,35 @@ struct StageView: View {
             // jumps, so the focus outline, which would follow the animation, would be seen apart from it
             .animation(.snappy(duration: 0.25), value: workspace.stage.joined(separator: "|") + workspace.arrangement.rawValue)
             .dropDestination(for: String.self) { ids, point in swap(ids, at: point, in: layout) }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { onMeasured($0) }
+            // not measured while it is hidden: the window must not go by a size from before
+            .onDisappear { onMeasured(.zero) }
         }
         .clipped()
     }
 
     private func layout(in size: CGSize) -> StageLayout {
-        let items = devices.map { device -> StageItem in
+        Self.layout(of: devices, workspace: workspace, mirrors: mirrors, tools: tools, in: size)
+    }
+
+    /// What each device needs of its pane: the shape of its picture, and its strip of buttons.
+    static func items(of devices: [Device], mirrors: MirrorStage, tools: DeviceToolsViewModel) -> [StageItem] {
+        devices.map { device -> StageItem in
             let picture = mirrors.controller(for: device, tools: tools).displaySize
             let aspect = picture.map { $0.height > 0 ? $0.width / $0.height : StageItem.defaultAspect } ?? StageItem.defaultAspect
             let hasBar = device.platform == .android || !device.isPhysical
             return StageItem(id: device.id, aspect: aspect, bar: hasBar ? HubView.barHeight : 0,
                              minimumWidth: hasBar ? MirrorPane.compactBarWidth(for: device) : 0)
         }
-        return StageLayout.make(items: items, in: size, arrangement: workspace.arrangement, autoOrder: workspace.autoOrder,
-                                header: devices.count > 1 ? Self.headerHeight : 0)
+    }
+
+    /// The header a pane has: only when several share the stage.
+    static func header(forPanes count: Int) -> CGFloat { count > 1 ? headerHeight : 0 }
+
+    static func layout(of devices: [Device], workspace: HubWorkspace, mirrors: MirrorStage, tools: DeviceToolsViewModel,
+                       in size: CGSize) -> StageLayout {
+        StageLayout.make(items: items(of: devices, mirrors: mirrors, tools: tools), in: size, arrangement: workspace.arrangement,
+                         autoOrder: workspace.autoOrder, header: header(forPanes: devices.count))
     }
 
     private func chrome(for device: Device) -> PaneChrome {

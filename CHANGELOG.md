@@ -6,6 +6,7 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **Fit Window to Devices**, a button in the toolbar on the left of the title (beside the sidebar's button, so always in sight): the window takes the size of the pictures it shows, with no black margin beside or under them, or as big as the screen allows when they would not fit
 - The sidebar of the Deckhand window shows a round Start/Stop button and the … menu of a device under the pointer, as the menu bar popover does (Start, Start with Window, Cold Boot, Erase, Screenshot, Recording, Appearance, Delete). A middle click on a pane, its header or its sidebar row takes the device off the view
 - Several devices in the Deckhand window, up to four: ⌘-click (or shift-click) devices in the sidebar, or right-click → Add to the View. They sit side by side, stacked or two by two, and Automatic picks whichever makes the pictures biggest; Layout in the toolbar chooses the arrangement. Drag a pane's header onto another to swap them, or let Automatic reorder them (dragging by hand turns that off). Each pane has its own colour, header, buttons and progress; the focused pane (click it) takes the keyboard, the Device menu, and the tools, log and network panels
 - Logs of several devices in one list: every device in the window streams into it, each line with a Device column (shown only when there are several) and a stripe in its pane's colour. Chips above the list show one device alone (click) or show or hide devices (⌘-click), and Clear asks which device's lines go
@@ -18,7 +19,7 @@ All notable changes to Deckhand are documented here.
 - Network capture belongs to each device: switching device in the Network panel shows that device's own state (Capture or Stop), and a device you switched away from keeps capturing. The proxy runs while any device captures and stops with the last one; a device that stops ends only its own capture. A simulator that is not being captured is not recorded
 - A red record button in the sidebar marks every device that is capturing; clicking it stops that device's capture
 - The menu bar popover closes by itself when it opens the Deckhand window, a device or Settings, when it starts a device, and when you switch to another app (Command-Tab)
-- Showing or hiding the sidebar, the mirror, the tools column or the log panel gives the window the width at which the picture keeps its size, so no black bars appear beside it (the height and the top-left corner stay)
+- Showing or hiding the sidebar, the mirror, the tools column or the log panel gives the window the width at which the pictures keep their size, so no black bars appear beside them (the height and the top-left corner stay), with one device or several. When the screen has no room for the wider window, the window stays and the pictures shrink to share it
 - The window grows and shrinks together with the panels (the sidebar, the mirror, the tools column, the logs and network panels slide in and out) instead of after them
 - With only a portrait picture in the window, dragging a corner keeps the picture's shape, smoothly; dragging an edge resizes freely, and so do landscape pictures and windows with panels
 - Device → **Screenshot with Thumbnail** (⌃S): takes the screenshot and shows a thumbnail in the bottom-right corner, like macOS's own screenshot tool. It is not saved to the capture folder: the file is in a temporary folder (kept 3 days) and is for dragging into an app or folder. Swipe it to the right (or wait a few seconds) to send it away, click it to open the file, right-click for Save, Show in Finder, Copy and Move to Trash
@@ -78,6 +79,7 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- Adding a device to the window makes the window bigger (wider, and taller when its header or stacking asks for it) so the devices already there keep their size, when the screen has room for it; when it has not, the window stays and the pictures shrink to share it, as before
 - Settings → Emulator launch → **Draw with the Mac's GPU** (on by default) starts every emulator with `-gpu host`. An emulator started without a window otherwise draws on the CPU, which made the mirror slow and choppy; turn it off to use each emulator's own Graphics option
 - New Android emulators are created with Graphics set to Hardware in their `config.ini`, so they draw with your Mac's GPU however they are started (Deckhand, an agent, a script, Android Studio). The automatic setting falls back to software rendering when the emulator runs without a window, which made the screen slow and choppy; change it under Advanced options, or under Manage → Device → Edit Hardware… for an existing emulator
 - The headers of the log and the network panel no longer count lines or requests: the log says only when it is paused, and the network panel which port it listens on
