@@ -4,8 +4,9 @@ import SwiftUI
 
 /// Keeps the Deckhand window the shape of the picture it shows, in the two cases where that is wanted:
 ///
-///  * `setWidth(_:)`: once, when a panel is shown or hidden, animated with the panel. The height stays, the left and top
-///    edges stay, and the width follows, so the picture keeps its size and no black bars appear beside it.
+///  * `setSize(width:height:duration:)`: once, when a panel is shown or hidden, a device is added to the stage or the window
+///    is fitted to its pictures from the toolbar, animated with the panels. The top-left corner stays, and so does the
+///    height unless one is given, so the pictures keep their size and no black bars appear beside them.
 ///  * `keepsShape`: while only a portrait picture is in the window, dragging a corner keeps the picture's shape. It is a
 ///    delegate method that only adjusts the size AppKit is about to apply (`windowWillResize`), so nothing sets the frame
 ///    during a drag. Dragging an edge is the window's own, free resize.
@@ -15,6 +16,8 @@ import SwiftUI
 final class WindowFit {
     /// The detail column of the window, as measured by the view.
     var detailSize: CGSize = .zero
+    /// The stage (the panes of the devices) inside the detail column, as measured by the view.
+    var stageSize: CGSize = .zero
     /// Height of the strip under the picture, when there is one.
     var barHeight: CGFloat = 0
     /// Whether a drag of a corner keeps the picture's shape.
@@ -24,6 +27,7 @@ final class WindowFit {
     private var animatingUntil = Date.distantPast
 
     private static let narrowest: CGFloat = 200
+    private static let shortest: CGFloat = 200
     private weak var window: NSWindow?
     private var proxy: FitDelegate?
     private var observer: NSObjectProtocol?
@@ -34,6 +38,20 @@ final class WindowFit {
     func measured(detail: CGSize) {
         detailSize = detail
         refreshSidebarWidth()
+    }
+
+    func measured(stage: CGSize) {
+        stageSize = stage
+    }
+
+    /// The window's size, and the biggest it can have on its screen.
+    var windowSize: CGSize? { window?.frame.size }
+    var largestSize: CGSize? { (window?.screen ?? NSScreen.main)?.visibleFrame.size }
+
+    /// Whether the window can be given a size: not while it is full screen or zoomed.
+    var isResizable: Bool {
+        guard let window else { return false }
+        return !window.styleMask.contains(.fullScreen) && !window.isZoomed
     }
 
     /// Reads the sidebar's width from the split view that holds it: only while it is showing and nothing is moving, since
@@ -86,18 +104,26 @@ final class WindowFit {
                         height: window.frame.height - (detailSize.height - barHeight))
     }
 
-    /// Gives the window `width`, animated alongside the panels, with the top-left corner where it is, and keeps it on the screen.
+    /// Gives the window a new width and, when `height` is given, height, animated, with the top-left corner where it is, and
+    /// keeps it on the screen. False when nothing changed.
     @discardableResult
-    func setWidth(_ width: CGFloat, duration: TimeInterval) -> Bool {
-        guard let window, !window.styleMask.contains(.fullScreen), !window.isZoomed,
-              let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return false }
+    func setSize(width: CGFloat, height: CGFloat?, duration: TimeInterval) -> Bool {
+        guard let window, isResizable, let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return false }
         var frame = window.frame
         frame.size.width = max(min(width, visible.width), Self.narrowest)
+        if let height {
+            let top = frame.maxY
+            frame.size.height = max(min(height, visible.height), Self.shortest)
+            frame.origin.y = top - frame.height
+        }
         // the window's minimum is still the one of the layout that is going away (the sidebar and the picture, say); the
         // layout that comes has a lower one and puts it back when it is in place
         if frame.width < window.minSize.width { window.minSize.width = frame.width }
+        if frame.height < window.minSize.height { window.minSize.height = frame.height }
         if frame.maxX > visible.maxX { frame.origin.x = max(visible.minX, visible.maxX - frame.width) }
-        guard abs(frame.width - window.frame.width) > 1 else { return false }
+        if frame.minY < visible.minY { frame.origin.y = visible.minY }
+        if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
+        guard abs(frame.width - window.frame.width) > 1 || abs(frame.height - window.frame.height) > 1 else { return false }
         animatingUntil = Date().addingTimeInterval(duration + 0.6)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(duration + 0.7))
@@ -138,7 +164,9 @@ final class WindowFit {
         let eased = progress < 0.5 ? 4 * progress * progress * progress : 1 - pow(-2 * progress + 2, 3) / 2
         var frame = run.to
         frame.origin.x = run.from.origin.x + (run.to.origin.x - run.from.origin.x) * eased
+        frame.origin.y = run.from.origin.y + (run.to.origin.y - run.from.origin.y) * eased
         frame.size.width = run.from.width + (run.to.width - run.from.width) * eased
+        frame.size.height = run.from.height + (run.to.height - run.from.height) * eased
         window.setFrame(frame, display: true)
         if progress >= 1 {
             link.invalidate()

@@ -150,6 +150,10 @@ public struct AvdManagerService: Sendable {
         var arguments = ["create", "avd", "-n", name, "-k", image.packageId, "-d", deviceId]
         if let sdCardMB = options.sdCardMB { arguments += ["--sdcard", "\(sdCardMB)M"] }
         try await avdManager(arguments)
+        // written to config.ini, not only passed at launch, so an emulator started from anywhere (an agent, a script,
+        // Android Studio) draws with the GPU too; `auto` is software when there is no window
+        var options = options
+        if options.gpuMode == nil { options.gpuMode = .host }
         try applyConfiguration(options, to: name)
     }
 

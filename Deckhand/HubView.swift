@@ -61,6 +61,14 @@ struct HubView: View {
 
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
+            // beside the sidebar's own button, on the title's left, so it is there whether or not the sidebar shows
+            ToolbarItem(placement: .navigation) {
+                Button(action: fitWindowToStage) {
+                    Label("Fit Window to Devices", systemImage: "rectangle.arrowtriangle.2.inward")
+                }
+                .help("Resize the window to the devices on the view, so the pictures keep their size and no black margin is left")
+                .disabled(!showMirror || creating != nil || stageDevices.isEmpty)
+            }
             ToolbarItem {
                 Menu {
                     Button("New iOS Simulator…") { creating = .ios }
@@ -129,15 +137,7 @@ struct HubView: View {
         .onChange(of: router.selection) { _, _ in creating = nil }
         .background(WindowAccessor { windowFit.attach($0) })
         // a panel shown or hidden: the window takes the width at the same time, so the picture keeps its size
-        .onChange(of: columnVisibility) { _, _ in
-            fitWindowToPicture()
-            // the sidebar comes back at the width it had; once it is there, correct what was guessed
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1))
-                windowFit.refreshSidebarWidth()
-                fitWindowToPicture()
-            }
-        }
+        .onChange(of: columnVisibility) { old, new in sidebarChanged(from: old, to: new) }
         .animation(Self.panelAnimation, value: animatedLayout)
         .onChange(of: aspectLock, initial: true) { _, lock in
             windowFit.keepsShape = lock
@@ -147,10 +147,11 @@ struct HubView: View {
             tools.didRotate = { [mirrors] device, clockwise in mirrors.existing(device.id)?.rotated(device, clockwise: clockwise) }
             tools.onScreenshotCaptured = { ScreenshotThumbnail.shared.show(path: $0) }
         }
-        .onChange(of: workspace.stage) { _, stage in
+        .onChange(of: workspace.stage) { old, stage in
             mirrors.keep(Set(stage))
             // a device added later must not be hit by an action that was meant for the ones that were there
             toolScope = .focused
+            growWindow(forDevicesAddedTo: old, making: stage)
         }
         .onChange(of: list.iosDevices + list.androidDevices + list.physicalDevices) { _, devices in
             Task { await network.deviceListChanged(devices) }
@@ -301,7 +302,8 @@ struct HubView: View {
                 let split = splitWidths(total: geometry.size.width)
                 HStack(spacing: 0) {
                     if showMirror {
-                        StageView(devices: stageDevices, workspace: workspace, mirrors: mirrors)
+                        StageView(devices: stageDevices, workspace: workspace, mirrors: mirrors,
+                                  onMeasured: { windowFit.measured(stage: $0) })
                             .frame(width: split.mirror)
                             // the window's own animation moves things; a second one on the width would lag behind it
                             .animation(nil, value: split.mirror)
@@ -437,7 +439,7 @@ struct HubView: View {
     /// animate together.
     private func changePanels(_ change: () -> Void) {
         change()
-        fitWindowToPicture()
+        fitWindowToPanels()
     }
 
     private struct PinnedSplit: Equatable {
@@ -445,29 +447,106 @@ struct HubView: View {
         let inspector: CGFloat
     }
 
-    /// Gives the window the width at which the picture, with the height it has now, has no bars beside it.
-    private func fitWindowToPicture() {
-        windowFit.refreshSidebarWidth()   // the sidebar may never have been measured, if it has not changed since the window opened
-        guard showMirror, creating == nil, stageDevices.count == 1, let device = selected, device.state == .running,
-              let mirror = focusedMirror, mirror.state == .live, let size = mirror.displaySize, size.width > 0, size.height > 0 else { return }
-        let detail = windowFit.detailSize
-        let bar = device.platform == .android || !device.isPhysical ? Self.barHeight : 0
-        let pictureHeight = detail.height - bar
-        guard pictureHeight > 0 else { return }
-        let aspect = size.width / size.height
-        // the tools column is a share of the width (but never narrower than its content), see splitWidths
-        let target = WindowSizing.detailWidth(pictureHeight: pictureHeight, aspect: aspect, showsInspector: showInspector,
-                                              inspectorFraction: CGFloat(inspectorFraction), inspectorMinimum: inspectorMin)
-        let picture = pictureHeight * aspect
-        let sidebar = columnVisibility == .detailOnly ? 0 : windowFit.sidebarWidth
-        guard windowFit.setWidth(sidebar + target, duration: Self.panelDuration) else { return }
-        pinnedSplit = PinnedSplit(mirror: picture, inspector: showInspector ? max(target - picture, 0) : 0)
-        pinGeneration += 1
-        let generation = pinGeneration
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(Self.panelDuration + 0.15))
-            if pinGeneration == generation { pinnedSplit = nil }
+    // MARK: Fitting the window to the stage
+
+    /// The width of the detail column that gives the stage `width`: the tools column is a share of it (but never narrower than
+    /// its content), see `splitWidths`.
+    private func detailWidth(forStage width: CGFloat) -> CGFloat {
+        showInspector
+            ? WindowSizing.detailWidth(pictureHeight: width, aspect: 1, showsInspector: true,
+                                       inspectorFraction: CGFloat(inspectorFraction), inspectorMinimum: inspectorMin)
+            : width
+    }
+
+    /// The size the window has when the stage has `stage`: it grows or shrinks by what the stage does, and by what the tools
+    /// column and the sidebar (`sidebarChange`) take with it. `keepsHeight` leaves the height as it is.
+    private func windowSize(forStage stage: CGSize, sidebarChange: CGFloat = 0, keepsHeight: Bool = false) -> CGSize? {
+        guard let window = windowFit.windowSize, windowFit.detailSize.width > 0 else { return nil }
+        // the stage is not measured while the mirror is hidden: it fills the height of the column
+        let height = windowFit.stageSize.height > 0 ? windowFit.stageSize.height : windowFit.detailSize.height
+        return CGSize(width: window.width + detailWidth(forStage: stage.width) - windowFit.detailSize.width + sidebarChange,
+                      height: keepsHeight ? window.height : window.height + stage.height - height)
+    }
+
+    /// Gives the window the size at which `devices` have pictures `pictureHeight` tall and no room to spare, when the screen
+    /// has room for it. With `mayShrink`, pictures too big for the screen get as tall as it allows. `pins` holds the picture and
+    /// the tools column at the widths they will end with while the window changes. True when the window was resized.
+    @discardableResult
+    private func fitWindow(to devices: [Device], arrangement: StageArrangement, pictureHeight: CGFloat, mayShrink: Bool,
+                           keepsHeight: Bool = false, sidebarChange: CGFloat = 0, pins: Bool = false) -> Bool {
+        guard showMirror, creating == nil, !devices.isEmpty, pictureHeight > 0, windowFit.isResizable,
+              let largest = windowFit.largestSize else { return false }
+        let items = StageView.items(of: devices, mirrors: mirrors, tools: tools)
+        let fit = StageLayout.fit(items: items, arrangement: arrangement, pictureHeight: pictureHeight, mayShrink: mayShrink,
+                                  header: StageView.header(forPanes: devices.count)) { stage in
+            windowSize(forStage: stage, sidebarChange: sidebarChange, keepsHeight: keepsHeight)
+                .map { $0.width <= largest.width && $0.height <= largest.height } ?? false
         }
+        guard let fit, let target = windowSize(forStage: fit.size, sidebarChange: sidebarChange, keepsHeight: keepsHeight),
+              windowFit.setSize(width: target.width, height: keepsHeight ? nil : target.height, duration: Self.panelDuration)
+        else { return false }
+        if pins {
+            let detail = detailWidth(forStage: fit.size.width)
+            pinnedSplit = PinnedSplit(mirror: fit.size.width, inspector: showInspector ? max(detail - fit.size.width, 0) : 0)
+            pinGeneration += 1
+            let generation = pinGeneration
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Self.panelDuration + 0.15))
+                if pinGeneration == generation { pinnedSplit = nil }
+            }
+        }
+        return true
+    }
+
+    /// A panel (the sidebar, the tools column, the log) shown or hidden: the window takes the width that goes with it, so the
+    /// pictures keep their size and no black bars appear beside them. When the screen has no room for it the window stays and
+    /// the pictures shrink instead. The height stays.
+    @discardableResult
+    private func fitWindowToPanels(sidebarChange: CGFloat = 0) -> Bool {
+        windowFit.refreshSidebarWidth()   // the sidebar may never have been measured, if it has not changed since the window opened
+        let devices = stageDevices
+        guard showMirror, creating == nil, !devices.isEmpty, devices.allSatisfy({ $0.state == .running }) else { return false }
+        // the pictures as they are now; with the mirror just shown there are none yet, and they would be as tall as the column
+        let known = windowFit.stageSize.width > 0 && windowFit.stageSize.height > 0
+        let size = known ? windowFit.stageSize : CGSize(width: 10_000, height: windowFit.detailSize.height)
+        guard size.height > 0 else { return false }
+        let layout = StageView.layout(of: devices, workspace: workspace, mirrors: mirrors, tools: tools, in: size)
+        return fitWindow(to: devices, arrangement: known ? layout.arrangement : workspace.arrangement,
+                         pictureHeight: layout.pictureHeight, mayShrink: false, keepsHeight: true,
+                         sidebarChange: sidebarChange, pins: true)
+    }
+
+    /// The sidebar comes or goes: the window gets or loses its width.
+    private func sidebarChanged(from old: NavigationSplitViewVisibility, to new: NavigationSplitViewVisibility) {
+        func width(_ visibility: NavigationSplitViewVisibility) -> CGFloat { visibility == .detailOnly ? 0 : windowFit.sidebarWidth }
+        guard fitWindowToPanels(sidebarChange: width(new) - width(old)) else { return }
+        // the sidebar comes back at the width it had; once it is there, correct what was guessed
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            windowFit.refreshSidebarWidth()
+            fitWindowToPanels()
+        }
+    }
+
+    /// The toolbar's button: the window takes the size of the pictures it shows now, so no black margin is left beside or
+    /// under them.
+    private func fitWindowToStage() {
+        let size = windowFit.stageSize
+        guard size.width > 0, size.height > 0 else { return }
+        let layout = StageView.layout(of: stageDevices, workspace: workspace, mirrors: mirrors, tools: tools, in: size)
+        fitWindow(to: stageDevices, arrangement: layout.arrangement, pictureHeight: layout.pictureHeight, mayShrink: true)
+    }
+
+    /// Devices added to the stage get room of their own: the window grows, so the pictures that were there keep their size,
+    /// when the screen has room for it. When it has not, the window stays and the pictures shrink to share it.
+    private func growWindow(forDevicesAddedTo old: [String], making new: [String]) {
+        guard showMirror, !old.isEmpty, new.count > old.count, Set(old).isSubset(of: Set(new)) else { return }
+        let before = old.compactMap { list.device(id: $0) }
+        let size = windowFit.stageSize
+        guard before.count == old.count, size.width > 0, size.height > 0 else { return }
+        let layout = StageView.layout(of: before, workspace: workspace, mirrors: mirrors, tools: tools, in: size)
+        fitWindow(to: new.compactMap { list.device(id: $0) }, arrangement: workspace.arrangement,
+                  pictureHeight: layout.pictureHeight, mayShrink: false)
     }
 
     private var logMode: PanelMode { PanelMode(rawValue: logModeRaw) ?? .hidden }
@@ -683,7 +762,7 @@ struct SidebarRow: View {
                 ProgressView().controlSize(.small)
             } else {
                 // like the popover's rows: under the pointer anywhere on the row, and the space stays so nothing shifts
-                DeviceActionControls(device: device, startAction: .startHeadless, onAction: onAction, onDelete: onDelete)
+                DeviceActionControls(device: device, onAction: onAction, onDelete: onDelete)
                     .opacity(hovering ? 1 : 0)
             }
         }

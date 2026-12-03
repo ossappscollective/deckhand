@@ -186,3 +186,64 @@ private func item(_ id: String, _ aspect: CGFloat, bar: CGFloat = 36, minimumWid
     #expect(layout.pictureHeight > 0)
     for cell in layout.cells { #expect(abs(cell.picture.width / cell.picture.height - portrait) < 0.0001) }
 }
+
+// MARK: Sizing the stage
+
+@Test func theNaturalSizeOfARowIsItsPicturesSideBySide() {
+    let size = StageLayout.naturalSize(of: [item("a", portrait), item("b", landscape)], shape: .row, pictureHeight: 600)
+    #expect(size.width == (portrait * 600 + landscape * 600 + 1).rounded(.up))
+    #expect(size.height == CGFloat(26 + 600 + 36))
+}
+
+@Test func theNaturalSizeOfAColumnStacksTheHeaders() {
+    let size = StageLayout.naturalSize(of: [item("a", portrait), item("b", portrait)], shape: .column, pictureHeight: 500)
+    #expect(size.height == CGFloat(2 * (26 + 500 + 36) + 1))
+    #expect(size.width == (portrait * 500).rounded(.up))
+}
+
+@Test func theNaturalSizeKeepsTheWidthOfAPaneThatNeedsItsButtons() {
+    let size = StageLayout.naturalSize(of: [item("a", portrait, minimumWidth: 300)], shape: .row, pictureHeight: 200, header: 0)
+    #expect(size.width == 300)
+}
+
+@Test func aStageOfTheNaturalSizeKeepsThePictureHeight() {
+    let items = [item("a", portrait), item("b", portrait), item("c", landscape)]
+    for shape in [StageArrangement.row, .grid, .column] {
+        let size = StageLayout.naturalSize(of: items, shape: shape, pictureHeight: 480)
+        let layout = StageLayout.make(items: items, in: size, arrangement: shape)
+        #expect(layout.pictureHeight >= 479.9)
+    }
+}
+
+@Test func fitKeepsThePictureHeightWhenTheScreenHasRoom() {
+    let items = [item("a", portrait), item("b", portrait)]
+    let fit = StageLayout.fit(items: items, arrangement: .auto, pictureHeight: 600, mayShrink: false) { $0.width <= 3000 && $0.height <= 2000 }
+    #expect(fit?.pictureHeight == 600)
+    #expect(fit?.shape == .row)
+}
+
+@Test func fitGivesNothingWhenThePicturesWouldNotFitAndMayNotShrink() {
+    let items = [item("a", portrait), item("b", portrait)]
+    #expect(StageLayout.fit(items: items, arrangement: .auto, pictureHeight: 900, mayShrink: false) { $0.height <= 800 } == nil)
+}
+
+@Test func fitShrinksThePicturesToTheScreenWhenAllowed() {
+    let items = [item("a", portrait), item("b", portrait)]
+    let fit = StageLayout.fit(items: items, arrangement: .row, pictureHeight: 900, mayShrink: true) { $0.height <= 800 && $0.width <= 3000 }
+    #expect(fit != nil)
+    #expect(fit!.size.height <= 800)
+    #expect(fit!.pictureHeight > 700)
+}
+
+@Test func fitPicksAnotherShapeWhenOnlyThatOneFits() {
+    let items = [item("a", portrait), item("b", portrait)]
+    // too narrow for two side by side at this height, tall enough for two stacked
+    let fit = StageLayout.fit(items: items, arrangement: .auto, pictureHeight: 400, mayShrink: false) { $0.width <= 200 && $0.height <= 1400 }
+    #expect(fit?.shape == .column)
+}
+
+@Test func fitHonoursAChosenArrangement() {
+    let items = [item("a", portrait), item("b", portrait)]
+    let fit = StageLayout.fit(items: items, arrangement: .column, pictureHeight: 300, mayShrink: false) { _ in true }
+    #expect(fit?.shape == .column)
+}

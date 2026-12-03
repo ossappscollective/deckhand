@@ -7,11 +7,12 @@ struct DeviceActionControls: View {
     @AppStorage(Preferences.muteAudioKey) private var muteAudio = false
 
     let device: Device
-    /// What the round button starts a stopped device with: the popover opens its own window, the Deckhand window shows
-    /// the mirror instead.
-    var startAction: DeviceAction = .start
+    /// What the round button starts a stopped device with when there is no `onStartInDeckhand`: the Deckhand window shows
+    /// the mirror, so it starts headless.
+    var startAction: DeviceAction = .startHeadless
     let onAction: (DeviceAction) -> Void
-    /// Only the popover has a Deckhand window to open on a device it starts; elsewhere Start is already that.
+    /// Only the popover has a Deckhand window to open on a device it starts; elsewhere Start is already that. The round
+    /// button uses it too: headless, with the mirror in the Deckhand window, is how a device starts by default.
     var onStartInDeckhand: (() -> Void)?
     var onManage: (() -> Void)?
     let onDelete: () -> Void
@@ -25,7 +26,13 @@ struct DeviceActionControls: View {
 
     private var primaryActionButton: some View {
         Button {
-            onAction(device.state == .running ? .stop : startAction)
+            if device.state == .running {
+                onAction(.stop)
+            } else if let onStartInDeckhand {
+                onStartInDeckhand()
+            } else {
+                onAction(startAction)
+            }
         } label: {
             Image(systemName: device.state == .running ? "stop.fill" : "play.fill")
                 .font(.system(size: 11))
@@ -35,7 +42,7 @@ struct DeviceActionControls: View {
         .buttonStyle(.plain)
         .foregroundStyle(device.state == .running ? Color.red : Color.primary)
         .disabled(device.state == .booting)
-        .help(device.state == .running ? "Stop" : startAction == .start ? "Start with its own window" : "Start")
+        .help(device.state == .running ? "Stop" : onStartInDeckhand != nil ? "Start in Deckhand" : "Start")
     }
 
     private var actionMenu: some View {

@@ -120,6 +120,61 @@ public struct StageLayout: Equatable, Sendable {
             .map { $0.order.map { items[$0] } }
     }
 
+    // MARK: Sizing the stage
+
+    /// A stage size, with the shape and picture height it was worked out for.
+    public struct Fit: Equatable, Sendable {
+        public var size: CGSize
+        public var shape: StageArrangement
+        public var pictureHeight: CGFloat
+    }
+
+    /// The size of a stage in which every picture is `pictureHeight` tall and nothing is left over: no bar beside a
+    /// picture, no room under it. `shape` is a concrete one (`auto` counts as a row).
+    public static func naturalSize(of items: [StageItem], shape: StageArrangement, pictureHeight: CGFloat,
+                                   header: CGFloat = 26, gap: CGFloat = 1) -> CGSize {
+        let rows = rows(Array(items.prefix(maximumPanes)), shape)
+        var width: CGFloat = 0
+        var height = gap * CGFloat(max(rows.count - 1, 0))
+        for row in rows {
+            let widths = paneWidths(of: row, pictureHeight: pictureHeight, room: .infinity)
+            width = max(width, widths.reduce(0, +) + gap * CGFloat(row.count - 1))
+            height += header + pictureHeight + (row.map(\.bar).max() ?? 0)
+        }
+        return CGSize(width: width.rounded(.up), height: height.rounded(.up))
+    }
+
+    /// The stage to give a window so that the pictures keep the height they have: the size they need, in the shape
+    /// (of those `arrangement` allows) with the biggest pictures, side by side first, among the sizes `fits`
+    /// accepts (the ones the screen has room for). With `mayShrink`, pictures too big for `fits` get as tall as it
+    /// allows; without, nil is the answer when they do not fit.
+    public static func fit(items: [StageItem], arrangement: StageArrangement, pictureHeight: CGFloat, mayShrink: Bool,
+                           header: CGFloat = 26, gap: CGFloat = 1, fits: (CGSize) -> Bool) -> Fit? {
+        guard !items.isEmpty, pictureHeight > 0 else { return nil }
+        func size(_ shape: StageArrangement, _ height: CGFloat) -> CGSize {
+            naturalSize(of: items, shape: shape, pictureHeight: height, header: header, gap: gap)
+        }
+        var best: Fit?
+        for shape in arrangement == .auto ? [StageArrangement.row, .grid, .column] : [arrangement] {
+            var height = pictureHeight
+            if !fits(size(shape, height)) {
+                guard mayShrink, fits(size(shape, 1)) else { continue }
+                // the size grows with the height, so the tallest one that fits is found by halving
+                var low: CGFloat = 1, high = height
+                for _ in 0..<30 {
+                    let middle = (low + high) / 2
+                    if fits(size(shape, middle)) { low = middle } else { high = middle }
+                }
+                height = low.rounded(.down)
+            }
+            let candidate = Fit(size: size(shape, height), shape: shape, pictureHeight: height)
+            // the shapes are tried side by side first: another one has to give bigger pictures to replace it
+            if let current = best, candidate.pictureHeight <= current.pictureHeight + 0.5 { continue }
+            best = candidate
+        }
+        return best
+    }
+
     private static func rows(_ order: [StageItem], _ shape: StageArrangement) -> [[StageItem]] {
         switch shape {
         case .row, .auto: return [order]
