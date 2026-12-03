@@ -683,7 +683,7 @@ struct SidebarRow: View {
                 ProgressView().controlSize(.small)
             } else {
                 // like the popover's rows: under the pointer anywhere on the row, and the space stays so nothing shifts
-                DeviceActionControls(device: device, startAction: .startHeadless, onAction: onAction, onDelete: onDelete)
+                DeviceActionControls(device: device, onAction: onAction, onDelete: onDelete)
                     .opacity(hovering ? 1 : 0)
             }
         }
