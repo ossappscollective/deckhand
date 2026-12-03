@@ -13,7 +13,7 @@ struct CreateDeviceView: View {
     @State private var deviceTypeId: String?
     @State private var imageId: String?
     @State private var definitionId: String?
-    @State private var hardware = AvdHardwareOptions()
+    @State private var hardware = AvdHardwareOptions.newEmulator
 
     var body: some View {
         VStack(spacing: 0) {

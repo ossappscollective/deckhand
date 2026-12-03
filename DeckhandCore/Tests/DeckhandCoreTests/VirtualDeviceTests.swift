@@ -41,6 +41,7 @@ private func makeService(java: String? = "/jdk", tree: [String: [String]] = [:],
     let service = AvdManagerService(
         runner: runner, sdk: AndroidSDK(root: "/sdk"),
         java: JavaLocator(runner: runner, environment: [:], isExecutable: { _ in false }),
+        avdHome: "/avd", readFile: { _ in "avd.ini.encoding=UTF-8\n" }, writeFile: { _, _ in },
         isExecutable: { executables.contains($0) },
         listDirectory: { tree[$0] ?? [] })
     return (service, runner)

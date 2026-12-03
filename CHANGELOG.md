@@ -78,6 +78,8 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- Settings → Emulator launch → **Draw with the Mac's GPU** (on by default) starts every emulator with `-gpu host`. An emulator started without a window otherwise draws on the CPU, which made the mirror slow and choppy; turn it off to use each emulator's own Graphics option
+- New Android emulators are created with Graphics set to Hardware in their `config.ini`, so they draw with your Mac's GPU however they are started (Deckhand, an agent, a script, Android Studio). The automatic setting falls back to software rendering when the emulator runs without a window, which made the screen slow and choppy; change it under Advanced options, or under Manage → Device → Edit Hardware… for an existing emulator
 - The headers of the log and the network panel no longer count lines or requests: the log says only when it is paused, and the network panel which port it listens on
 - Renamed from BootBar to Deckhand (a fork of BootBar by Dipendra Sharma, still MIT): the app, the `DeckhandCore` package, the bundle id `com.ossappscollective.Deckhand`, the Android helper `com.deckhand.helper`, the `deckhand://` link scheme and `deckhand.proxy`. Settings and the certificate of the old name are not carried over
 

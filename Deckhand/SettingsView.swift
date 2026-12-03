@@ -4,6 +4,7 @@ import DeckhandCore
 struct SettingsView: View {
     @AppStorage(Preferences.sdkPathKey) private var androidSdkPath = ""
     @AppStorage(Preferences.muteAudioKey) private var muteAudio = false
+    @AppStorage(Preferences.hostGraphicsKey) private var hostGraphics = true
     @AppStorage(Preferences.extraArgumentsKey) private var extraArguments = ""
     @AppStorage(Preferences.captureDirectoryKey) private var captureDirectory = ""
     @AppStorage(Preferences.terminalAppKey) private var terminalId = "terminal"
@@ -89,6 +90,10 @@ struct SettingsView: View {
             Section("Emulator launch") {
                 Toggle("Start without sound", isOn: $muteAudio)
                 Text("Adds -no-audio. Each device's menu then offers Start with Sound for a single launch.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Draw with the Mac's GPU", isOn: $hostGraphics)
+                Text("Adds -gpu host. Without it an emulator started without a window (Start) draws on the CPU, which is slow. It overrides the Graphics option of each emulator; turn it off to keep theirs.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("Extra arguments", text: $extraArguments, prompt: Text("-gpu host -no-boot-anim"))

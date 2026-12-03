@@ -2,10 +2,13 @@ import Foundation
 
 public struct AndroidLaunchOptions: Sendable, Equatable {
     public var muteAudio: Bool
+    /// Adds `-gpu host`. The emulator's own `auto` draws in software (SwiftShader) when it starts without a window.
+    public var hostGraphics: Bool
     public var extraArguments: String
 
-    public init(muteAudio: Bool = false, extraArguments: String = "") {
+    public init(muteAudio: Bool = false, hostGraphics: Bool = false, extraArguments: String = "") {
         self.muteAudio = muteAudio
+        self.hostGraphics = hostGraphics
         self.extraArguments = extraArguments
     }
 
@@ -13,8 +16,10 @@ public struct AndroidLaunchOptions: Sendable, Equatable {
     public func arguments(muted: Bool? = nil) -> [String] {
         let silent = muted ?? muteAudio
         let extras = ArgumentSplitter.split(extraArguments)
-        guard silent else { return extras.filter { !Self.audioFlags.contains($0) } }
-        return ["-no-audio"] + extras.filter { !Self.audioFlags.contains($0) }
+        var arguments = silent ? ["-no-audio"] : []
+        // a `-gpu` typed in the extra arguments is the user's explicit choice
+        if hostGraphics && !extras.contains("-gpu") { arguments += ["-gpu", "host"] }
+        return arguments + extras.filter { !Self.audioFlags.contains($0) }
     }
 
     private static let audioFlags: Set<String> = ["-no-audio", "-noaudio"]

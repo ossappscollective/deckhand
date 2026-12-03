@@ -80,6 +80,29 @@ private final class FileBox: @unchecked Sendable {
     #expect(service.configuration(of: "Test")?.ramMB == 4096)
 }
 
+@Test func createWritesTheHostGpuUnlessAnotherModeIsChosen() async throws {
+    func created(_ options: AvdHardwareOptions) async throws -> String {
+        let runner = MockShellRunner()
+        runner.responses["/usr/libexec/java_home"] = .failure(ShellError(command: "java_home", exitCode: 1, stderr: ""))
+        let files = FileBox(["/avd/Test.avd/config.ini": sampleIni])
+        let service = AvdManagerService(
+            runner: runner, sdk: AndroidSDK(root: "/sdk"),
+            java: JavaLocator(runner: runner, environment: [:], isExecutable: { _ in false }),
+            avdHome: "/avd", readFile: { files.read($0) }, writeFile: { files.write($0, $1) },
+            isExecutable: { $0 == "/sdk/cmdline-tools/latest/bin/avdmanager" }, listDirectory: { _ in [] })
+        let image = SystemImage(apiLevel: "36", variant: "google_apis", abi: "arm64-v8a")
+        try await service.create(name: "Test", image: image, deviceId: "pixel_8", options: options)
+        return files.read("/avd/Test.avd/config.ini") ?? ""
+    }
+    #expect(try await created(AvdHardwareOptions()).contains("hw.gpu.mode=host"))
+    #expect(try await created(AvdHardwareOptions(gpuMode: .angleIndirect)).contains("hw.gpu.mode=angle_indirect"))
+}
+
+@Test func newEmulatorsDrawWithTheHostGpu() {
+    #expect(AvdHardwareOptions.newEmulator.gpuMode == .host)
+    #expect(AvdHardwareOptions.newEmulator.configEntries.contains { $0 == ("hw.gpu.mode", "host") })
+}
+
 @Test func applyConfigurationWithoutOptionsTouchesNothing() throws {
     let runner = MockShellRunner()
     let service = AvdManagerService(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd",

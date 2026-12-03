@@ -4,6 +4,7 @@ import DeckhandCore
 nonisolated enum Preferences {
     static let sdkPathKey = "androidSdkPath"
     static let muteAudioKey = "androidMuteAudio"
+    static let hostGraphicsKey = "androidHostGraphics"
     static let extraArgumentsKey = "androidExtraArguments"
     static let captureDirectoryKey = "captureDirectory"
     static let showPhysicalDevicesKey = "showPhysicalDevices"
@@ -16,7 +17,7 @@ nonisolated enum Preferences {
     static let deviceClickKey = "deviceClickOpens"
 
     static func registerDefaults() {
-        UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, logBufferKey: 50_000])
+        UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000])
     }
 
     static var showPhysicalDevices: Bool { UserDefaults.standard.bool(forKey: showPhysicalDevicesKey) }
@@ -26,6 +27,7 @@ nonisolated enum Preferences {
     static var androidLaunchOptions: AndroidLaunchOptions {
         let defaults = UserDefaults.standard
         return AndroidLaunchOptions(muteAudio: defaults.bool(forKey: muteAudioKey),
+                                    hostGraphics: defaults.bool(forKey: hostGraphicsKey),
                                     extraArguments: defaults.string(forKey: extraArgumentsKey) ?? "")
     }
 

@@ -69,6 +69,10 @@ public struct AvdHardwareOptions: Sendable, Equatable {
 
     public var isEmpty: Bool { self == AvdHardwareOptions() }
 
+    /// What a new emulator starts with in the create form. Graphics is Hardware: the emulator's own `auto` falls back to
+    /// SwiftShader (the CPU draws every frame) when it starts without a window, which is how Deckhand starts it.
+    public static let newEmulator = AvdHardwareOptions(gpuMode: .host)
+
     /// `config.ini` lines for the options that are set.
     public var configEntries: [(key: String, value: String)] {
         var entries: [(String, String)] = []

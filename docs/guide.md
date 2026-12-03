@@ -149,13 +149,14 @@ Shown in their own section (Settings → Physical devices turns it off). Android
 
 ### Android hardware options
 
-When creating an emulator, **Advanced options** sets memory, CPU cores, internal storage, SD card, VM heap, screen density, graphics mode, device frame (bezel), hardware keyboard, cold-boot behaviour, cameras and orientation. They are written to the AVD's `config.ini`. The same form is under **Manage → Device → Edit Hardware…** for stopped emulators.
+When creating an emulator, **Advanced options** sets memory, CPU cores, internal storage, SD card, VM heap, screen density, graphics mode (new emulators get Hardware in their `config.ini` unless you pick another mode; Automatic draws in software when the emulator starts without a window, which is slow), device frame (bezel), hardware keyboard, cold-boot behaviour, cameras and orientation. They are written to the AVD's `config.ini`. The same form is under **Manage → Device → Edit Hardware…** for stopped emulators.
 
 ### Launch options (Android)
 
 In **Settings → Emulator launch**:
 
 - **Start without sound** adds `-no-audio` to every start, cold boot and wipe. The device menu then offers **Start with Sound** for a single launch; with the option off it offers **Start without Sound**.
+- **Draw with the Mac's GPU** (on by default) adds `-gpu host` to every start, cold boot and wipe. The emulator's own automatic mode draws on the CPU when it starts without a window, which is slow and choppy. It overrides each emulator's Graphics option; turn it off to keep theirs. A `-gpu` typed in Extra arguments wins over it.
 - **Extra arguments** are appended to every launch, e.g. `-gpu host -no-boot-anim`.
 
 ### Virtual devices

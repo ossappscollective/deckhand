@@ -39,6 +39,17 @@ import Testing
     #expect(options.arguments() == ["-no-audio"])
 }
 
+@Test func hostGraphicsAddsGpuHost() {
+    #expect(AndroidLaunchOptions(hostGraphics: true).arguments() == ["-gpu", "host"])
+    #expect(AndroidLaunchOptions(muteAudio: true, hostGraphics: true, extraArguments: "-no-boot-anim").arguments()
+            == ["-no-audio", "-gpu", "host", "-no-boot-anim"])
+}
+
+@Test func gpuTypedInExtrasBeatsHostGraphics() {
+    let options = AndroidLaunchOptions(hostGraphics: true, extraArguments: "-gpu swiftshader_indirect")
+    #expect(options.arguments() == ["-gpu", "swiftshader_indirect"])
+}
+
 @Test func remoteShellQuotesSingleQuotes() {
     #expect(RemoteShell.quote("a'b&c") == "'a'\\''b&c'")
 }
