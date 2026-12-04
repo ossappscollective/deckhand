@@ -303,7 +303,8 @@ struct HubView: View {
                 HStack(spacing: 0) {
                     if showMirror {
                         StageView(devices: stageDevices, workspace: workspace, mirrors: mirrors,
-                                  onMeasured: { windowFit.measured(stage: $0) })
+                                  onMeasured: { windowFit.measured(stage: $0) },
+                                  onFiles: { dropFiles($0, on: device) }, onFilesTargeted: { dropTargeted = $0 })
                             .frame(width: split.mirror)
                             // the window's own animation moves things; a second one on the width would lag behind it
                             .animation(nil, value: split.mirror)
@@ -378,17 +379,20 @@ struct HubView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .dropDestination(for: URL.self) { urls, _ in
-                let targets = (toolGroup ?? [device]).filter { $0.state == .running }
-                let paths = urls.filter(\.isFileURL).map(\.path)
-                guard !targets.isEmpty, !paths.isEmpty else { return false }
-                for target in targets { Task { await tools.drop(paths, on: target) } }
-                return true
-            } isTargeted: { dropTargeted = $0 }
+            .dropDestination(for: URL.self) { urls, _ in dropFiles(urls, on: device) } isTargeted: { dropTargeted = $0 }
         } else {
             ContentUnavailableView("Select a device", systemImage: "iphone.gen3",
                                    description: Text("Pick a simulator, emulator or connected device on the left."))
         }
+    }
+
+    /// Files dropped on the window go to the devices the tools column acts on, when they are running.
+    private func dropFiles(_ urls: [URL], on device: Device) -> Bool {
+        let targets = (toolGroup ?? [device]).filter { $0.state == .running }
+        let paths = urls.filter(\.isFileURL).map(\.path)
+        guard !targets.isEmpty, !paths.isEmpty else { return false }
+        for target in targets { Task { await tools.drop(paths, on: target) } }
+        return true
     }
 
     /// Result of the last action, for when the tools panel that normally shows it is hidden.
@@ -397,14 +401,19 @@ struct HubView: View {
         if showsAlways, let message = tools.message(for: device) {
             HStack(spacing: 8) {
                 Text(message.text)
-                    .font(.system(size: 11))
-                    .lineLimit(2)
-                    .foregroundStyle(message.isError ? Color.red : Color.primary)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(4)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(message.isError ? Color.white : Color.primary)
+                    .textSelection(.enabled)
                 if let tool = message.missingTool { InstallToolButton(tool: tool, title: "How to install") }
             }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(maxWidth: 520)
+                .background(message.isError ? AnyShapeStyle(Color.red.opacity(0.92)) : AnyShapeStyle(.regularMaterial),
+                            in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 16)
                 .padding(.bottom, 52)
                 .task(id: message) {
                     try? await Task.sleep(for: .seconds(message.missingTool != nil ? 30 : message.isError ? 8 : 4))
