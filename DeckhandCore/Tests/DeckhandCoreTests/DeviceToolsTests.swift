@@ -331,6 +331,15 @@ private func bundleTools(_ runner: MockShellRunner, bundletool: String? = "/bt/b
     #expect(!DeviceTool.relaunch(app: "x").isSupported(for: avd))
 }
 
+@MainActor
+@Test func relaunchFromTheToolsReachesTheSimulator() async {
+    let runner = MockShellRunner()
+    let model = makeToolsModel(runner)
+    await model.perform(.relaunch(app: "com.example"), on: sim)
+    #expect(runner.commands == ["/usr/bin/xcrun simctl launch --terminate-running-process UDID-1 com.example"])
+    #expect(model.message?.text == "Relaunched com.example")
+}
+
 @Test func simulatorTogglesAppearanceToTheOtherMode() async throws {
     let runner = MockShellRunner()
     runner.responses["/usr/bin/xcrun simctl ui UDID-1 appearance"] = .success("light\n")

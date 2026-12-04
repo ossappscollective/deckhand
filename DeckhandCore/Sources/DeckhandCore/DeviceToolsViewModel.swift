@@ -280,7 +280,7 @@ public final class DeviceToolsViewModel {
             orientations[device.id] = next
             didRotate?(device, clockwise)
             return nil
-        case .shell, .scrcpy, .animations, .showTaps, .reboot, .clearData, .pushFile, .relaunch: return nil
+        case .shell, .scrcpy, .animations, .showTaps, .reboot, .clearData, .pushFile: return nil
         case .logs: try await tools.openLogs(device); return nil
         case .revealStorage: try await tools.revealStorage(device); return nil
         case .launch(let app): try await tools.launch(device, app: app); return nil

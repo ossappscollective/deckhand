@@ -91,6 +91,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Relaunch** (Apps → ⋯) did nothing on an iOS simulator: the app is now terminated and started again, which the camera banner's Restart button relies on
 - The round Start button of a device in the menu bar popover starts it without a window of its own and shows it in the Deckhand window, as a click on the row does, instead of opening the emulator or Simulator window
 - The screenshot picture of the simulator mirror (used without Baguette) is drawn at the full resolution of a Retina screen
 - The simulator mirror allows Baguette a higher bitrate (24 Mbit/s instead of 8) for busy screens
