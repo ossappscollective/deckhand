@@ -79,6 +79,7 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- The Android emulator's picture comes from the emulator's own screen stream instead of an H.264 encoder running inside the emulated device, which shared the emulator's CPU and made the picture stutter: moving things stay smooth, with no hiccups every few frames. Touch, keys and the clipboard still go through scrcpy (or adb when scrcpy is not installed), and an emulator without a gRPC server, or a phone, keeps the scrcpy and `screenrecord` engines
 - Errors read better: the message over the mirror is white on red, wider and selectable, and an app that adb refuses to install says the reason ("Install failed: Downgrade detected: Update version code 86 is older than current 90") instead of repeating the command and the path
 - Adding a device to the window makes the window bigger (wider, and taller when its header or stacking asks for it) so the devices already there keep their size, when the screen has room for it; when it has not, the window stays and the pictures shrink to share it, as before
 - Settings → Emulator launch → **Draw with the Mac's GPU** (on by default) starts every emulator with `-gpu host`. An emulator started without a window otherwise draws on the CPU, which made the mirror slow and choppy; turn it off to use each emulator's own Graphics option
