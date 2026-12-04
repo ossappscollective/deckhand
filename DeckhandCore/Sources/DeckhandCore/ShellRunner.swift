@@ -22,7 +22,20 @@ public enum ErrorMessage {
     /// What to show for a failed command: its stderr, or the exit code when it said nothing.
     public static func friendly(_ error: Error) -> String {
         guard let shellError = error as? ShellError else { return error.localizedDescription }
-        return shellError.stderr.isEmpty ? "Command failed (exit \(shellError.exitCode))" : shellError.stderr
+        if shellError.stderr.isEmpty { return "Command failed (exit \(shellError.exitCode))" }
+        return installFailure(in: shellError.stderr) ?? shellError.stderr
+    }
+
+    /// What adb says when it refuses an app is `adb: failed to install <path>: Failure [CODE: reason]`: the path is known to the
+    /// user already, so only the reason is left (the code spelled out when there is none).
+    static func installFailure(in stderr: String) -> String? {
+        guard let match = stderr.firstMatch(of: /Failure \[(INSTALL_[A-Z_]+)(?:: ([^\]]*))?\]/) else { return nil }
+        var reason = match.2.map(String.init) ?? ""
+        if reason.isEmpty {
+            let words = match.1.replacing(/^INSTALL_(PARSE_)?(FAILED_)?/, with: "").lowercased().replacing("_", with: " ")
+            reason = words.prefix(1).uppercased() + words.dropFirst()
+        }
+        return "Install failed: \(reason)"
     }
 }
 

@@ -401,14 +401,19 @@ struct HubView: View {
         if showsAlways, let message = tools.message(for: device) {
             HStack(spacing: 8) {
                 Text(message.text)
-                    .font(.system(size: 11))
-                    .lineLimit(2)
-                    .foregroundStyle(message.isError ? Color.red : Color.primary)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(4)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(message.isError ? Color.white : Color.primary)
+                    .textSelection(.enabled)
                 if let tool = message.missingTool { InstallToolButton(tool: tool, title: "How to install") }
             }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(maxWidth: 520)
+                .background(message.isError ? AnyShapeStyle(Color.red.opacity(0.92)) : AnyShapeStyle(.regularMaterial),
+                            in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 16)
                 .padding(.bottom, 52)
                 .task(id: message) {
                     try? await Task.sleep(for: .seconds(message.missingTool != nil ? 30 : message.isError ? 8 : 4))

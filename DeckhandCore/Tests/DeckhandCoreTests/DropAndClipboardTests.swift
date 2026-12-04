@@ -92,6 +92,18 @@ private let namer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prepar
     #expect(vm.message?.text.hasPrefix("notes.txt:") == true)
 }
 
+@Test func anInstallFailureShowsTheReasonWithoutAdbsWrapping() {
+    let downgrade = ShellError(command: "adb install", exitCode: 1, stderr: """
+        adb: failed to install /Users/me/app.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: \
+        Update version code 86 is older than current 90]
+        """)
+    #expect(ErrorMessage.friendly(downgrade) == "Install failed: Downgrade detected: Update version code 86 is older than current 90")
+    let bare = ShellError(command: "adb install", exitCode: 1, stderr: "Failure [INSTALL_FAILED_ALREADY_EXISTS]")
+    #expect(ErrorMessage.friendly(bare) == "Install failed: Already exists")
+    let other = ShellError(command: "adb", exitCode: 1, stderr: "device offline")
+    #expect(ErrorMessage.friendly(other) == "device offline")
+}
+
 private let listAppsWithFiles = """
 {
     "com.apple.DocumentsApp" =     {
