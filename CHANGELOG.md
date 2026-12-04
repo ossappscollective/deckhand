@@ -93,6 +93,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- The sections of the tools column (Apps, Camera, Tools…) open and close from the whole title row, and from the whole card when closed, not only from the chevron
 - **Relaunch** (Apps → ⋯) did nothing on an iOS simulator: the app is now terminated and started again, which the camera banner's Restart button relies on
 - The round Start button of a device in the menu bar popover starts it without a window of its own and shows it in the Deckhand window, as a click on the row does, instead of opening the emulator or Simulator window
 - The screenshot picture of the simulator mirror (used without Baguette) is drawn at the full resolution of a Retina screen
