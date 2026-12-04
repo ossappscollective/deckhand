@@ -87,6 +87,19 @@ public final class SharedFrameBuffer: @unchecked Sendable {
         }
         self.descriptor = descriptor
         base = mapped
+        memset(mapped, 0, SharedFrameLayout.headerSize)   // no frame yet: what an earlier run left is not shown
+    }
+
+    /// Withdraws the last frame, so a camera that is armed but not running shows nothing. Not when another process
+    /// holds the file (a camera is running there).
+    public static func clear(path: String = SharedFrameLayout.path) {
+        let descriptor = open(path, O_RDWR)
+        guard descriptor >= 0 else { return }
+        defer { Darwin.close(descriptor) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return }
+        defer { flock(descriptor, LOCK_UN) }
+        var zero = [UInt8](repeating: 0, count: SharedFrameLayout.headerSize)
+        _ = pwrite(descriptor, &zero, zero.count, 0)
     }
 
     deinit { close() }
@@ -111,7 +124,11 @@ public final class SharedFrameBuffer: @unchecked Sendable {
 
     public func close() {
         lock.withLock {
-            if let base { munmap(base, SharedFrameLayout.totalByteCount) }
+            if let base {
+                memset(base, 0, SharedFrameLayout.headerSize)   // withdraw the last frame
+                msync(base, SharedFrameLayout.headerSize, MS_SYNC)
+                munmap(base, SharedFrameLayout.totalByteCount)
+            }
             base = nil
             if descriptor >= 0 {
                 flock(descriptor, LOCK_UN)

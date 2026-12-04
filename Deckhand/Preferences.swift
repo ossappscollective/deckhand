@@ -9,6 +9,7 @@ nonisolated enum Preferences {
     static let captureDirectoryKey = "captureDirectory"
     static let showPhysicalDevicesKey = "showPhysicalDevices"
     static let syncClipboardKey = "syncClipboard"
+    static let keepCameraReadyKey = "keepCameraReady"
     static let logBufferKey = "logBufferLines"
     static let networkPortKey = "networkPort"
     static let terminalAppKey = "terminalApp"

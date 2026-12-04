@@ -246,7 +246,7 @@ private func makeModel(directory: String, failing: [String] = [], library: Strin
     #expect(model.phase == .idle)
     #expect(model.error?.contains("Stop it again") == true)
     #expect(FileManager.default.fileExists(atPath: state))
-    ArmedCamera.shared.clear()
+    ArmedCamera.shared.clear(simulator.id)
 }
 
 @MainActor
@@ -258,4 +258,45 @@ private func makeModel(directory: String, failing: [String] = [], library: Strin
     #expect(model.error == "Start an iOS simulator first")
     model.loadWebcams()
     #expect(model.webcams.map(\.name) == ["FaceTime"])
+}
+
+@MainActor
+@Test func aReadySimulatorStaysArmedAcrossCamerasAndShowsNothingBetween() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let (model, state, bufferPath) = try makeModel(directory: directory)
+    await model.keepReady(on: simulator)
+    #expect(model.phase == .idle)
+    #expect(model.isReady("UDID"))
+    #expect(try String(contentsOfFile: state, encoding: .utf8).hasSuffix("/VirtualCamera.dylib"))
+
+    await model.start(on: simulator, source: .image(path: "/x.png"))
+    #expect(model.phase == .streaming)
+    #expect(!model.isReady("UDID"))   // a camera is running in it now
+    #expect(model.prompt == nil)      // nothing to restart: the library was there before the app
+    var data = try Data(contentsOf: URL(fileURLWithPath: bufferPath))
+    #expect(data[0] != 0)
+
+    await model.stop()
+    #expect(FileManager.default.fileExists(atPath: state))   // still armed for the next camera
+    #expect(model.isReady("UDID"))
+    data = try Data(contentsOf: URL(fileURLWithPath: bufferPath))
+    #expect(Array(data[0..<4]) == [0, 0, 0, 0])   // the last frame is withdrawn
+
+    await model.releaseReady("UDID")
+    #expect(!FileManager.default.fileExists(atPath: state))
+    #expect(!model.isReady("UDID"))
+}
+
+@MainActor
+@Test func aSimulatorThatRestartedIsArmedAgain() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let (model, state, _) = try makeModel(directory: directory)
+    await model.keepReady(on: simulator)
+    try FileManager.default.removeItem(atPath: state)   // a shut down simulator has lost its environment
+    await model.keepReady(on: simulator)
+    #expect(model.isReady("UDID"))
+    #expect(FileManager.default.fileExists(atPath: state))
+    await model.releaseReady("UDID")
 }

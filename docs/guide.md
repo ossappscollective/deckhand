@@ -137,7 +137,9 @@ A simulator has no camera. **Camera** (simulator page) feeds a Mac webcam, a sti
 
 1. `brew install baguette` once. Deckhand uses [Baguette](https://github.com/tddworks/baguette)'s `VirtualCamera.dylib` (it fakes the camera inside the app); Deckhand supplies the frames and arms it in the simulator.
 2. Pick a source and press **Start Camera**.
-3. **Relaunch the app** (Apps → ⋯ → **Relaunch**): the library is only loaded when an app starts.
+3. **Relaunch the app** (Apps → ⋯ → **Relaunch**): the library is only loaded when an app starts. You do not have to remember: when an app looks for a camera and none is running (every time it opens its camera screen), a banner over the mirror offers to start the camera and relaunch that app for you (**Start Camera**; **Not Now**, or **Don't Ask Again** until Deckhand quits). If the camera was started by hand, or the app was already open when it started, the banner asks to restart that app instead (**Restart <app>**).
+   If macOS has the camera switched off for Deckhand, an alert takes you to System Settings → Privacy & Security → Camera.
+   To avoid the restart, turn on **Settings → Mirror → Keep the camera ready in the simulators shown**: the library then stays loaded in the simulators in the window (an app that started before that still needs one restart), and a camera you start later reaches the apps already open. Until you start one those apps see a camera that shows nothing instead of none, so leave it off to test how an app behaves with no camera.
 4. **Stop Camera** removes it again, and so does quitting Deckhand. Only one camera can run at a time on the Mac, and Deckhand and Baguette cannot both run one.
 
 Limits (they come from the library): no audio, and no barcode metadata objects are synthesised, so apps that scan through `AVCaptureMetadataOutput` see the picture but detect nothing.

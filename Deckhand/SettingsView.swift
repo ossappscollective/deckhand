@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.deviceClickKey) private var deviceClick = DeviceOpenMode.deckhand
     @AppStorage(Preferences.showPhysicalDevicesKey) private var showPhysicalDevices = true
     @AppStorage(Preferences.syncClipboardKey) private var syncClipboard = true
+    @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
     @State private var launchModel = LaunchAtLoginModel()
@@ -128,6 +129,13 @@ struct SettingsView: View {
             Section("Mirror") {
                 Toggle("Sync the clipboard with the mirrored device", isOn: $syncClipboard)
                 Text("While a mirror is open, what you copy on the Mac is available to paste on the device and the other way round. Turn off if you copy secrets you do not want on a test device.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Simulator camera") {
+                Toggle("Keep the camera ready in the simulators shown", isOn: $keepCameraReady)
+                Text("An app only gets the simulator camera when it starts, so a camera started later reaches only apps that opened after it. With this on, the camera library is loaded in every simulator in the window: apps that start from then on can use a camera you start afterwards, with no restart. Until you start one they see a camera that shows nothing instead of none, so leave it off to test how an app behaves with no camera.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
