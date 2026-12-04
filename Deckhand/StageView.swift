@@ -57,6 +57,10 @@ struct StageView: View {
     static let headerHeight: CGFloat = 26
     /// Told the size of the stage whenever it changes, for fitting the window to it.
     var onMeasured: (CGSize) -> Void = { _ in }
+    /// Files dropped on the stage, and whether a drag of files is over it. The stage takes the drop itself: a drop target inside
+    /// another one is the only one that gets the drag, so the window's own (files) would never see it.
+    var onFiles: ([URL]) -> Bool = { _ in false }
+    var onFilesTargeted: (Bool) -> Void = { _ in }
 
     var body: some View {
         GeometryReader { geometry in
@@ -78,7 +82,12 @@ struct StageView: View {
             // animate what the user does (adding, moving, choosing a layout), not what a resize does: the picture is an NSView and
             // jumps, so the focus outline, which would follow the animation, would be seen apart from it
             .animation(.snappy(duration: 0.25), value: workspace.stage.joined(separator: "|") + workspace.arrangement.rawValue)
-            .dropDestination(for: String.self) { ids, point in swap(ids, at: point, in: layout) }
+            .dropDestination(for: StageDrop.self) { drops, point in
+                let files = drops.compactMap { drop -> URL? in if case .file(let url) = drop { url } else { nil } }
+                if !files.isEmpty { return onFiles(files) }
+                let ids = drops.compactMap { drop -> String? in if case .pane(let id) = drop { id } else { nil } }
+                return swap(ids, at: point, in: layout)
+            } isTargeted: { onFilesTargeted($0) }
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { onMeasured($0) }
             // not measured while it is hidden: the window must not go by a size from before
             .onDisappear { onMeasured(.zero) }
@@ -125,6 +134,17 @@ struct StageView: View {
         order.swapAt(from, to)
         workspace.arrange(order: order + workspace.stage.filter { !order.contains($0) })
         return true
+    }
+}
+
+/// What can be dropped on the stage: a pane by its handle (its id), or files from Finder.
+private enum StageDrop: Transferable {
+    case pane(String)
+    case file(URL)
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(importing: { (url: URL) in StageDrop.file(url) })
+        ProxyRepresentation(importing: { (id: String) in StageDrop.pane(id) })
     }
 }
 
