@@ -79,6 +79,7 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- An iOS simulator's picture is taken from the simulator's own framebuffer (the surface Simulator and Device Hub draw from) and shown as it is, with no H.264 encoder, decoder or pipe in between, so it follows the simulator frame for frame. It needs the Xcode's private SimulatorKit, and falls back to Baguette's stream, then to screenshots, when that is not available
 - The Android emulator's picture comes from the emulator's own screen stream instead of an H.264 encoder running inside the emulated device, which shared the emulator's CPU and made the picture stutter: moving things stay smooth, with no hiccups every few frames. Touch, keys and the clipboard still go through scrcpy (or adb when scrcpy is not installed), and an emulator without a gRPC server, or a phone, keeps the scrcpy and `screenrecord` engines
 - Errors read better: the message over the mirror is white on red, wider and selectable, and an app that adb refuses to install says the reason ("Install failed: Downgrade detected: Update version code 86 is older than current 90") instead of repeating the command and the path
 - Adding a device to the window makes the window bigger (wider, and taller when its header or stacking asks for it) so the devices already there keep their size, when the screen has room for it; when it has not, the window stays and the pictures shrink to share it, as before

@@ -55,7 +55,7 @@ The window icon in the panel header (or **Open in the Deckhand window** on a dev
 | --- | --- | --- |
 | Android emulator | the emulator's own screen stream (its gRPC server): the picture the emulator already has, at up to 60 fps, with no encoder in the emulated device to stutter. The pane shows which engine is active | click, drag and swipe, keyboard, Back / Home / Overview / volume / power buttons, through scrcpy when it is installed and through adb otherwise |
 | Android phone, or an emulator without a gRPC server | scrcpy's server when scrcpy is installed (low latency, live touch and drag); otherwise the H.264 stream of `screenrecord`. The pane shows which engine is active | click, drag and swipe, Back / Home / Overview / volume / power buttons |
-| iOS Simulator | Baguette's H.264 stream at up to 60 fps (screenshot polling when Baguette is not installed) | click, drag, swipe, keyboard, Home / App Switcher / Lock buttons, through Baguette (`brew install baguette`) |
+| iOS Simulator | the simulator's own framebuffer, shown as it is at the simulator's frame rate, with no encoding (Baguette's H.264 stream when Xcode's SimulatorKit cannot be used, screenshot polling without Baguette) | click, drag, swipe, keyboard, Home / App Switcher / Lock buttons, through Baguette (`brew install baguette`) |
 | iPhone / iPad | macOS capture of the USB-connected device (needs camera permission and a cable) | none |
 
 `brew install scrcpy` switches the window to scrcpy's server automatically for a phone, and gives an emulator quick touch, keys and clipboard (Deckhand talks to it directly, no scrcpy window opens). **Tools → scrcpy** still opens scrcpy's own window. While the window is open Deckhand also shows in the Dock.

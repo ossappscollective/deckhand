@@ -76,6 +76,7 @@ final class MirrorController {
     private var emulatorStream: EmulatorFrameStream?
     private var simInput: SimulatorInputSession?
     private var simStream: SimulatorMirrorSession?
+    private var simFrames: SimulatorFrameStream?
     /// Why a simulator cannot be touched yet ("Preparing input…", or the Baguette install hint).
     private(set) var inputNotice: String?
     /// A program that would improve this mirror and is not installed: scrcpy for Android, Baguette for a simulator.
@@ -157,6 +158,8 @@ final class MirrorController {
         simInput = nil
         simStream?.stop()
         simStream = nil
+        simFrames?.stop()
+        simFrames = nil
         inputNotice = nil
         missingTool = nil
         clipboard.stop()
@@ -346,12 +349,42 @@ final class MirrorController {
     private func startSimulator(_ device: Device) {
         if Preferences.syncClipboard { clipboard.startSimulator(device) }
         startSimulatorInput(device)
+        if SimulatorFrameStream.isAvailable() {
+            startSimulatorFrames(device)
+        } else {
+            startSimulatorEncodedStream(device)
+        }
+    }
+
+    /// The simulator's own framebuffer, shown as it is: nothing encoded, nothing decoded.
+    private func startSimulatorFrames(_ device: Device) {
+        let frames = SimulatorFrameStream(udid: device.id)
+        simFrames = frames
+        engine = "framebuffer"
+        content = .video
+        let token = generation
+        frames.start(onFrame: { [weak self] frame in
+            self?.present(frame)
+        }, onEnd: { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.simFrames === frames, self.generation == token else { return }
+                frames.stop()
+                self.simFrames = nil
+                if self.state == .live {
+                    self.state = .failed(message ?? "The stream ended")
+                } else {
+                    self.startSimulatorEncodedStream(device)   // this Xcode does not allow it: Baguette's stream instead
+                }
+            }
+        })
+    }
+
+    private func startSimulatorEncodedStream(_ device: Device) {
         if let executable = SimulatorInputSession.locate() {
             startSimulatorStream(device, executable: executable)
         } else {
             startSimulatorPolling(device)
         }
-
     }
 
     /// Baguette's H.264 stream: up to 60 fps instead of a screenshot every few hundred milliseconds.
