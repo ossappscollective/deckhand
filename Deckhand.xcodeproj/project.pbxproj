@@ -267,7 +267,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Deckhand-Info.plist";
 				INFOPLIST_KEY_LSUIElement = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Deckhand shows the screen of a USB-connected iPhone or iPad.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Deckhand shows the screen of a USB-connected iPhone or iPad, and sends your camera to an iOS simulator when you start the simulator camera.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -301,7 +301,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Deckhand-Info.plist";
 				INFOPLIST_KEY_LSUIElement = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Deckhand shows the screen of a USB-connected iPhone or iPad.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Deckhand shows the screen of a USB-connected iPhone or iPad, and sends your camera to an iOS simulator when you start the simulator camera.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

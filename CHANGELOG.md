@@ -6,6 +6,9 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- Settings → Mirror → **Keep the camera ready in the simulators shown**: the simulator camera library stays loaded in the simulators in the window, so apps that start from then on can use a camera you start afterwards with no restart. Off by default, because until a camera is started those apps see one that shows nothing instead of none
+- The simulator camera offers itself: when an app in an iOS simulator looks for a camera and none is running (each time it opens its camera screen, not only the first), a banner over the mirror says which app and offers to start the camera (your webcam, or the last source you used) and relaunch the app so it sees it. Not Now closes it, and Don't Ask Again keeps it from coming back for that app until Deckhand quits. Starting the camera brings a second banner offering to restart the app, since an app only gets the camera when it starts: it restarts on confirmation (or says to close and reopen it when its bundle is unknown). A camera started by hand, or an app that was already open, brings the same offer
+- When macOS has the camera switched off for Deckhand, starting a webcam shows an alert with a button that opens System Settings → Privacy & Security → Camera, instead of only a line of red text. The camera is no longer armed in the simulator before that is settled
 - **Fit Window to Devices**, a button in the toolbar on the left of the title (beside the sidebar's button, so always in sight): the window takes the size of the pictures it shows, with no black margin beside or under them, or as big as the screen allows when they would not fit
 - The sidebar of the Deckhand window shows a round Start/Stop button and the … menu of a device under the pointer, as the menu bar popover does (Start, Start with Window, Cold Boot, Erase, Screenshot, Recording, Appearance, Delete). A middle click on a pane, its header or its sidebar row takes the device off the view
 - Several devices in the Deckhand window, up to four: ⌘-click (or shift-click) devices in the sidebar, or right-click → Add to the View. They sit side by side, stacked or two by two, and Automatic picks whichever makes the pictures biggest; Layout in the toolbar chooses the arrangement. Drag a pane's header onto another to swap them, or let Automatic reorder them (dragging by hand turns that off). Each pane has its own colour, header, buttons and progress; the focused pane (click it) takes the keyboard, the Device menu, and the tools, log and network panels
@@ -79,6 +82,8 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- An iOS simulator's picture is taken from the simulator's own framebuffer (the surface Simulator and Device Hub draw from) and shown as it is, with no H.264 encoder, decoder or pipe in between, so it follows the simulator frame for frame. It needs the Xcode's private SimulatorKit, and falls back to Baguette's stream, then to screenshots, when that is not available
+- The Android emulator's picture comes from the emulator's own screen stream instead of an H.264 encoder running inside the emulated device, which shared the emulator's CPU and made the picture stutter: moving things stay smooth, with no hiccups every few frames. Touch, keys and the clipboard still go through scrcpy (or adb when scrcpy is not installed), and an emulator without a gRPC server, or a phone, keeps the scrcpy and `screenrecord` engines
 - Errors read better: the message over the mirror is white on red, wider and selectable, and an app that adb refuses to install says the reason ("Install failed: Downgrade detected: Update version code 86 is older than current 90") instead of repeating the command and the path
 - Adding a device to the window makes the window bigger (wider, and taller when its header or stacking asks for it) so the devices already there keep their size, when the screen has room for it; when it has not, the window stays and the pictures shrink to share it, as before
 - Settings → Emulator launch → **Draw with the Mac's GPU** (on by default) starts every emulator with `-gpu host`. An emulator started without a window otherwise draws on the CPU, which made the mirror slow and choppy; turn it off to use each emulator's own Graphics option
@@ -91,6 +96,8 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Relaunch** (Apps → ⋯) did nothing on an iOS simulator: the app is now terminated and started again, which the camera banner's Restart button relies on
+- The sections of the tools column (Apps, Camera, Tools…) open and close from the whole title row, and from the whole card when closed, not only from the chevron
 - The round Start button of a device in the menu bar popover starts it without a window of its own and shows it in the Deckhand window, as a click on the row does, instead of opening the emulator or Simulator window
 - The screenshot picture of the simulator mirror (used without Baguette) is drawn at the full resolution of a Retina screen
 - The simulator mirror allows Baguette a higher bitrate (24 Mbit/s instead of 8) for busy screens

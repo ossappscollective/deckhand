@@ -73,15 +73,17 @@ final class MirrorController {
 
     private var android: AndroidMirrorSession?
     private var scrcpy: ScrcpySession?
+    private var emulatorStream: EmulatorFrameStream?
     private var simInput: SimulatorInputSession?
     private var simStream: SimulatorMirrorSession?
+    private var simFrames: SimulatorFrameStream?
     /// Why a simulator cannot be touched yet ("Preparing input…", or the Baguette install hint).
     private(set) var inputNotice: String?
     /// A program that would improve this mirror and is not installed: scrcpy for Android, Baguette for a simulator.
     private(set) var missingTool: OptionalTool?
     private let clipboard = ClipboardSync()
     private var generation = 0
-    /// What is feeding the Android picture: "scrcpy" or "adb".
+    /// What is feeding the Android picture: "emulator" (its own gRPC server), "scrcpy" or "adb".
     private(set) var engine: String?
     private static var cachedScrcpy: ScrcpyInstall??
     private var pollTask: Task<Void, Never>?
@@ -150,10 +152,14 @@ final class MirrorController {
         android = nil
         scrcpy?.stop()
         scrcpy = nil
+        emulatorStream?.stop()
+        emulatorStream = nil
         simInput?.stop()
         simInput = nil
         simStream?.stop()
         simStream = nil
+        simFrames?.stop()
+        simFrames = nil
         inputNotice = nil
         missingTool = nil
         clipboard.stop()
@@ -183,13 +189,93 @@ final class MirrorController {
         Task { [weak self] in
             let install = await Self.scrcpyInstall()
             guard let self, self.generation == token else { return }
-            if let install {
-                self.startScrcpy(sdk: sdk, serial: serial, install: install, token: token)
+            if EmulatorFrameStream.isAvailable(serial: serial) {
+                self.startEmulatorStream(sdk: sdk, serial: serial, install: install, token: token)
             } else {
-                self.missingTool = .scrcpy
-                self.startScreenrecord(sdk: sdk, serial: serial)
+                self.startScrcpyOrScreenrecord(sdk: sdk, serial: serial, install: install, token: token)
             }
         }
+    }
+
+    private func startScrcpyOrScreenrecord(sdk: AndroidSDK, serial: String, install: ScrcpyInstall?, token: Int) {
+        if let install {
+            startScrcpy(sdk: sdk, serial: serial, install: install, token: token)
+        } else {
+            missingTool = .scrcpy
+            startScreenrecord(sdk: sdk, serial: serial)
+        }
+    }
+
+    /// An emulator's picture comes from its own gRPC server, which stays smooth where the encoder inside the emulated
+    /// device stutters. Touch, keys and the clipboard still go through scrcpy (control only), or adb without it.
+    private func startEmulatorStream(sdk: AndroidSDK, serial: String, install: ScrcpyInstall?, token: Int) {
+        let stream = EmulatorFrameStream(serial: serial)
+        emulatorStream = stream
+        engine = "emulator"
+        // touches are measured in the screen's own pixels, which the scaled picture does not tell
+        Task { [weak self] in
+            let size = await AndroidMirrorSession(sdk: sdk, serial: serial).screenSize()
+            guard let self, self.generation == token else { return }
+            self.screenSize = size
+            self.syncTouchSize()
+        }
+        if let install {
+            startScrcpyControl(sdk: sdk, serial: serial, install: install, token: token)
+        } else {
+            missingTool = .scrcpy
+            useAdbInput(sdk: sdk, serial: serial)
+        }
+        stream.start(onFrame: { [weak self] frame in
+            self?.present(frame)
+        }, onEnd: { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.emulatorStream === stream, self.generation == token else { return }
+                stream.stop()
+                self.emulatorStream = nil
+                if self.state == .live {
+                    self.state = .failed(message ?? "The stream ended")
+                } else {
+                    // no picture from the emulator (an old one, gRPC switched off): use the engines of a phone
+                    self.releaseInput()
+                    self.startScrcpyOrScreenrecord(sdk: sdk, serial: serial, install: install, token: token)
+                }
+            }
+        })
+    }
+
+    private func startScrcpyControl(sdk: AndroidSDK, serial: String, install: ScrcpyInstall, token: Int) {
+        let session = ScrcpySession(sdk: sdk, serial: serial, install: install, video: false)
+        scrcpy = session
+        let syncs = Preferences.syncClipboard
+        if syncs { clipboard.startAndroid(session) }
+        session.startControl(onEnd: { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.scrcpy === session, self.generation == token else { return }
+                // the picture goes on; touch and keys fall back to adb
+                self.releaseInput()
+                self.useAdbInput(sdk: sdk, serial: serial)
+            }
+        }, onClipboard: { [weak self] text in
+            guard syncs else { return }
+            Task { @MainActor in self?.clipboard.receive(fromDevice: text) }
+        })
+    }
+
+    private func useAdbInput(sdk: AndroidSDK, serial: String) {
+        input = AndroidInput(sdk: sdk, serial: serial)
+    }
+
+    private func releaseInput() {
+        clipboard.stop()
+        scrcpy?.stop()
+        scrcpy = nil
+        input = nil
+    }
+
+    /// scrcpy with no video of its own takes touches in the screen's real pixels, in the orientation shown.
+    private func syncTouchSize() {
+        guard engine == "emulator", let size = deviceSize() else { return }
+        scrcpy?.updateScreenSize(width: Int(size.width), height: Int(size.height))
     }
 
     private static func scrcpyInstall() async -> ScrcpyInstall? {
@@ -252,7 +338,10 @@ final class MirrorController {
     private func didReceive(width: Int, height: Int) {
         if state != .live { state = .live }
         let size = CGSize(width: width, height: height)
-        if frameSize != size { frameSize = size }
+        if frameSize != size {
+            frameSize = size
+            syncTouchSize()
+        }
     }
 
     // MARK: Simulator
@@ -260,6 +349,37 @@ final class MirrorController {
     private func startSimulator(_ device: Device) {
         if Preferences.syncClipboard { clipboard.startSimulator(device) }
         startSimulatorInput(device)
+        if SimulatorFrameStream.isAvailable() {
+            startSimulatorFrames(device)
+        } else {
+            startSimulatorEncodedStream(device)
+        }
+    }
+
+    /// The simulator's own framebuffer, shown as it is: nothing encoded, nothing decoded.
+    private func startSimulatorFrames(_ device: Device) {
+        let frames = SimulatorFrameStream(udid: device.id)
+        simFrames = frames
+        engine = "framebuffer"
+        content = .video
+        let token = generation
+        frames.start(onFrame: { [weak self] frame in
+            self?.present(frame)
+        }, onEnd: { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.simFrames === frames, self.generation == token else { return }
+                frames.stop()
+                self.simFrames = nil
+                if self.state == .live {
+                    self.state = .failed(message ?? "The stream ended")
+                } else {
+                    self.startSimulatorEncodedStream(device)   // this Xcode does not allow it: Baguette's stream instead
+                }
+            }
+        })
+    }
+
+    private func startSimulatorEncodedStream(_ device: Device) {
         if let executable = SimulatorInputSession.locate() {
             startSimulatorStream(device, executable: executable)
         } else {

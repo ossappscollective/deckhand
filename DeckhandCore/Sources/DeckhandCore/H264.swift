@@ -57,6 +57,16 @@ public struct VideoFrame: @unchecked Sendable {
     public let height: Int
 }
 
+/// Tells a display layer to show the sample the moment it is enqueued, without waiting for a presentation time.
+func markDisplayImmediately(_ sample: CMSampleBuffer) {
+    guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+          CFArrayGetCount(attachments) > 0 else { return }
+    let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+    CFDictionarySetValue(dictionary,
+                         Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                         Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+}
+
 /// Turns H.264 NAL units into sample buffers an `AVSampleBufferDisplayLayer` can show immediately.
 public struct H264FrameBuilder: Sendable {
     private var sps: [UInt8]?
@@ -109,13 +119,7 @@ public struct H264FrameBuilder: Sendable {
             sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
             sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return nil }
 
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
-           CFArrayGetCount(attachments) > 0 {
-            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(dictionary,
-                                 Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
-                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
-        }
+        markDisplayImmediately(sample)
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         return VideoFrame(sampleBuffer: sample, width: Int(dimensions.width), height: Int(dimensions.height))
     }

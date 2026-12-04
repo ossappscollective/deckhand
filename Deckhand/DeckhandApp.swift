@@ -45,6 +45,7 @@ struct DeckhandApp: App {
 
         Window("Deckhand", id: "hub") {
             HubView()
+                .modifier(CameraAccessAlert())
                 .onAppear { AppDelegate.network = networkModel }
                 .environment(viewModel)
                 .environment(toolsModel)

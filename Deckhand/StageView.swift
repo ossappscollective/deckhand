@@ -198,7 +198,9 @@ struct MirrorPane: View {
     var chrome: PaneChrome?
     @Environment(DeviceToolsViewModel.self) private var tools
     @Environment(DeviceListViewModel.self) private var list
+    @Environment(VirtualCameraViewModel.self) private var camera
     @State private var toolHelp: OptionalTool?
+    @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
 
     private var key: String { "\(device.id)|\(device.state)" }
 
@@ -227,8 +229,16 @@ struct MirrorPane: View {
         .task(id: key) {
             controller.stop()
             if device.state == .running { controller.start(device) }
+            camera.watchRequests(on: device)
         }
-        .onDisappear { controller.stop() }
+        .task(id: "\(key)|\(keepCameraReady)") {
+            if keepCameraReady { await camera.keepReady(on: device) } else { await camera.releaseReady(device.id) }
+        }
+        .onDisappear {
+            controller.stop()
+            camera.stopWatching(device.id)
+            Task { await camera.releaseReady(device.id) }
+        }
     }
 
     /// What stands over the picture: a dimmed layer so that text and buttons read on any frame, the state of the mirror
@@ -238,8 +248,14 @@ struct MirrorPane: View {
         ZStack {
             state
             if let activity = tools.activity(for: device) { ActivityCard(activity: activity) }
+            if let prompt = camera.prompt, prompt.deviceId == device.id {
+                CameraRequestBanner(device: device, prompt: prompt)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(10)
+            }
         }
         .animation(.easeOut(duration: 0.2), value: tools.activity(for: device))
+        .animation(.easeOut(duration: 0.2), value: camera.prompt)
     }
 
     /// What is being done to the device that takes the picture away: the mirror ends or restarts with it.

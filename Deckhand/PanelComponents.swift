@@ -43,6 +43,8 @@ struct ToolButton: View {
     }
 }
 
+/// A section of the tools column. The whole title row opens and closes it, not only the chevron; collapsed, that row is
+/// the whole card.
 struct CardSection<Content: View>: View {
     let title: String
     let systemImage: String
@@ -50,18 +52,36 @@ struct CardSection<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                content()
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 12)
+                    Label(title, systemImage: systemImage)
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-        } label: {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 12, weight: .medium))
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    content()
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
         .background(.background, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator, lineWidth: 1))
     }

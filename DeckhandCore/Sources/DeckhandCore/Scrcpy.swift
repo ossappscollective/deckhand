@@ -199,12 +199,16 @@ final class TCPConnection: @unchecked Sendable {
         self.descriptor = descriptor
     }
 
-    static func connect(port: UInt16) -> TCPConnection? {
+    /// `receiveBuffer` asks for a larger kernel buffer, for a connection that carries a picture of megabytes per frame.
+    static func connect(port: UInt16, receiveBuffer: Int32? = nil) -> TCPConnection? {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return nil }
         var one: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+        if var receiveBuffer {
+            setsockopt(descriptor, SOL_SOCKET, SO_RCVBUF, &receiveBuffer, socklen_t(MemoryLayout<Int32>.size))
+        }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -227,6 +231,12 @@ final class TCPConnection: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: max)
         let count = Darwin.read(descriptor, &buffer, max)
         return count > 0 ? Data(buffer.prefix(count)) : Data()
+    }
+
+    /// Blocks until some bytes arrive and puts them in `buffer`; 0 at end of stream or once closed.
+    func read(into buffer: UnsafeMutableRawBufferPointer) -> Int {
+        let count = Darwin.read(descriptor, buffer.baseAddress, buffer.count)
+        return max(count, 0)
     }
 
     func write(_ data: Data) {
@@ -305,6 +315,7 @@ public final class ScrcpySession: @unchecked Sendable {
     private let install: ScrcpyInstall
     private let maxSize: Int
     private let bitRate: Int
+    private let carriesVideo: Bool
     private let lock = NSLock()
     private var setupTask: Task<Void, Never>?
     private var serverTask: Task<Void, Never>?
@@ -322,8 +333,11 @@ public final class ScrcpySession: @unchecked Sendable {
 
     private static let remoteServer = "/data/local/tmp/deckhand-scrcpy-server.jar"
 
+    /// `video: false` makes it a channel for touch, keys and the clipboard only, for a picture that comes from elsewhere.
     public init(streamer: any ByteStreaming = ProcessByteStreamer(), runner: any ShellRunner = ProcessShellRunner(),
-                sdk: AndroidSDK, serial: String, install: ScrcpyInstall, maxSize: Int = 1600, bitRate: Int = 12_000_000) {
+                sdk: AndroidSDK, serial: String, install: ScrcpyInstall, maxSize: Int = 1600, bitRate: Int = 12_000_000,
+                video: Bool = true) {
+        self.carriesVideo = video
         self.streamer = streamer
         self.runner = runner
         self.sdk = sdk
@@ -340,6 +354,21 @@ public final class ScrcpySession: @unchecked Sendable {
         lock.withLock {
             stopped = false
             setupTask = Task { [self] in await supervise(onFrame: onFrame, onEnd: onEnd, onClipboard: onClipboard) }
+        }
+    }
+
+    /// Starts the control channel alone. The picture is not read; `updateScreenSize` says how big it is.
+    public func startControl(onEnd: @escaping @Sendable (String?) -> Void,
+                             onClipboard: (@Sendable (String) -> Void)? = nil) {
+        start(onFrame: { _ in }, onEnd: onEnd, onClipboard: onClipboard)
+    }
+
+    /// The size touches are measured in when scrcpy carries no video: the screen's own pixels, in the orientation shown. A
+    /// smaller size lands the touch short of where it was aimed.
+    public func updateScreenSize(width: Int, height: Int) {
+        lock.withLock {
+            frameWidth = width
+            frameHeight = height
         }
     }
 
@@ -391,7 +420,8 @@ public final class ScrcpySession: @unchecked Sendable {
         }
         return await withCheckedContinuation { continuation in
             let thread = Thread { [self] in
-                continuation.resume(returning: readLoop(onFrame: onFrame, onClipboard: onClipboard))
+                continuation.resume(returning: carriesVideo ? readLoop(onFrame: onFrame, onClipboard: onClipboard)
+                                                            : controlLoop(onClipboard: onClipboard))
             }
             thread.name = "deckhand.scrcpy.video"
             thread.start()
@@ -469,9 +499,10 @@ public final class ScrcpySession: @unchecked Sendable {
         _ = try await withDeadline(.seconds(10), "adb forward") {
             try await runner.run(adb, ["-s", serial, "forward", "tcp:\(port)", "localabstract:scrcpy_\(scid)"])
         }
+        let videoOptions = carriesVideo ? "max_size=\(maxSize) video_bit_rate=\(bitRate) max_fps=60" : "video=false"
         let command = "CLASSPATH=\(Self.remoteServer) app_process / com.genymobile.scrcpy.Server \(install.version) "
-            + "scid=\(scid) log_level=warn audio=false control=true max_size=\(maxSize) video_bit_rate=\(bitRate) "
-            + "max_fps=60 tunnel_forward=true cleanup=false clipboard_autosync=true"
+            + "scid=\(scid) log_level=warn audio=false control=true \(videoOptions) "
+            + "tunnel_forward=true cleanup=false clipboard_autosync=true"
         let stream = streamer.stream(sdk.adbPath, ["-s", serial, "shell", command])
         lock.withLock {
             forwardedPort = port
@@ -488,6 +519,34 @@ public final class ScrcpySession: @unchecked Sendable {
                     return (video, control)
                 }
                 video.close()
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return nil
+    }
+
+    /// Blocks until the control socket ends: with no video, it is the only socket, and it carries the dummy byte.
+    private func controlLoop(onClipboard: (@Sendable (String) -> Void)?) -> Ending {
+        guard let port = lock.withLock({ forwardedPort }), let control = connectControlOnly(port: port) else {
+            return isStopped ? .stopped : .failed("scrcpy did not start on the device", producedPicture: false)
+        }
+        lock.withLock { self.control = control }
+        var parser = ScrcpyDeviceMessageParser()
+        while true {
+            let chunk = control.read(max: 64 * 1024)
+            if chunk.isEmpty { break }
+            for case .clipboard(let text) in parser.push(chunk) { onClipboard?(text) }
+        }
+        // it did work, so a drop is retried like one of a stream that had a picture
+        return isStopped ? .stopped : .failed("The device stopped taking input", producedPicture: true)
+    }
+
+    private func connectControlOnly(port: UInt16) -> TCPConnection? {
+        for _ in 0..<200 {
+            if isStopped { return nil }
+            if let control = TCPConnection.connect(port: port) {
+                if control.read(max: 1).count == 1 { return control }
+                control.close()
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
