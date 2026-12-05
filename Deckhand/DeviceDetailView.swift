@@ -56,7 +56,7 @@ struct DeviceManageContent: View {
     @State private var expanded: Set<Section> = []
 
     enum Section: Hashable {
-        case apps, install, url, location, display, network, capture, camera, tools, device
+        case apps, library, install, url, location, display, network, capture, camera, tools, device
     }
 
     private var targets: ToolTargets { ToolTargets(devices: group.flatMap { $0.isEmpty ? nil : $0 } ?? [device]) }
@@ -78,9 +78,14 @@ struct DeviceManageContent: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 6)
                     }
+                    if !targets.isGroup, device.platform == .android {
+                        CardSection(title: "APK Library", systemImage: "shippingbox", isExpanded: binding(.library)) {
+                            ApkLibrarySection(device: device, usable: usable)
+                        }
+                    }
                     runningSections
                     if targets.isGroup {
-                        Hint("Apps, Camera, Tools and the device's own settings are for one device: switch to Focused for those.")
+                        Hint("Apps, APK Library, Camera, Tools and the device's own settings are for one device: switch to Focused for those.")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 6)
                     } else if !device.isPhysical {

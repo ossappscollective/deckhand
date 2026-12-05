@@ -11,6 +11,7 @@ struct DeckhandApp: App {
         locateSDK: { Preferences.locateSDK() })
     @State private var managementModel = DeviceManagementViewModel { Preferences.locateSDK() }
     @State private var cameraModel = VirtualCameraViewModel()
+    @State private var apkLibrary = ApkLibraryViewModel { Preferences.locateSDK() }
     @State private var hubRouter = HubRouter()
     @State private var networkModel = NetworkViewModel(
         defaults: .standard,
@@ -35,6 +36,7 @@ struct DeckhandApp: App {
                 .environment(toolsModel)
                 .environment(managementModel)
                 .environment(cameraModel)
+                .environment(apkLibrary)
                 .environment(hubRouter)
                 .environment(networkModel)
                 .frame(width: 340, height: 560)
@@ -51,6 +53,7 @@ struct DeckhandApp: App {
                 .environment(toolsModel)
                 .environment(managementModel)
                 .environment(cameraModel)
+                .environment(apkLibrary)
                 .environment(hubRouter)
                 .environment(installCenter)
                 .environment(networkModel)

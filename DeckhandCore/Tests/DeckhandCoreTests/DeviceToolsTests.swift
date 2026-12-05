@@ -168,7 +168,7 @@ private let listAppsOutput = """
 @Test func installPassesApkStraightThrough() async throws {
     let runner = MockShellRunner()
     try await emulatorTools(runner).install(avd, source: "/tmp/app.apk")
-    #expect(runner.commands == ["\(adb) install -r -t /tmp/app.apk"])
+    #expect(runner.commands == ["\(adb) install -r -t -d /tmp/app.apk"])
 }
 
 @Test func installDownloadsUrlThenRejectsUnknownArchive() async throws {
@@ -614,7 +614,7 @@ private func makeBundle(named name: String, files: [String], in directory: Strin
     try await tools.install(avd, source: bundle)
     let command = try #require(runner.recorder.commands.first)
     #expect(runner.recorder.commands.count == 1)
-    #expect(command.hasPrefix("\(adb) install-multiple -r -t \(directory)/deckhand-"))
+    #expect(command.hasPrefix("\(adb) install-multiple -r -t -d \(directory)/deckhand-"))
     #expect(command.contains("/base.apk "))
     #expect(command.hasSuffix("/split_config.en.apk"))
     #expect(!command.contains("info.json"))
