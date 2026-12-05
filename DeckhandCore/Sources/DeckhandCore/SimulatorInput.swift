@@ -88,6 +88,9 @@ public final class SimulatorInputSession: @unchecked Sendable {
         }
     }
 
+    /// Whether the input process is still there to take gestures: it ends when the simulator shuts down.
+    public var isAlive: Bool { lock.withLock { process?.isRunning ?? false } }
+
     /// The last failure Baguette reported for a gesture, if any.
     public var failure: String? { lock.withLock { lastError } }
 

@@ -44,6 +44,7 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 - **Mirror and control.** The live screen of any simulator, emulator or phone, with touch, keyboard, clipboard sync, drag and drop installs, and an animated rotation. The mirror and the tools share the window like Xcode's Device Hub.
 - **Network inspector.** Capture the HTTP and HTTPS requests of a simulator, an Android device or an iPhone, in the spirit of Proxyman and HTTP Toolkit: search, filters, headers, bodies, timing, copy as cURL. A small Android helper app (a VPN) points the device at the proxy by itself, and Deckhand puts the certificate where apps trust it.
 - **Slow networks.** Wi-Fi, LTE, 3G, Edge, a very bad network or no connection, from the Network Link Conditioner presets or your own numbers.
+- **AI assistants (MCP).** An opt-in server lets Claude Code, Cursor and other MCP clients drive your devices: boot them, look at the screen and its elements, tap and type, install apps, read logs and network traffic. It listens on this Mac only and needs a token.
 - **Logs.** `logcat` and `log stream` with search, levels, per-app filters and columns you can arrange.
 - **Start headless.** Boot an emulator without its own window, or a simulator without opening the Simulator app, so the mirror is the only screen.
 - **Shortcuts.** A Device menu with the Simulator's own keys, and the same ones on Android: Home, App Switcher, Lock, rotate, dark mode, text size, screenshot, recording.

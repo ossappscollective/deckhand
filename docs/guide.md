@@ -145,6 +145,36 @@ A simulator has no camera. **Camera** (simulator page) feeds a Mac webcam, a sti
 
 Limits (they come from the library): no audio, and no barcode metadata objects are synthesised, so apps that scan through `AVCaptureMetadataOutput` see the picture but detect nothing.
 
+### AI assistants (MCP)
+
+Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
+
+Connect a client from the same tab:
+
+```bash
+# Claude Code: the tab's "Copy Claude Code Command" button
+claude mcp add --transport http deckhand http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+```
+
+"Copy JSON Config" gives the `mcpServers` entry (`url` and `headers`) for Cursor and other clients that speak HTTP. A client that only speaks stdio, such as Claude Desktop, can go through `mcp-remote`: `npx -y mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`.
+
+The server is part of the app and works on the same devices and models as the window: a device an assistant boots, a capture it starts or a recording it makes shows there, and the other way round. Deckhand has to be running.
+
+| Area | Tools |
+| --- | --- |
+| Devices | `list_devices`, `device_start` (window, headless or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
+| Screen | `screenshot`, `ui_tree`, `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
+| Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
+| Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `adb_shell` |
+| Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
+| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions` |
+| Camera | `camera_start`, `camera_stop` (iOS simulators) |
+| APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |
+
+Every tool takes a `device` (id, serial, name or a part of the name; left out, the only running device). **Coordinates are pixels of the screenshot**: `screenshot` says its size, `ui_tree` lists each element with its centre in the same space, and `tap`, `swipe` and `tap_element` use it, on iOS and Android alike. `ui_tree` reads the accessibility tree of an iOS simulator through Baguette (`baguette describe-ui`) and Android's uiautomator; a real iPhone cannot be read. On a simulator, touch, swipe, keys and typing need Baguette too, like the mirror; a real iPhone cannot be touched at all. Android types ASCII only through `adb`.
+
+An assistant can do anything a person can do here, including `adb shell`, erase and uninstall. The tools say so in their annotations (read-only, destructive), so clients that ask before a destructive call will; the token is what keeps everyone else out.
+
 ### Physical devices
 
 Shown in their own section (Settings → Physical devices turns it off). Android phones need USB debugging enabled and authorised; iPhones and iPads must be paired in Xcode. Real devices have no start/stop, no emulator console and no simulator switches, so only the tools that make sense are offered: install, apps, screenshot, logs, shell, reboot (Android), recording (iOS).

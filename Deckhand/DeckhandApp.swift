@@ -18,6 +18,7 @@ struct DeckhandApp: App {
         helperAPK: { Bundle.main.path(forResource: "DeckhandHelper", ofType: "apk") },
         locateSDK: { Preferences.locateSDK() })
     @State private var installCenter = InstallRequestCenter.shared
+    @State private var mcpController = MCPController()
 
     init() {
         Preferences.registerDefaults()
@@ -41,7 +42,7 @@ struct DeckhandApp: App {
                 .environment(networkModel)
                 .frame(width: 340, height: 560)
         } label: {
-            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter)
+            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, onLaunch: startMCP)
         }
         .menuBarExtraStyle(.window)
 
@@ -64,6 +65,15 @@ struct DeckhandApp: App {
 
         Settings {
             SettingsView()
+                .environment(mcpController)
         }
+    }
+
+    /// The MCP server drives the same models as the window, so what an assistant starts or captures shows there. It may be
+    /// the only thing that captures, with no window ever opened: the quit clean-up has to know the network model.
+    private func startMCP() {
+        AppDelegate.network = networkModel
+        mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
+                                         apkLibrary: apkLibrary, locateSDK: { Preferences.locateSDK() }))
     }
 }

@@ -159,6 +159,7 @@ struct MenuBarLabel: View {
     let center: InstallRequestCenter
     let list: DeviceListViewModel
     let router: HubRouter
+    let onLaunch: () -> Void
     @State private var tray: TrayMenu?
 
     private var running: Int { indicator == .never ? 0 : list.runningDevices.count }
@@ -171,6 +172,7 @@ struct MenuBarLabel: View {
         }
         .onChange(of: center.openCount) { _, _ in showWindow() }
         .task { installTrayMenu() }
+        .task { onLaunch() }
         .task(id: indicator) {
             // the popover refreshes the list only while it is open; the indicator needs it up to date all the time
             guard indicator != .never else { return }

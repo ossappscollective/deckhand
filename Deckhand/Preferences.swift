@@ -16,9 +16,13 @@ nonisolated enum Preferences {
     static let terminalCustomAppKey = "terminalCustomApp"
     static let menuBarIndicatorKey = "menuBarIndicator"
     static let deviceClickKey = "deviceClickOpens"
+    static let mcpEnabledKey = "mcpEnabled"
+    static let mcpPortKey = "mcpPort"
+    static let mcpTokenKey = "mcpToken"
 
     static func registerDefaults() {
-        UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000])
+        UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000,
+                                                    mcpPortKey: 8765])
     }
 
     static var showPhysicalDevices: Bool { UserDefaults.standard.bool(forKey: showPhysicalDevicesKey) }

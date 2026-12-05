@@ -1,0 +1,140 @@
+import Foundation
+
+extension DeckhandMCP {
+    func environmentTools() -> [MCPTool] {
+        [
+            MCPTool(name: "set_location",
+                    description: "Sets the device's GPS position. Not for a real iPhone or Android phone.",
+                    properties: ["device": Schema.device, "latitude": Schema.number("Degrees, -90 to 90."),
+                                 "longitude": Schema.number("Degrees, -180 to 180.")],
+                    required: ["latitude", "longitude"]) { arguments in
+                let device = try await device(arguments)
+                let (latitude, longitude) = (try arguments.double("latitude"), try arguments.double("longitude"))
+                guard (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude) else {
+                    throw MCPToolError("Latitude is -90 to 90 and longitude -180 to 180.")
+                }
+                return try await perform(.location(latitude: latitude, longitude: longitude), on: device,
+                                         ok: "Location set to \(latitude), \(longitude).")
+            },
+            MCPTool(name: "clear_location", description: "Stops simulating a position. iOS simulators only.",
+                    properties: ["device": Schema.device]) { arguments in
+                let device = try await device(arguments)
+                return try await perform(.clearLocation, on: device, ok: "Location cleared.")
+            },
+            MCPTool(name: "set_appearance", description: "Switches the system between dark and light mode.",
+                    properties: ["device": Schema.device, "mode": Schema.string("dark or light.", options: ["dark", "light"])],
+                    required: ["mode"]) { arguments in
+                let device = try await device(arguments)
+                let mode = try arguments.string("mode")
+                guard mode == "dark" || mode == "light" else { throw MCPToolError("Mode is “dark” or “light”.") }
+                return try await perform(.appearance(dark: mode == "dark"), on: device, ok: "\(mode.capitalized) mode on.")
+            },
+            MCPTool(name: "set_text_size", description: "Makes the system text one step larger or smaller.",
+                    properties: ["device": Schema.device, "direction": Schema.string("larger or smaller.", options: ["larger", "smaller"])],
+                    required: ["direction"]) { arguments in
+                let device = try await device(arguments)
+                let direction = try arguments.string("direction")
+                guard direction == "larger" || direction == "smaller" else { throw MCPToolError("Direction is “larger” or “smaller”.") }
+                return try await perform(.textSize(larger: direction == "larger"), on: device, ok: "Text \(direction).")
+            },
+            MCPTool(name: "set_status_bar",
+                    description: "Sets a simulator's status bar to the clean 9:41 look of marketing screenshots, or back. iOS simulators only.",
+                    properties: ["device": Schema.device, "clean": Schema.boolean("true for the clean bar, false to restore it.")],
+                    required: ["clean"]) { arguments in
+                let device = try await device(arguments)
+                return try await perform(.statusBar(clean: try arguments.bool("clean", default: true)), on: device, ok: "Done.")
+            },
+            MCPTool(name: "set_animations",
+                    description: "Turns the system animations on or off, which makes UI tests faster and steadier. Android only.",
+                    properties: ["device": Schema.device, "enabled": Schema.boolean("true for animations on.")],
+                    required: ["enabled"]) { arguments in
+                let device = try await device(arguments)
+                return try await perform(.animations(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
+            },
+            MCPTool(name: "set_show_taps",
+                    description: "Shows a dot where the screen is touched, for recordings. Android only.",
+                    properties: ["device": Schema.device, "enabled": Schema.boolean("true to show touches.")],
+                    required: ["enabled"]) { arguments in
+                let device = try await device(arguments)
+                return try await perform(.showTaps(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
+            },
+            MCPTool(name: "reboot", description: "Restarts an Android device (or emulator) without shutting it down first.",
+                    properties: ["device": Schema.device]) { arguments in
+                let device = try await device(arguments)
+                let result = try await perform(.reboot, on: device, ok: "Rebooting.")
+                input.stop(device)
+                return result
+            },
+            MCPTool(name: "start_recording",
+                    description: "Starts recording the device's screen to a video file in Deckhand's capture folder (Settings). One "
+                        + "recording for each device; stop_recording ends it and says where the file is.",
+                    properties: ["device": Schema.device]) { arguments in
+                let device = try await device(arguments)
+                guard await !tools.isRecording(device) else { throw MCPToolError("\(device.name) is already being recorded.") }
+                return try await perform(.startRecording, on: device, ok: "Recording \(device.name).")
+            },
+            MCPTool(name: "stop_recording", description: "Ends the recording of a device and gives the path of the video.",
+                    properties: ["device": Schema.device]) { arguments in
+                let device = try await device(arguments)
+                guard let path = await tools.recordings[device.id] else {
+                    throw MCPToolError("\(device.name) is not being recorded.")
+                }
+                _ = try await perform(.stopRecording, on: device, ok: "Stopped.")
+                return .text("Saved \(path)")
+            },
+            MCPTool(name: "adb_shell",
+                    description: "Runs a command in the shell of an Android device (adb shell) and returns what it printed. For what no "
+                        + "other tool does: dumpsys, settings, am, pm, content, input. It can change or delete anything the shell "
+                        + "can reach. A simulator has no such shell.",
+                    properties: ["device": Schema.device, "command": Schema.string("The command line, run by the device's sh."),
+                                 "timeout_seconds": Schema.integer("Give up after this long. Default 30.")],
+                    required: ["command"], destructive: true) { arguments in
+                let device = try await device(arguments)
+                guard device.platform == .android, let serial = device.serial else {
+                    throw MCPToolError("adb_shell is for Android devices.")
+                }
+                guard let sdk = locateSDK() else { throw MCPToolError("Android SDK not found — set path in Settings") }
+                let command = try arguments.string("command")
+                let limit = Duration.seconds(min(max(try arguments.optionalInt("timeout_seconds") ?? 30, 1), 300))
+                let output = try await withDeadline(limit, "adb shell") {
+                    try await runner.run(sdk.adbPath, ["-s", serial, "shell", command])
+                }
+                return .text(Self.clipped(output.isEmpty ? "(no output)" : output))
+            }
+        ]
+    }
+
+    func logTools() -> [MCPTool] {
+        [
+            MCPTool(name: "get_logs",
+                    description: "Reads the latest lines of the device's log (logcat on Android, the unified log on a simulator), "
+                        + "oldest first, with the app each came from. Use it after an action to see what the app said: crashes, "
+                        + "errors, your own prints. A real iPhone has no readable log.",
+                    properties: ["device": Schema.device,
+                                 "lines": Schema.integer("How many matching lines. Default 200, at most 2000."),
+                                 "query": Schema.string("Only lines that contain this (searches message, tag and app)."),
+                                 "regex": Schema.boolean("Treat query as a regular expression."),
+                                 "min_level": Schema.string("The lowest level to include. Default verbose.",
+                                                            options: LogLevel.allCases.map { $0.title.lowercased() }),
+                                 "app": Schema.string("Only lines of this app (package name, or the process name on iOS)."),
+                                 "since_seconds": Schema.integer("Simulator only: how far back to look. Default 60. Android returns what its buffer holds.")],
+                    readOnly: true) { arguments in
+                let device = try await device(arguments)
+                var filter = LogFilter(query: try arguments.optionalString("query") ?? "", isRegex: try arguments.bool("regex", default: false))
+                guard filter.isValid else { throw MCPToolError("The query is not a valid regular expression.") }
+                if let level = try arguments.optionalString("min_level") {
+                    guard let parsed = LogLevel.allCases.first(where: { $0.title.lowercased() == level.lowercased() }) else {
+                        throw MCPToolError("Unknown level “\(level)”. Use one of: " + LogLevel.allCases.map { $0.title.lowercased() }.joined(separator: ", "))
+                    }
+                    filter.minimumLevel = parsed
+                }
+                if let app = try arguments.optionalString("app"), !app.isEmpty { filter.apps = [app] }
+                let limit = min(max(try arguments.optionalInt("lines") ?? 200, 1), 2000)
+                let since = Duration.seconds(min(max(try arguments.optionalInt("since_seconds") ?? 60, 1), 3600))
+                let entries = try await logs.read(device, limit: limit, since: since, filter: filter)
+                guard !entries.isEmpty else { return .text("No log lines match.") }
+                return .text(Self.clipped("\(entries.count) lines\n" + entries.map(\.line).joined(separator: "\n")))
+            }
+        ]
+    }
+}
