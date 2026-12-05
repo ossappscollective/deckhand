@@ -390,6 +390,33 @@ private final class StubEditor: ViewEditing, @unchecked Sendable {
 }
 
 @MainActor
+@Suite("Picking and cycling")
+struct CyclingTests {
+    @Test("clicking the same place again picks the view beneath, round the stack")
+    func cycles() async {
+        let tree = ViewTree(size: ScreenSize(width: 100, height: 100), source: .viewHierarchy, roots: [
+            ViewNode(id: "0", className: "Window", x: 0, y: 0, width: 100, height: 100, children: [
+                ViewNode(id: "0.0", className: "Card", x: 0, y: 0, width: 80, height: 80, children: [
+                    ViewNode(id: "0.0.0", className: "Label", x: 10, y: 10, width: 20, height: 20)])])])
+        let model = ViewInspectorViewModel(interval: .seconds(60)) { _ in tree }
+        model.follow(Device(id: "S", name: "S", platform: .ios, osVersion: "27", state: .running))
+        for _ in 0..<200 where model.tree == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        model.select(atX: 15, y: 15)
+        #expect(model.selectedId == "0.0.0")
+        model.select(atX: 16, y: 14)
+        #expect(model.selectedId == "0.0")
+        model.select(atX: 15, y: 15)
+        #expect(model.selectedId == "0")
+        model.select(atX: 15, y: 15)
+        #expect(model.selectedId == "0.0.0")
+        // another place starts again from the top
+        model.select(atX: 70, y: 70)
+        #expect(model.selectedId == "0.0")
+        model.stop()
+    }
+}
+
+@MainActor
 @Suite("Editing views")
 struct ViewEditingTests {
     private let phone = Device(id: "SIM-1", name: "iPhone", platform: .ios, osVersion: "iOS 27", state: .running)

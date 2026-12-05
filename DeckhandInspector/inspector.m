@@ -76,6 +76,24 @@ static NSString *textOf(UIView *view) {
 
 #pragma mark - Tree
 
+/// Whether the view puts something on the screen itself, as a background, an image, text or a layer of its own, and is not
+/// only a container: what picking a view on the picture should land on.
+static BOOL drawsContent(UIView *view) {
+    UIColor *background = view.backgroundColor;
+    if (background) {
+        CGFloat alpha = 1;
+        if (![background getRed:NULL green:NULL blue:NULL alpha:&alpha] && ![background getWhite:NULL alpha:&alpha]) return YES;
+        if (alpha > 0.01) return YES;
+    }
+    if (view.layer.borderWidth > 0) return YES;
+    // a layer of its own kind (shape, gradient, backdrop, Metal) draws by itself
+    if (![view.layer isMemberOfClass:cls(@"CALayer")]) return YES;
+    if (view.layer.contents != nil) return YES;
+    if (isKind(view, @"UILabel")) return ((UILabel *)view).text.length > 0 || ((UILabel *)view).attributedText.length > 0;
+    if (isKind(view, @"UIImageView")) return ((UIImageView *)view).image != nil;
+    return isKind(view, @"UIControl") || isKind(view, @"UITextView") || isKind(view, @"UIVisualEffectView");
+}
+
 static NSDictionary *describeView(UIView *view, int depth, BOOL parentShown, id<UICoordinateSpace> space) {
     NSString *ref = refOf(view);
     [gViews setObject:view forKey:ref];
@@ -96,6 +114,7 @@ static NSDictionary *describeView(UIView *view, int depth, BOOL parentShown, id<
         @"frame": rectArray(frame),
         @"hidden": @(view.hidden),
         @"alpha": @(view.alpha),
+        @"draws": @(drawsContent(view)),
         @"traits": traits,
         @"children": children,
     } mutableCopy];

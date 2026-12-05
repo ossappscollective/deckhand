@@ -50,7 +50,7 @@ struct ViewsPanelView: View {
             PanelKindPicker(kind: kind)
             status
             Spacer()
-            toggle("scope", "Pick a view on the picture: a click selects it instead of touching the device", isOn: model.isPicking) {
+            toggle("scope", "Pick a view on the picture: a click selects the most specific view under it instead of touching the device; click again to select the next one up", isOn: model.isPicking) {
                 model.isPicking.toggle()
             }
             toggle("dot.radiowaves.left.and.right", model.isLive ? "Following the screen; click to stop" : "Not following; click to follow the screen",

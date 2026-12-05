@@ -177,9 +177,25 @@ public final class ViewInspectorViewModel {
     }
 
     /// Picks the view at a point of the screen, in screenshot pixels.
+    /// The first click picks the most specific view that draws something there (the smallest). Clicking the same place again picks
+    /// the next one, and so on round the stack, up to the page that holds it.
     public func select(atX x: Int, y: Int) {
-        selectedId = tree?.hit(x: x, y: y)?.id
+        guard let tree else { return }
+        let candidates = tree.pickStack(x: x, y: y)
+        guard !candidates.isEmpty else {
+            selectedId = nil
+            lastPick = nil
+            return
+        }
+        if let lastPick, abs(lastPick.x - x) <= 8, abs(lastPick.y - y) <= 8, let current = selectedId,
+           let index = candidates.firstIndex(where: { $0.id == current }) {
+            selectedId = candidates[(index + 1) % candidates.count].id
+        } else {
+            selectedId = candidates[0].id
+        }
+        lastPick = (x, y)
     }
+    private var lastPick: (x: Int, y: Int)?
 
     public func hover(atX x: Int, y: Int) {
         hoveredId = tree?.hit(x: x, y: y)?.id
