@@ -30,26 +30,6 @@ extension DeckhandMCP {
                                          interactiveOnly: try arguments.bool("interactive_only", default: false),
                                          limit: min(max(try arguments.optionalInt("limit") ?? 200, 1), 1000)))
             },
-            MCPTool(name: "view_tree",
-                    description: "The views of the app in front as a tree, indented by depth: each view's class, identifier, text or label "
-                        + "where known, position and size in the pixels of the screenshot, and its state (gone, invisible, clickable, "
-                        + "focused…). On Android these are the real views with their classes (androidx.compose.ui.platform.ComposeView, "
-                        + "RecyclerView…), more than ui_tree shows; Compose and custom-drawn content appear as one view. On an iOS "
-                        + "simulator it is only the accessibility tree (roles and labels, no classes, often few levels), and needs Baguette. Use it to learn how a "
-                        + "screen is built or why a view is not showing.",
-                    properties: ["device": Schema.device,
-                                 "query": Schema.string("Only views whose class, identifier or text contains this, with the views around them."),
-                                 "max_depth": Schema.integer("Cut the tree at this depth (the window is 0)."),
-                                 "hide_gone": Schema.boolean("Leave out views that are gone or invisible, and what is inside them."),
-                                 "limit": Schema.integer("Most views to list. Default 300.")],
-                    readOnly: true) { arguments in
-                let device = try await device(arguments)
-                let tree = try await screen.viewTree(device)
-                return .text(Self.outline(tree, query: try arguments.optionalString("query"),
-                                          maxDepth: try arguments.optionalInt("max_depth"),
-                                          hideGone: try arguments.bool("hide_gone", default: false),
-                                          limit: min(max(try arguments.optionalInt("limit") ?? 300, 1), 3000)))
-            },
             MCPTool(name: "tap",
                     description: "Taps the screen at a point, or presses and holds there with hold_ms. Prefer tap_element when you know the "
                         + "label: it needs no coordinates.",
@@ -178,6 +158,7 @@ extension DeckhandMCP {
             total += 1
             if lines.count < limit {
                 var line = String(repeating: "  ", count: depth) + node.shortName
+                if let ref = node.ref { line += " @\(ref)" }
                 if let label = node.label { line += " “\(label.prefix(60))”" }
                 if let value = node.value, value != node.label { line += " value “\(value.prefix(40))”" }
                 if let identifier = node.identifier { line += " #\(identifier)" }

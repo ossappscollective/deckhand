@@ -51,6 +51,16 @@ public struct SimulatorInjection: Sendable {
         try locked(udid) { try write(try current(udid).removing(dylib), udid) }
     }
 
+    /// Sets a variable in the environment every process of the simulator starts with, such as where an injected library finds
+    /// its peer. An empty value is no value.
+    public func setEnvironment(_ name: String, to value: String?, on udid: String) throws {
+        let arguments = value.map { ["setenv", name, $0] } ?? ["unsetenv", name]
+        let result = try spawn(udid, arguments)
+        guard result.status == 0 else {
+            throw ShellError(command: "launchctl \(arguments[0])", exitCode: result.status, stderr: result.stderr)
+        }
+    }
+
     public func isArmed(_ dylib: String, on udid: String) throws -> Bool {
         let name = (dylib as NSString).lastPathComponent
         return try current(udid).paths.contains { ($0 as NSString).lastPathComponent == name }

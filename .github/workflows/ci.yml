@@ -18,6 +18,8 @@ jobs:
         run: swift --version
       - name: Package tests
         run: swift test --package-path DeckhandCore
+      - name: Build the simulator inspector
+        run: DeckhandInspector/build.sh
       - name: Build app
         run: xcodebuild -project Deckhand.xcodeproj -scheme Deckhand -destination 'platform=macOS,arch=arm64' build
 

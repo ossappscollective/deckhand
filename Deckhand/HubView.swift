@@ -17,6 +17,7 @@ struct HubView: View {
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
     @State private var logs = LogViewModel(defaults: .standard) { Preferences.locateSDK() }
     @State private var views = ViewInspectorViewModel(read: ViewsReader.read)
+    @Environment(InspectorService.self) private var inspector
     @Environment(NetworkViewModel.self) private var network
     @State private var dropTargeted = false
     /// How much of the window the tools column takes, as a share: resizing the window scales both columns.
@@ -365,7 +366,7 @@ struct HubView: View {
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                          onClose: { setLogMode(.hidden) })
                                     } else if panelKind == .views {
-                                        ViewsPanelView(device: device, model: views, kind: kindBinding, isFull: logMode == .full,
+                                        ViewsPanelView(device: device, model: views, inspector: inspector, kind: kindBinding, isFull: logMode == .full,
                                                        onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                        onClose: { setLogMode(.hidden) })
                                     } else {
@@ -409,8 +410,7 @@ struct HubView: View {
             }
             .task(id: ViewsKey(deviceId: device.id, state: device.state,
                                visible: logMode != .hidden && panelKind == .views && (showInspector || !showMirror))) {
-                // the views are read while their panel is open, and only for the device in focus
-                if logMode != .hidden, panelKind == .views, showInspector || !showMirror { views.follow(device) } else { views.stop() }
+                await followViews(device, visible: logMode != .hidden && panelKind == .views && (showInspector || !showMirror))
             }
             .overlay(alignment: .bottom) { toast(for: device, showsAlways: !(showInspector || !showMirror)) }
             .overlay(alignment: .topTrailing) {
@@ -616,6 +616,28 @@ struct HubView: View {
         let devices: [Entry]
         let focus: String
         let visible: Bool
+    }
+
+    /// The views are read while their panel is open, and only for the device in focus. An iOS simulator also gets the
+    /// inspector library, which makes the apps that start there from now on tell their views and take changes.
+    private func followViews(_ device: Device, visible: Bool) async {
+        let inspectable = device.platform == .ios && !device.isPhysical && device.state == .running
+        guard visible else {
+            views.stop()
+            for id in inspector.armed { await inspector.disable(id) }
+            return
+        }
+        for id in inspector.armed where id != device.id { await inspector.disable(id) }
+        let service = inspector
+        if inspectable {
+            views.editor = service
+            views.preferred = { @Sendable (target: Device) async -> ViewTree? in try? await service.tree(for: target) }
+        } else {
+            views.editor = nil
+            views.preferred = nil
+        }
+        views.follow(device)
+        if inspectable { await inspector.enable(device) }
     }
 
     private struct ViewsKey: Hashable {

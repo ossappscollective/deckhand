@@ -254,8 +254,8 @@ enum BaguetteTreeParser {
         guard let pointWidth = screen?["width"]?.double, let pointHeight = screen?["height"]?.double, pointWidth > 0 else { return nil }
         let pixels = screen?["target"]?["pixelSize"]
         let scale = (pixels?["width"]?.double).map { $0 / pointWidth } ?? 1
-        let size = ScreenSize(width: Int((pointWidth * scale).rounded()),
-                              height: Int(((pixels?["height"]?.double ?? pointHeight * scale)).rounded()))
+        let size = ScreenSize(width: Int(pixels: pointWidth * scale),
+                              height: Int(pixels: pixels?["height"]?.double ?? pointHeight * scale))
         var elements: [ScreenElement] = []
         func walk(_ node: JSONValue) {
             if let element = element(of: node, scale: scale) { elements.append(element) }
@@ -283,8 +283,8 @@ enum BaguetteTreeParser {
         var traits: [String] = []
         if node["focused"]?.bool == true { traits.append("focused") }
         return ScreenElement(role: role, label: label, value: value, identifier: identifier,
-                             x: Int((x * scale).rounded()), y: Int((y * scale).rounded()),
-                             width: Int((width * scale).rounded()), height: Int((height * scale).rounded()),
+                             x: Int(pixels: x * scale), y: Int(pixels: y * scale),
+                             width: Int(pixels: width * scale), height: Int(pixels: height * scale),
                              enabled: node["enabled"]?.bool ?? true, interactive: interactive, traits: traits)
     }
 }

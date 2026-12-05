@@ -271,6 +271,12 @@ jobs:
           SIGNING: ${{ steps.signing.outputs.enabled }}
         run: |
           set -euo pipefail
+          # The view inspector for iOS simulators is built for the simulator, so it goes into the app zipped (an unpacked one
+          # in the app's folder would be linked into the Mac app). It is signed with the same identity, so that the notary
+          # service finds nothing unsigned inside the archive.
+          if [ "$SIGNING" = true ]; then export DECKHAND_INSPECTOR_SIGN_IDENTITY="$SIGNING_IDENTITY"; fi
+          DeckhandInspector/build.sh
+          test -s Deckhand/DeckhandInspector.zip
           if [ "$SIGNING" = true ]; then
             signing_args=(
               CODE_SIGN_STYLE=Manual

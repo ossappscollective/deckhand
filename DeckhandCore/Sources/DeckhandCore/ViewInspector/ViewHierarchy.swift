@@ -24,10 +24,13 @@ public struct ViewNode: Identifiable, Equatable, Sendable {
     public var enabled: Bool
     public var traits: [String]
     public var children: [ViewNode]
+    /// What names the view in the app that has it, when an inspector inside the app answers: the key to change it by.
+    public var ref: String?
 
     public init(id: String, className: String, identifier: String? = nil, label: String? = nil, value: String? = nil,
                 x: Int, y: Int, width: Int, height: Int, visibility: Visibility = .visible, isShown: Bool = true,
-                enabled: Bool = true, traits: [String] = [], children: [ViewNode] = []) {
+                enabled: Bool = true, traits: [String] = [], children: [ViewNode] = [], ref: String? = nil) {
+        self.ref = ref
         self.id = id
         self.className = className
         self.identifier = identifier
@@ -44,9 +47,15 @@ public struct ViewNode: Identifiable, Equatable, Sendable {
         self.children = children
     }
 
-    /// `TextView` for `android.widget.TextView`.
+    /// The class as written in source: a mangled Swift name (`_TtGC7SwiftUI14_UIHostingViewVS_7AnyView_`) is read back.
+    public var readableClass: String { SwiftNames.demangled(className) }
+
+    /// `TextView` for `android.widget.TextView`, `_UIHostingView` for a SwiftUI hosting view whatever it is generic over.
     public var shortName: String {
-        className.split(separator: ".").last.map(String.init) ?? className
+        let name = readableClass
+        // generics and the module are what make a Swift name long
+        let bare = name.firstIndex(of: "<").map { String(name[..<$0]) } ?? name
+        return bare.split(separator: ".").last.map(String.init) ?? bare
     }
 
     public var centerX: Int { x + width / 2 }
@@ -61,7 +70,7 @@ public struct ViewTree: Equatable, Sendable {
     public enum Source: String, Sendable {
         /// The views of the app, with their classes (Android).
         case viewHierarchy
-        /// What accessibility sees: roles and labels, no classes (an iOS simulator).
+        /// What accessibility sees: roles and labels, no classes (an iOS simulator without the inspector).
         case accessibility
     }
 
@@ -126,6 +135,34 @@ public struct ViewTree: Equatable, Sendable {
             return nil
         }
         return search(roots)
+    }
+}
+
+/// Swift class names as the runtime reports them are mangled; the runtime that did it can undo it.
+enum SwiftNames {
+    @_silgen_name("swift_demangle")
+    private static func swiftDemangle(_ mangled: UnsafePointer<CChar>?, _ length: Int, _ output: UnsafeMutablePointer<CChar>?,
+                                      _ outputLength: UnsafeMutablePointer<Int>?, _ flags: UInt32) -> UnsafeMutablePointer<CChar>?
+
+    static func demangled(_ name: String) -> String {
+        guard name.hasPrefix("_Tt") || name.hasPrefix("$s") || name.hasPrefix("_$s") else { return name }
+        return name.withCString { pointer -> String in
+            guard let result = swiftDemangle(pointer, strlen(pointer), nil, nil, 0) else { return name }
+            defer { free(result) }
+            return String(cString: result)
+        }
+    }
+}
+
+extension Int {
+    /// A length from a device as whole pixels. Views have infinite and NaN frames, and off-screen ones have huge ones: none of
+    /// them may stop the app.
+    init(pixels value: Double) {
+        guard value.isFinite else {
+            self = 0
+            return
+        }
+        self = Int(Swift.min(Swift.max(value.rounded(), -10_000_000), 10_000_000))
     }
 }
 
@@ -261,8 +298,8 @@ extension BaguetteTreeParser {
               pointWidth > 0 else { return nil }
         let pixels = root["screen"]?["target"]?["pixelSize"]
         let scale = (pixels?["width"]?.double).map { $0 / pointWidth } ?? 1
-        let size = ScreenSize(width: Int((pointWidth * scale).rounded()),
-                              height: Int((pixels?["height"]?.double ?? pointHeight * scale).rounded()))
+        let size = ScreenSize(width: Int(pixels: pointWidth * scale),
+                              height: Int(pixels: pixels?["height"]?.double ?? pointHeight * scale))
         func build(_ node: JSONValue, id: String, parentShown: Bool) -> ViewNode? {
             guard let frame = node["frame"], let x = frame["x"]?.double, let y = frame["y"]?.double,
                   let width = frame["width"]?.double, let height = frame["height"]?.double else { return nil }
@@ -276,8 +313,8 @@ extension BaguetteTreeParser {
             if let subrole = text("subrole") { traits.append(subrole.replacing(/^AX/, with: "")) }
             var result = ViewNode(id: id, className: (node["role"]?.string ?? "Element").replacing(/^AX/, with: ""),
                                   identifier: text("identifier"), label: text("label") ?? text("title"), value: text("value"),
-                                  x: Int((x * scale).rounded()), y: Int((y * scale).rounded()),
-                                  width: Int((width * scale).rounded()), height: Int((height * scale).rounded()),
+                                  x: Int(pixels: x * scale), y: Int(pixels: y * scale),
+                                  width: Int(pixels: width * scale), height: Int(pixels: height * scale),
                                   visibility: hidden ? .invisible : .visible, isShown: parentShown && !hidden,
                                   enabled: node["enabled"]?.bool ?? true, traits: traits)
             result.children = (node["children"]?.array ?? []).enumerated().compactMap {
