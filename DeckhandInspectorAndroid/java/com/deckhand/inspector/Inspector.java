@@ -240,7 +240,8 @@ final class Inspector {
         JSONArray windows = new JSONArray();
         for (View root : rootViews()) windows.put(describe(root, 0, true));
         // frames are in pixels already: a scale of one
-        return new JSONObject().put("screen", new JSONObject().put("w", metrics.widthPixels).put("h", metrics.heightPixels).put("scale", 1))
+        return new JSONObject().put("screen", new JSONObject().put("w", metrics.widthPixels).put("h", metrics.heightPixels).put("scale", 1)
+                .put("density", metrics.density))
                 .put("windows", windows);
     }
 
