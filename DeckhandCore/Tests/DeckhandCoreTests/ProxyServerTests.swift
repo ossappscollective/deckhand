@@ -928,3 +928,218 @@ private func seconds(_ work: () async throws -> Void) async rethrows -> TimeInte
     #expect(a != model.port && b != model.port)
     await model.stop()
 }
+
+// MARK: Rules
+
+private func ruleProxy(_ authority: CertificateAuthority, _ rules: [NetworkRule], recorder: FlowRecorder,
+                       inspects: @escaping @Sendable (ClientInfo) -> Bool = { _ in true }) throws -> (ProxyServer, NetworkRuleSet) {
+    let set = NetworkRuleSet(rules)
+    var options = ProxyOptions()
+    options.rules = set
+    options.inspects = inspects
+    return (try startProxy(authority, options: options, recorder: recorder), set)
+}
+
+@Test func aRuleAnswersWithoutAskingTheServerAndKeepsTheConnectionInStep() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let mock = MockResponse(status: 418, headers: [HTTPHeader("Content-Type", "application/json"), HTTPHeader("X-Mocked", "yes")],
+                            body: Data(#"{"tea":true}"#.utf8))
+    let (proxy, _) = try ruleProxy(authority, [NetworkRule(name: "teapot", method: "POST", pattern: "*/brew", action: .respond(mock))],
+                                   recorder: recorder)
+    defer { proxy.stop() }
+    let client = session(proxyPort: proxy.port)
+
+    var post = URLRequest(url: URL(string: "http://127.0.0.1:\(upstream.port)/brew")!)
+    post.httpMethod = "POST"
+    post.httpBody = Data(repeating: 0x61, count: 50_000)
+    let (data, response) = try await client.data(for: post)
+    let http = try #require(response as? HTTPURLResponse)
+    #expect(http.statusCode == 418)
+    #expect(http.value(forHTTPHeaderField: "X-Mocked") == "yes")
+    #expect(String(decoding: data, as: UTF8.self) == #"{"tea":true}"#)
+    #expect(upstream.requestCount == 0)
+
+    // the body that was not sent on was read, so the next request on the connection is understood
+    let (_, other) = try await client.data(from: URL(string: "http://127.0.0.1:\(upstream.port)/other")!)
+    #expect((other as? HTTPURLResponse)?.statusCode == 200)
+    #expect(upstream.requestCount == 1)
+
+    let flows = await recorder.waitForFlows(2)
+    let mocked = try #require(flows.first { $0.path == "/brew" })
+    #expect(mocked.ruleName == "teapot")
+    #expect(mocked.state == .complete)
+    #expect(mocked.status == 418)
+    #expect(mocked.requestBodySize == 50_000)
+    #expect(mocked.responseBody == Data(#"{"tea":true}"#.utf8))
+    #expect(flows.first { $0.path == "/other" }?.ruleName == nil)
+}
+
+@Test func aBlockRuleFailsTheRequestAsADroppedConnectionDoes() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let (proxy, _) = try ruleProxy(authority, [NetworkRule(pattern: "127.0.0.1:\(upstream.port)/private/*", action: .block)], recorder: recorder)
+    defer { proxy.stop() }
+    await #expect(throws: (any Error).self) {
+        _ = try await session(proxyPort: proxy.port).data(from: URL(string: "http://127.0.0.1:\(upstream.port)/private/x")!)
+    }
+    #expect(upstream.requestCount == 0)
+    let flow = try #require(await recorder.waitForFlows(1).first)
+    #expect(flow.state == .failed)
+    #expect(flow.error?.contains("Blocked by the rule") == true)
+}
+
+@Test func aDelayRuleWaitsAndThenGoesToTheServer() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let (proxy, _) = try ruleProxy(authority, [NetworkRule(pattern: "*/slow", action: .delay(milliseconds: 400))], recorder: recorder)
+    defer { proxy.stop() }
+    let started = ContinuousClock.now
+    let (_, response) = try await session(proxyPort: proxy.port).data(from: URL(string: "http://127.0.0.1:\(upstream.port)/slow")!)
+    #expect((response as? HTTPURLResponse)?.statusCode == 200)
+    #expect(ContinuousClock.now - started >= .milliseconds(380))
+    #expect(upstream.requestCount == 1)
+    #expect(await recorder.waitForFlows(1).first?.ruleName != nil)
+}
+
+@Test func aMappedFileAnswersWithItsBytesAndTypeAndAMissingOneSaysSo() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let file = NSTemporaryDirectory() + "mapped-\(UUID().uuidString).json"
+    try Data(#"{"local":1}"#.utf8).write(to: URL(fileURLWithPath: file))
+    defer { try? FileManager.default.removeItem(atPath: file) }
+    let recorder = FlowRecorder()
+    let (proxy, _) = try ruleProxy(authority, [
+        NetworkRule(pattern: "*/local", action: .mapLocal(path: file, status: 201)),
+        NetworkRule(pattern: "*/gone", action: .mapLocal(path: file + ".missing", status: 200))
+    ], recorder: recorder)
+    defer { proxy.stop() }
+    let client = session(proxyPort: proxy.port)
+    let (data, response) = try await client.data(from: URL(string: "http://127.0.0.1:\(upstream.port)/local")!)
+    let http = try #require(response as? HTTPURLResponse)
+    #expect(http.statusCode == 201)
+    #expect(http.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    #expect(String(decoding: data, as: UTF8.self) == #"{"local":1}"#)
+    let (message, missing) = try await client.data(from: URL(string: "http://127.0.0.1:\(upstream.port)/gone")!)
+    #expect((missing as? HTTPURLResponse)?.statusCode == 500)
+    #expect(String(decoding: message, as: UTF8.self).contains("not there"))
+    #expect(upstream.requestCount == 0)
+}
+
+@Test func rulesChangeWhileTheProxyRunsAndOtherClientsAreLeftAlone() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let recorder = FlowRecorder()
+    let (proxy, set) = try ruleProxy(authority, [], recorder: recorder)
+    defer { proxy.stop() }
+    let url = URL(string: "http://127.0.0.1:\(upstream.port)/x")!
+    #expect(((try await session(proxyPort: proxy.port).data(from: url)).1 as? HTTPURLResponse)?.statusCode == 200)
+    let rule = NetworkRule(pattern: "*/x", action: .respond(MockResponse(status: 503, body: Data("down".utf8))))
+    set.rules = [rule]
+    #expect(((try await session(proxyPort: proxy.port).data(from: url)).1 as? HTTPURLResponse)?.statusCode == 503)
+    #expect(set.hits(of: rule.id) == 1)
+    set.rules = [NetworkRule(isEnabled: false, pattern: "*/x", action: .block)]
+    #expect(((try await session(proxyPort: proxy.port).data(from: url)).1 as? HTTPURLResponse)?.statusCode == 200)
+
+    // a client that is only forwarded (an app on the Mac) is never answered by a rule
+    let (second, secondSet) = try ruleProxy(authority, [NetworkRule(pattern: "*", action: .block)], recorder: FlowRecorder(), inspects: { _ in false })
+    defer { second.stop() }
+    #expect(((try await session(proxyPort: second.port).data(from: url)).1 as? HTTPURLResponse)?.statusCode == 200)
+    #expect(secondSet.hits(of: secondSet.rules[0].id) == 0)
+}
+
+@Test func statusPhrasesAreTheUsualOnes() {
+    #expect(MockResponse.reason(200) == "OK")
+    #expect(MockResponse.reason(404) == "Not Found")
+    #expect(MockResponse.reason(503) == "Service Unavailable")
+    #expect(MockResponse(status: 418, body: Data("x".utf8)).bytes(forMethod: "GET").starts(with: Data("HTTP/1.1 418 ".utf8)))
+}
+
+@Test func aPatternIsAGlobOnTheAddress() {
+    func matches(_ pattern: String, _ url: String, method: String? = nil, as requestMethod: String = "GET") -> Bool {
+        NetworkRule(method: method, pattern: pattern, action: .block).matches(method: requestMethod, url: url)
+    }
+    #expect(matches("https://api.example.com/v1/*", "https://api.example.com/v1/users?page=2"))
+    #expect(matches("api.example.com/v1/*", "https://api.example.com/v1/users"))
+    #expect(matches("*.example.com/*", "https://cdn.example.com/a.png"))
+    #expect(matches("*/login", "http://localhost:8080/login"))
+    #expect(matches("HTTPS://API.example.com/*", "https://api.example.com/x"))
+    #expect(!matches("https://api.example.com/v1/*", "https://api.example.com/v2/users"))
+    #expect(!matches("https://api.example.com/*", "http://api.example.com/x"))
+    #expect(!matches("api.example.com/v1", "https://api.example.com/v1/users"))
+    #expect(matches("*/search?q=?", "https://x.com/search?q=a"))
+    #expect(!matches("*/a.b", "https://x.com/aXb"))
+    #expect(matches("*", "https://x.com", method: "POST", as: "post"))
+    #expect(!matches("*", "https://x.com", method: "POST", as: "GET"))
+    #expect(!NetworkRule(isEnabled: false, pattern: "*", action: .block).matches(method: "GET", url: "https://x.com"))
+}
+
+@MainActor
+@Test func aRequestCanBeSentAgainAsItWasOrChanged() async throws {
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let model = NetworkViewModel(runner: MockShellRunner(), locateSDK: { nil })
+    var original = HTTPFlow(id: 1, scheme: "http", host: "127.0.0.1", port: upstream.port, method: "GET", path: "/first")
+    original.requestHeaders = [HTTPHeader("Accept", "text/plain"), HTTPHeader("Content-Length", "99"), HTTPHeader("Host", "ignored")]
+    let same = await model.repeatRequest(original)
+    #expect(same.state == .complete)
+    #expect(same.status == 200)
+    #expect(same.client.app == "Deckhand (repeat)")
+    #expect(String(decoding: same.responseBody, as: UTF8.self).contains(#""path":"/first""#))
+    #expect(same.id != original.id)
+
+    let changed = await model.repeatRequest(original, method: "post", url: "http://127.0.0.1:\(upstream.port)/second?x=1",
+                                            headers: [HTTPHeader("X-Edit", "1")], body: Data("abc".utf8))
+    #expect(changed.method == "POST")
+    #expect(changed.path == "/second?x=1")
+    #expect(changed.requestHeaders == [HTTPHeader("X-Edit", "1")])
+    #expect(String(decoding: changed.responseBody, as: UTF8.self) == #"{"path":"/second?x=1","method":"POST","received":3}"#)
+    #expect(upstream.requestCount == 2)
+
+    let broken = await model.repeatRequest(original, url: "not an address")
+    #expect(broken.state == .failed)
+    let refused = await model.repeatRequest(original, url: "http://127.0.0.1:1/")
+    #expect(refused.state == .failed)
+    #expect(refused.error?.isEmpty == false)
+}
+
+@MainActor
+@Test func rulesAreKeptBetweenLaunches() {
+    let suite = "deckhand-rules-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let first = NetworkViewModel(runner: MockShellRunner(), defaults: defaults, locateSDK: { nil })
+    let rule = NetworkRule(name: "slow login", method: "POST", pattern: "*/login", action: .respond(MockResponse(status: 500, body: Data("x".utf8))))
+    first.addRule(rule)
+    first.addRule(NetworkRule(pattern: "*/b", action: .delay(milliseconds: 50)))
+    var edited = rule
+    edited.isEnabled = false
+    first.updateRule(edited)
+    let second = NetworkViewModel(runner: MockShellRunner(), defaults: defaults, locateSDK: { nil })
+    #expect(second.rules.map(\.pattern) == ["*/login", "*/b"])
+    #expect(second.rules[0].isEnabled == false)
+    #expect(second.ruleSet.rules == second.rules)
+    second.removeRule(id: rule.id)
+    #expect(second.rules.count == 1)
+    second.removeAllRules()
+    #expect(NetworkViewModel(runner: MockShellRunner(), defaults: defaults, locateSDK: { nil }).rules.isEmpty)
+}
