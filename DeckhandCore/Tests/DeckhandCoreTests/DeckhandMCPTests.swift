@@ -44,7 +44,7 @@ private struct Harness {
         let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
                                           locateSDK: sdk)
         mcp = DeckhandMCP(devices: devices, tools: tools, network: network, camera: camera, apkLibrary: library,
-                          inspector: InspectorService(), runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
+                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
         server = mcp.makeServer(version: "test")
         await devices.refresh()
     }
@@ -147,7 +147,9 @@ struct DeckhandMCPTests {
     @Test("view_tree lists the real views of an Android app with their classes")
     func viewTree() async throws {
         let harness = await Harness()
-        harness.runner.responses["\(adb) -s \(serial) shell dumpsys activity top"] = .success("""
+        harness.runner.responses["\(adb) -s \(serial) shell dumpsys activity activities | grep -m3 -E 'topResumedActivity|ResumedActivity'"] = .success(
+            "  topResumedActivity=ActivityRecord{1 u0 app.example/.Main t1}")
+        harness.runner.responses["\(adb) -s \(serial) shell dumpsys activity app.example"] = .success("""
             TASK 1:app.example id=1 userId=0
               ACTIVITY app.example/.Main 1 pid=2
                 mResumed=true

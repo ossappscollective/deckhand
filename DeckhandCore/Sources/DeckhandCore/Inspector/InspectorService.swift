@@ -2,29 +2,29 @@ import Darwin
 import Foundation
 import Observation
 
-/// What is armed in which simulator, so that quitting can put the simulators back.
+/// What is armed where, so that quitting can put the simulators and devices back.
 final class ArmedInspector: @unchecked Sendable {
     static let shared = ArmedInspector()
 
     private let lock = NSLock()
-    private var entries: [String: (dylib: String, injection: SimulatorInjection)] = [:]
+    private var cleanups: [String: @Sendable () -> Void] = [:]
 
-    func set(_ udid: String, _ dylib: String, _ injection: SimulatorInjection) { lock.withLock { entries[udid] = (dylib, injection) } }
-    func clear(_ udid: String) { lock.withLock { entries[udid] = nil } }
+    func set(_ id: String, cleanup: @escaping @Sendable () -> Void) { lock.withLock { cleanups[id] = cleanup } }
+    func clear(_ id: String) { lock.withLock { cleanups[id] = nil } }
 
     func disarmAll() {
         unlink(InspectorServer.defaultPath)
-        let all = lock.withLock { entries }
-        for (udid, entry) in all {
-            try? entry.injection.disarm(entry.dylib, on: udid)
-            try? entry.injection.setEnvironment(InspectorService.socketVariable, to: nil, on: udid)
-            clear(udid)
+        let all = lock.withLock { cleanups }
+        for (id, cleanup) in all {
+            cleanup()
+            clear(id)
         }
     }
 }
 
-/// The view inspector of iOS simulators: a library loaded into the apps of a simulator, which tells Deckhand about their views
-/// and changes them. It sees what accessibility cannot: every view with its class, and its properties.
+/// The view inspector: a library inside the apps of an iOS simulator (loaded when they start), or inside a debuggable Android app
+/// (attached while it runs), which tells Deckhand about their views and changes them. It sees what accessibility and the
+/// device's dumps cannot: every view with its class and text, and its properties.
 @MainActor
 @Observable
 public final class InspectorService {
@@ -38,31 +38,47 @@ public final class InspectorService {
 
     private let server: InspectorServer
     private let dylib: InspectorDylib
+    private let android: AndroidInspector
     private let injection: SimulatorInjection
     private let runner: any ShellRunner
+    private var armedDevices: [String: Device] = [:]
+    private let socketDirectory: String
 
     public init(server: InspectorServer = InspectorServer(), dylib: InspectorDylib = InspectorDylib(),
-                injection: SimulatorInjection = SimulatorInjection(), runner: any ShellRunner = ProcessShellRunner()) {
+                android: AndroidInspector = AndroidInspector(locateSDK: { nil }),
+                injection: SimulatorInjection = SimulatorInjection(), runner: any ShellRunner = ProcessShellRunner(),
+                socketDirectory: String = "/tmp") {
+        self.socketDirectory = socketDirectory
         self.server = server
         self.dylib = dylib
+        self.android = android
         self.injection = injection
         self.runner = runner
         server.onChange = { [weak self] in Task { @MainActor in self?.refreshApps() } }
     }
 
-    /// Whether this build of Deckhand has the library to load.
-    public var isAvailable: Bool { dylib.isAvailable }
+    /// Whether this build of Deckhand has the inspector for this kind of device.
+    public func isAvailable(for device: Device) -> Bool { device.platform == .ios ? dylib.isAvailable : android.isAvailable }
 
     public func isArmed(_ device: Device) -> Bool { armed.contains(device.id) }
 
-    /// The app in front of a simulator that has the library, if any.
+    /// The app in front of a device that has the inspector, if any.
     public func app(on device: Device) -> InspectorApp? { apps[device.id]?.first }
+
+    /// Where Deckhand listens for the apps of an Android device: `adb reverse` joins the device's abstract socket to it.
+    func androidSocketPath(for device: Device) -> String {
+        let name = String(device.id.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" })
+        return "\(socketDirectory)/deckhand-inspector-\(getuid())-\(name).sock"
+    }
 
     // MARK: Arming
 
-    /// Makes the apps that start in this simulator from now on load the library. Apps that are open must start again.
+    /// iOS simulator: makes the apps that start there from now on load the library, which an app that is open must start again
+    /// to have. Android: starts listening for the apps of the device; one is given the inspector with `attachAndroid`.
     public func enable(_ device: Device) async {
-        guard device.platform == .ios, !device.isPhysical, device.state == .running, !armed.contains(device.id) else { return }
+        guard device.state == .running, !armed.contains(device.id) else { return }
+        if device.platform == .android { return enableAndroid(device) }
+        guard !device.isPhysical else { return }
         do {
             let library = try dylib.install()
             try server.start()
@@ -73,7 +89,11 @@ public final class InspectorService {
                 try injection.setEnvironment(Self.socketVariable, to: path, on: udid)
             }.value
             armed.insert(udid)
-            ArmedInspector.shared.set(udid, library, injection)
+            armedDevices[udid] = device
+            ArmedInspector.shared.set(udid) { [injection] in
+                try? injection.disarm(library, on: udid)
+                try? injection.setEnvironment(Self.socketVariable, to: nil, on: udid)
+            }
             error = nil
             refreshApps()
         } catch {
@@ -81,19 +101,61 @@ public final class InspectorService {
         }
     }
 
-    /// Takes the library out of the simulator again. Apps that have it keep it until they quit.
+    private func enableAndroid(_ device: Device) {
+        let path = androidSocketPath(for: device)
+        do {
+            try server.listen(path: path, deviceId: device.id)
+            armed.insert(device.id)
+            armedDevices[device.id] = device
+            let adb = android.adbPath
+            let serial = device.serial
+            ArmedInspector.shared.set(device.id) {
+                unlink(path)
+                if let adb, let serial { AndroidInspector.removeReverseNow(adb: adb, serial: serial) }
+            }
+            error = nil
+        } catch {
+            self.error = ErrorMessage.friendly(error)
+        }
+    }
+
+    /// Takes the inspector out of the simulator again, or stops listening for the device. Apps that have it keep it until they
+    /// quit.
     public func disable(_ deviceId: String) async {
         guard armed.contains(deviceId) else { return }
-        if let library = try? dylib.install() {
+        let device = armedDevices[deviceId]
+        if device?.platform == .android {
+            server.stopListening(deviceId: deviceId)
+            if let device {
+                await android.detach(from: device)
+                unlink(androidSocketPath(for: device))
+            }
+        } else if let library = try? dylib.install() {
             try? await Task.detached { [injection] in
                 try injection.disarm(library, on: deviceId)
                 try injection.setEnvironment(Self.socketVariable, to: nil, on: deviceId)
             }.value
         }
         armed.remove(deviceId)
+        armedDevices[deviceId] = nil
         ArmedInspector.shared.clear(deviceId)
-        if armed.isEmpty { server.stop() }
+        // the socket for simulators is for them only
+        if !armedDevices.values.contains(where: { $0.platform == .ios }) { server.stopListening(path: server.path) }
         refreshApps()
+    }
+
+    /// Gives a debuggable Android app the inspector, and waits for it to connect.
+    public func attachAndroid(_ device: Device, package: String) async throws {
+        await enable(device)
+        guard armed.contains(device.id) else { throw InspectorError.app(error ?? "Could not start listening for \(device.name)") }
+        if apps[device.id]?.contains(where: { $0.bundleId == package }) == true { return }
+        try await android.attach(package: package, on: device, socketPath: androidSocketPath(for: device))
+        for _ in 0..<40 {
+            refreshApps()
+            if apps[device.id]?.contains(where: { $0.bundleId == package }) == true { return }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        throw AndroidInspectorError.failed("\(package) did not start the inspector. Its log (adb logcat -s DeckhandInspector) says why.")
     }
 
     /// For quitting: removes the library from every simulator without waiting on a run loop.

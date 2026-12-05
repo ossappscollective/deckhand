@@ -101,34 +101,28 @@ struct ViewsPanelView: View {
         .padding(.vertical, 5)
     }
 
-    /// An iOS simulator shows accessibility elements until its app has the inspector library, which an app only loads when it
-    /// starts: this offers to start it again.
+    /// What a device shows without the inspector inside its app, and how to get it: an iOS app loads it when it starts, and a
+    /// debuggable Android app is given it while it runs.
     @ViewBuilder
     private var inspectorNotice: some View {
-        if device.platform == .ios, !device.isPhysical, model.tree?.source == .accessibility {
+        if let tree = model.tree, tree.roots.first?.ref == nil, device.state == .running, !(device.platform == .ios && device.isPhysical) {
             HStack(spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(.secondary)
-                if !inspector.isAvailable {
-                    Text("Accessibility elements only. This build of Deckhand has no view inspector (DeckhandInspector/build.sh makes it).")
+                if !inspector.isAvailable(for: device) {
+                    Text("This build of Deckhand has no view inspector for \(device.platform == .ios ? "simulators" : "Android") "
+                         + "(\(device.platform == .ios ? "DeckhandInspector" : "DeckhandInspectorAndroid")/build.sh makes it).")
                 } else if let message = relaunchError ?? inspector.error {
-                    Text(message).foregroundStyle(.red)
-                } else {
+                    Text(message).foregroundStyle(.red).textSelection(.enabled)
+                } else if device.platform == .ios {
                     Text("Accessibility elements only: no classes, few levels. Start the app again with the inspector for every view, and to change them.")
+                } else {
+                    Text("The device's own dump: no text, and nothing can be changed. A debuggable app can be given the inspector for its text, its properties and to change them.")
                 }
                 Spacer(minLength: 4)
-                if inspector.isAvailable, inspector.isArmed(device) {
-                    Button(relaunching ? "Starting…" : "Relaunch \(model.tree?.app ?? "App")") {
-                        relaunching = true
-                        relaunchError = nil
-                        Task {
-                            do { try await inspector.relaunchForeground(of: model.tree, on: device) } catch {
-                                relaunchError = ErrorMessage.friendly(error)
-                            }
-                            relaunching = false
-                        }
-                    }
-                    .controlSize(.small)
-                    .disabled(relaunching)
+                if inspector.isAvailable(for: device), inspector.isArmed(device), tree.app != nil || tree.processId != nil {
+                    Button(buttonTitle(for: tree)) { startInspector(tree) }
+                        .controlSize(.small)
+                        .disabled(relaunching)
                 }
             }
             .font(.system(size: 11))
@@ -136,6 +130,28 @@ struct ViewsPanelView: View {
             .padding(.vertical, 5)
             .background(.blue.opacity(0.10))
             Divider()
+        }
+    }
+
+    private func buttonTitle(for tree: ViewTree) -> String {
+        if relaunching { return device.platform == .ios ? "Starting…" : "Attaching…" }
+        return device.platform == .ios ? "Relaunch \(tree.app ?? "App")" : "Attach to \(tree.app ?? "App")"
+    }
+
+    private func startInspector(_ tree: ViewTree) {
+        relaunching = true
+        relaunchError = nil
+        Task {
+            do {
+                if device.platform == .ios {
+                    try await inspector.relaunchForeground(of: tree, on: device)
+                } else if let package = tree.app {
+                    try await inspector.attachAndroid(device, package: package)
+                }
+            } catch {
+                relaunchError = ErrorMessage.friendly(error)
+            }
+            relaunching = false
         }
     }
 

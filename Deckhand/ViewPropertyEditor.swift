@@ -25,6 +25,11 @@ struct ViewPropertyEditor: View {
                     Button(hidden.value.bool == true ? "Show" : "Hide") {
                         Task { await model.setProperty("hidden", to: .bool(hidden.value.bool != true)) }
                     }
+                } else if let visibility = model.properties.first(where: { $0.key == "visibility" }) {
+                    // Android: a view is visible, invisible (it keeps its room) or gone
+                    Button(visibility.value.string == "visible" ? "Hide" : "Show") {
+                        Task { await model.setProperty("visibility", to: .string(visibility.value.string == "visible" ? "invisible" : "visible")) }
+                    }
                 }
                 Button("Reset View") { Task { await model.reset(all: false) } }
                     .disabled(!model.properties.contains(where: \.edited))
@@ -72,6 +77,11 @@ private struct PropertyRow: View {
             ColorControl(hex: property.value.string, commit: commit)
         case .rect:
             RectControl(values: (property.value.array ?? []).map { $0.double ?? 0 }, commit: commit)
+        case .choice:
+            Picker("", selection: Binding(get: { property.value.string ?? "" }, set: { commit(.string($0)) })) {
+                ForEach(property.options, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden().controlSize(.small).fixedSize()
         }
     }
 }

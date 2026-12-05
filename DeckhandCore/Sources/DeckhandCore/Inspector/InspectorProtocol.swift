@@ -2,7 +2,7 @@ import Foundation
 
 /// A property of a view that can be read, and for most of them changed.
 public struct ViewProperty: Equatable, Identifiable, Sendable {
-    public enum Kind: String, Sendable { case bool, number, color, string, rect, info }
+    public enum Kind: String, Sendable { case bool, number, color, string, rect, info, choice }
 
     public let key: String
     public let title: String
@@ -16,11 +16,14 @@ public struct ViewProperty: Equatable, Identifiable, Sendable {
     public let minimum: Double?
     public let maximum: Double?
     public let step: Double?
+    /// What a `choice` can be.
+    public let options: [String]
 
     public var id: String { key }
 
     public init(key: String, title: String, group: String, kind: Kind, value: JSONValue, readOnly: Bool = false,
-                edited: Bool = false, minimum: Double? = nil, maximum: Double? = nil, step: Double? = nil) {
+                edited: Bool = false, minimum: Double? = nil, maximum: Double? = nil, step: Double? = nil,
+                options: [String] = []) {
         self.key = key
         self.title = title
         self.group = group
@@ -31,6 +34,7 @@ public struct ViewProperty: Equatable, Identifiable, Sendable {
         self.minimum = minimum
         self.maximum = maximum
         self.step = step
+        self.options = options
     }
 
     /// The properties of an answer: `{"props": [...]}`.
@@ -41,7 +45,8 @@ public struct ViewProperty: Equatable, Identifiable, Sendable {
             return ViewProperty(key: key, title: title, group: entry["group"]?.string ?? "", kind: kind,
                                 value: entry["value"] ?? .null, readOnly: entry["readonly"]?.bool ?? false,
                                 edited: entry["edited"]?.bool ?? false, minimum: entry["min"]?.double,
-                                maximum: entry["max"]?.double, step: entry["step"]?.double)
+                                maximum: entry["max"]?.double, step: entry["step"]?.double,
+                                options: (entry["options"]?.array ?? []).compactMap(\.string))
         }
     }
 }
@@ -65,12 +70,14 @@ enum InspectorTreeParser {
         func build(_ node: JSONValue, id: String, parentShown: Bool) -> ViewNode? {
             guard let frame = node["frame"]?.array, frame.count == 4, let className = node["class"]?.string,
                   let x = frame[0].double, let y = frame[1].double, let w = frame[2].double, let h = frame[3].double else { return nil }
-            let hidden = node["hidden"]?.bool ?? false
+            // an Android view says visible, invisible or gone; an iOS one is hidden or not
+            let named = node["visibility"]?.string.flatMap(ViewNode.Visibility.init(rawValue:))
+            let hidden = named.map { $0 != .visible } ?? (node["hidden"]?.bool ?? false)
             let transparent = (node["alpha"]?.double ?? 1) < 0.01
             let traits = (node["traits"]?.array ?? []).compactMap(\.string)
             var result = ViewNode(id: id, className: className, identifier: node["id"]?.string, label: node["label"]?.string,
                                   x: pixels(x), y: pixels(y), width: pixels(w), height: pixels(h),
-                                  visibility: hidden || transparent ? .invisible : .visible,
+                                  visibility: named ?? (hidden || transparent ? .invisible : .visible),
                                   isShown: parentShown && !hidden && !transparent, enabled: !traits.contains("disabled"),
                                   traits: traits, ref: node["ref"]?.string, draws: node["draws"]?.bool ?? true)
             result.children = (node["children"]?.array ?? []).enumerated().compactMap {
