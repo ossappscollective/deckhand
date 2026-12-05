@@ -16,6 +16,7 @@ struct HubView: View {
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
     @State private var logs = LogViewModel(defaults: .standard) { Preferences.locateSDK() }
+    @State private var views = ViewInspectorViewModel(read: ViewsReader.read)
     @Environment(NetworkViewModel.self) private var network
     @State private var dropTargeted = false
     /// How much of the window the tools column takes, as a share: resizing the window scales both columns.
@@ -44,6 +45,7 @@ struct HubView: View {
     // The modifiers are applied in a few steps: one chain this long is more than the compiler can type-check in time.
     private func content() -> some View {
         presenting(observing(split()))
+            .environment(views)
     }
 
     private func split() -> some View {
@@ -103,6 +105,14 @@ struct HubView: View {
                 }
                 .toggleStyle(.button)
                 .help("Show the HTTP and HTTPS requests of the selected device")
+            }
+            ToolbarItem {
+                Toggle(isOn: Binding(get: { logMode != .hidden && showInspector && panelKind == .views },
+                                     set: { togglePanel(.views, on: $0) })) {
+                    Label("Views", systemImage: "square.stack.3d.up")
+                }
+                .toggleStyle(.button)
+                .help("Show the views of the app on the selected device")
             }
             ToolbarItem {
                 Toggle(isOn: Binding(get: { showInspector }, set: { value in changePanels { showInspector = value } })) {
@@ -354,6 +364,10 @@ struct HubView: View {
                                                          isFull: logMode == .full, onFocus: { workspace.focus($0) },
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                          onClose: { setLogMode(.hidden) })
+                                    } else if panelKind == .views {
+                                        ViewsPanelView(device: device, model: views, kind: kindBinding, isFull: logMode == .full,
+                                                       onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
+                                                       onClose: { setLogMode(.hidden) })
                                     } else {
                                         LogPanelView(device: device, stage: panelDevices, model: logs, kind: kindBinding,
                                                      isFull: logMode == .full, onFocus: { workspace.focus($0) },
@@ -392,6 +406,11 @@ struct HubView: View {
                 } else {
                     logs.stop()
                 }
+            }
+            .task(id: ViewsKey(deviceId: device.id, state: device.state,
+                               visible: logMode != .hidden && panelKind == .views && (showInspector || !showMirror))) {
+                // the views are read while their panel is open, and only for the device in focus
+                if logMode != .hidden, panelKind == .views, showInspector || !showMirror { views.follow(device) } else { views.stop() }
             }
             .overlay(alignment: .bottom) { toast(for: device, showsAlways: !(showInspector || !showMirror)) }
             .overlay(alignment: .topTrailing) {
@@ -599,6 +618,12 @@ struct HubView: View {
         let visible: Bool
     }
 
+    private struct ViewsKey: Hashable {
+        let deviceId: String
+        let state: DeviceState
+        let visible: Bool
+    }
+
     private var panelKind: PanelKind { PanelKind(rawValue: panelKindRaw) ?? .logs }
 
     private var kindBinding: Binding<PanelKind> {
@@ -633,6 +658,7 @@ struct HubView: View {
         case .showMirror: changePanels { showMirror.toggle() }
         case .showLogs: panel(.logs)
         case .showNetwork: panel(.network)
+        case .showViews: panel(.views)
         case .showTools: changePanels { showInspector.toggle() }
         }
     }

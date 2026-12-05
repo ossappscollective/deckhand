@@ -144,6 +144,35 @@ struct DeckhandMCPTests {
         #expect(filtered.text.contains("1 elements"))
     }
 
+    @Test("view_tree lists the real views of an Android app with their classes")
+    func viewTree() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell dumpsys activity top"] = .success("""
+            TASK 1:app.example id=1 userId=0
+              ACTIVITY app.example/.Main 1 pid=2
+                mResumed=true
+                View Hierarchy:
+                  DecorView@1[Main]
+                    android.widget.FrameLayout{1 V.E...... ......ID 0,0-1080,2400 #1020002 android:id/content}
+                      android.widget.Button{2 VFED..C.. ......ID 100,200-500,300 #7f08 app:id/login}
+                      android.widget.TextView{3 G.ED..... ......ID 0,0-10,10 #7f09 app:id/hidden}
+                Looper (main, tid 2) {1}
+            """)
+        let all = try await harness.call("view_tree", ["device": "pixel"])
+        #expect(!all.isError, "\(all.text)")
+        #expect(all.text.hasPrefix("screen 1080x2400 px, app: app.example, 4 views"))
+        #expect(all.text.contains("  FrameLayout #android:id/content [0,0 1080x2400]"))
+        #expect(all.text.contains("    Button #app:id/login [100,200 400x100] (focusable, clickable)"))
+        #expect(all.text.contains("    TextView #app:id/hidden [0,0 10x10] (gone)"))
+        let found = try await harness.call("view_tree", ["device": "pixel", "query": "login"])
+        #expect(found.text.contains("Button #app:id/login"))
+        #expect(found.text.contains("FrameLayout"))
+        #expect(!found.text.contains("hidden"))
+        let trimmed = try await harness.call("view_tree", ["device": "pixel", "hide_gone": true, "max_depth": 1])
+        #expect(!trimmed.text.contains("Button"))
+        #expect(!trimmed.text.contains("hidden"))
+    }
+
     @Test("an empty tree says why, and what to do")
     func emptyTree() {
         let text = DeckhandMCP.format(ScreenTree(size: ScreenSize(width: 100, height: 200), app: nil, elements: []),

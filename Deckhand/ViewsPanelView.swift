@@ -1,0 +1,338 @@
+import AppKit
+import DeckhandCore
+import SwiftUI
+
+/// What reads the views of a device: one for the whole app.
+enum ViewsReader {
+    static let screen = DeviceScreen(locateSDK: { Preferences.locateSDK() })
+    static func read(_ device: Device) async throws -> ViewTree { try await screen.viewTree(device) }
+}
+
+/// The views of the app in front of a device, as a tree: pick one in the list or on the picture to see where it is and what
+/// it is.
+struct ViewsPanelView: View {
+    let device: Device
+    let model: ViewInspectorViewModel
+    let kind: Binding<PanelKind>
+    let isFull: Bool
+    let onToggleFull: () -> Void
+    let onClose: () -> Void
+
+    @State private var search = ""
+    /// Views whose children are folded away. Everything starts open.
+    @State private var collapsed: Set<String> = []
+
+    private struct Row: Identifiable {
+        let node: ViewNode
+        let depth: Int
+        var id: String { node.id }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            searchBar
+            Divider()
+            content
+        }
+        .background(.background)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            PanelKindPicker(kind: kind)
+            status
+            Spacer()
+            toggle("scope", "Pick a view on the picture: a click selects it instead of touching the device", isOn: model.isPicking) {
+                model.isPicking.toggle()
+            }
+            toggle("dot.radiowaves.left.and.right", model.isLive ? "Following the screen; click to stop" : "Not following; click to follow the screen",
+                   isOn: model.isLive) { model.isLive.toggle() }
+            PanelHeaderButton(symbol: "arrow.clockwise", help: "Read the views again") { Task { await model.refresh() } }
+            Divider().frame(height: 14)
+            PanelHeaderButton(symbol: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                              help: isFull ? "Show the tools again" : "Use the whole right panel", action: onToggleFull)
+            PanelHeaderButton(symbol: "xmark", help: "Close the views", action: onClose)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    private func toggle(_ symbol: String, _ help: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        PanelHeaderButton(symbol: symbol, help: help, tint: isOn ? .accentColor : .secondary, action: action)
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if let error = model.error {
+            Text(error).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1).help(error)
+        } else if let tree = model.tree {
+            Text("\(tree.count) \(tree.source == .viewHierarchy ? "views" : "elements")" + (tree.app.map { " · \($0)" } ?? ""))
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        } else if device.state != .running {
+            Text("Start the device to see its views").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Class, id or text", text: $search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+            if !search.isEmpty {
+                Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain)
+            }
+            if model.tree?.source == .accessibility {
+                Text("accessibility tree: roles, no view classes")
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+    }
+
+    // MARK: Content
+
+    @ViewBuilder
+    private var content: some View {
+        if let tree = model.tree {
+            HStack(spacing: 0) {
+                list(of: tree)
+                Divider()
+                ViewDetail(tree: tree, node: model.selected)
+                    .frame(width: 230)
+            }
+        } else if model.isLoading {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Text(model.error ?? "No views yet").font(.system(size: 12)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func rows(of tree: ViewTree) -> [Row] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        func matches(_ node: ViewNode) -> Bool {
+            [node.className, node.identifier, node.label, node.value].contains { $0?.localizedCaseInsensitiveContains(query) == true }
+        }
+        // while searching, a view shows when it or a view inside it matches, and nothing is folded
+        func wanted(_ node: ViewNode) -> Bool { query.isEmpty || matches(node) || node.children.contains(where: wanted) }
+        var result: [Row] = []
+        func walk(_ node: ViewNode, depth: Int) {
+            guard wanted(node) else { return }
+            result.append(Row(node: node, depth: depth))
+            guard query.isEmpty ? !collapsed.contains(node.id) : true else { return }
+            for child in node.children { walk(child, depth: depth + 1) }
+        }
+        for root in tree.roots { walk(root, depth: 0) }
+        return result
+    }
+
+    private func list(of tree: ViewTree) -> some View {
+        let rows = rows(of: tree)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        ViewRow(node: row.node, depth: row.depth, isSelected: row.id == model.selectedId,
+                                isHovered: row.id == model.hoveredId, isFolded: collapsed.contains(row.id),
+                                canFold: search.isEmpty && !row.node.children.isEmpty,
+                                onFold: { if !collapsed.insert(row.id).inserted { collapsed.remove(row.id) } },
+                                onSelect: { model.selectedId = row.id },
+                                onHover: { inside in
+                                    if inside { model.hoveredId = row.id } else if model.hoveredId == row.id { model.hoveredId = nil }
+                                })
+                            .id(row.id)
+                    }
+                }
+            }
+            .onChange(of: model.selectedId) { _, id in
+                guard let id else { return }
+                // a view picked on the picture may be inside a folded one
+                let folded = tree.path(to: id).dropLast().map(\.id).filter(collapsed.contains)
+                if !folded.isEmpty { collapsed.subtract(folded) }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+    }
+}
+
+private struct ViewRow: View {
+    let node: ViewNode
+    let depth: Int
+    let isSelected: Bool
+    let isHovered: Bool
+    let isFolded: Bool
+    let canFold: Bool
+    let onFold: () -> Void
+    let onSelect: () -> Void
+    let onHover: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Color.clear.frame(width: CGFloat(depth) * 12, height: 1)
+            Button(action: onFold) {
+                Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12, height: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(canFold ? 1 : 0)
+            .disabled(!canFold)
+            Text(node.shortName)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(node.isShown ? Color.primary : Color.secondary)
+                .strikethrough(node.visibility == .gone, color: .secondary)
+            if let label = node.label {
+                Text("“\(label)”").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let identifier = node.identifier {
+                Text(identifier.split(separator: "/").last.map(String.init) ?? identifier)
+                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if node.visibility != .visible {
+                Image(systemName: node.visibility == .gone ? "eye.slash" : "eye.slash.fill")
+                    .font(.system(size: 9)).foregroundStyle(.secondary)
+                    .help(node.visibility == .gone ? "Gone: takes no room" : "Invisible: takes room, draws nothing")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .background(isSelected ? Color.accentColor.opacity(0.25) : (isHovered ? Color.primary.opacity(0.07) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover(perform: onHover)
+    }
+}
+
+/// What is known about the selected view.
+private struct ViewDetail: View {
+    let tree: ViewTree
+    let node: ViewNode?
+
+    var body: some View {
+        ScrollView {
+            if let node {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(node.shortName).font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    field("Class", node.className)
+                    field("Id", node.identifier)
+                    field("Text", node.label)
+                    field("Value", node.value)
+                    field("Frame", "\(node.x), \(node.y)  ·  \(node.width) × \(node.height) px")
+                    field("State", state(of: node))
+                    field("Path", tree.path(to: node.id).map(\.shortName).joined(separator: " › "))
+                    Menu("Copy") {
+                        Button("Class") { copy(node.className) }
+                        if let identifier = node.identifier { Button("Id") { copy(identifier) } }
+                        Button("Frame") { copy("\(node.x), \(node.y), \(node.width), \(node.height)") }
+                        Button("Path") { copy(tree.path(to: node.id).map(\.shortName).joined(separator: " › ")) }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text("Select a view in the list, or turn on picking and click the picture.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).padding(10)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func field(_ title: String, _ value: String?) -> some View {
+        if let value, !value.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.tertiary).textCase(.uppercase)
+                Text(value).font(.system(size: 11)).textSelection(.enabled)
+            }
+        }
+    }
+
+    private func state(of node: ViewNode) -> String {
+        var parts: [String] = []
+        switch node.visibility {
+        case .visible: parts.append(node.isShown ? "shown" : "inside a view that is not shown")
+        case .invisible: parts.append("invisible")
+        case .gone: parts.append("gone")
+        }
+        if !node.enabled { parts.append("disabled") }
+        parts += node.traits
+        return parts.joined(separator: ", ")
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// Draws the picked and the hovered view over the picture of their device, and while picking takes the clicks.
+struct ViewHighlightOverlay: View {
+    let device: Device
+    let controller: MirrorController
+    @Environment(ViewInspectorViewModel.self) private var views
+
+    var body: some View {
+        if views.device?.id == device.id, let tree = views.tree, let picture = controller.displaySize,
+           picture.width > 0, picture.height > 0, tree.size.width > 0, tree.size.height > 0 {
+            GeometryReader { geometry in
+                let fit = Self.fit(picture, in: geometry.size)
+                let scale = CGSize(width: fit.width / CGFloat(tree.size.width), height: fit.height / CGFloat(tree.size.height))
+                ZStack(alignment: .topLeading) {
+                    if let hovered = views.hovered, hovered.id != views.selectedId {
+                        box(hovered, fit: fit, scale: scale, strong: false)
+                    }
+                    if let selected = views.selected { box(selected, fit: fit, scale: scale, strong: true) }
+                    if views.isPicking { picker(fit: fit, scale: scale) }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            }
+            .allowsHitTesting(views.isPicking)
+        }
+    }
+
+    private func box(_ node: ViewNode, fit: CGRect, scale: CGSize, strong: Bool) -> some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(strong ? 0.22 : 0.12))
+            .overlay(Rectangle().strokeBorder(Color.accentColor.opacity(strong ? 1 : 0.6), lineWidth: strong ? 2 : 1))
+            .frame(width: max(CGFloat(node.width) * scale.width, 2), height: max(CGFloat(node.height) * scale.height, 2))
+            .offset(x: fit.minX + CGFloat(node.x) * scale.width, y: fit.minY + CGFloat(node.y) * scale.height)
+            .allowsHitTesting(false)
+    }
+
+    private func picker(fit: CGRect, scale: CGSize) -> some View {
+        func pixel(_ point: CGPoint) -> (x: Int, y: Int) {
+            (Int(((point.x - fit.minX) / scale.width).rounded(.down)), Int(((point.y - fit.minY) / scale.height).rounded(.down)))
+        }
+        return Color.clear
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point): let p = pixel(point); views.hover(atX: p.x, y: p.y)
+                case .ended: views.hoveredId = nil
+                }
+            }
+            .gesture(SpatialTapGesture().onEnded { value in
+                let p = pixel(value.location)
+                views.select(atX: p.x, y: p.y)
+            })
+    }
+
+    /// The picture, shrunk to fit and centred, as the mirror lays it out.
+    static func fit(_ picture: CGSize, in area: CGSize) -> CGRect {
+        let scale = min(area.width / picture.width, area.height / picture.height)
+        let size = CGSize(width: picture.width * scale, height: picture.height * scale)
+        return CGRect(x: (area.width - size.width) / 2, y: (area.height - size.height) / 2, width: size.width, height: size.height)
+    }
+}

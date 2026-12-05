@@ -30,6 +30,26 @@ extension DeckhandMCP {
                                          interactiveOnly: try arguments.bool("interactive_only", default: false),
                                          limit: min(max(try arguments.optionalInt("limit") ?? 200, 1), 1000)))
             },
+            MCPTool(name: "view_tree",
+                    description: "The views of the app in front as a tree, indented by depth: each view's class, identifier, text or label "
+                        + "where known, position and size in the pixels of the screenshot, and its state (gone, invisible, clickable, "
+                        + "focused…). On Android these are the real views with their classes (androidx.compose.ui.platform.ComposeView, "
+                        + "RecyclerView…), more than ui_tree shows; Compose and custom-drawn content appear as one view. On an iOS "
+                        + "simulator it is the accessibility tree (roles, no classes), and needs Baguette. Use it to learn how a "
+                        + "screen is built or why a view is not showing.",
+                    properties: ["device": Schema.device,
+                                 "query": Schema.string("Only views whose class, identifier or text contains this, with the views around them."),
+                                 "max_depth": Schema.integer("Cut the tree at this depth (the window is 0)."),
+                                 "hide_gone": Schema.boolean("Leave out views that are gone or invisible, and what is inside them."),
+                                 "limit": Schema.integer("Most views to list. Default 300.")],
+                    readOnly: true) { arguments in
+                let device = try await device(arguments)
+                let tree = try await screen.viewTree(device)
+                return .text(Self.outline(tree, query: try arguments.optionalString("query"),
+                                          maxDepth: try arguments.optionalInt("max_depth"),
+                                          hideGone: try arguments.bool("hide_gone", default: false),
+                                          limit: min(max(try arguments.optionalInt("limit") ?? 300, 1), 3000)))
+            },
             MCPTool(name: "tap",
                     description: "Taps the screen at a point, or presses and holds there with hold_ms. Prefer tap_element when you know the "
                         + "label: it needs no coordinates.",
@@ -140,6 +160,43 @@ extension DeckhandMCP {
         let exact = all.filter { element in fields(element).contains { $0.caseInsensitiveCompare(label) == .orderedSame } }
         if !exact.isEmpty { return exact }
         return all.filter { element in fields(element).contains { $0.localizedCaseInsensitiveContains(label) } }
+    }
+
+    static func outline(_ tree: ViewTree, query: String?, maxDepth: Int?, hideGone: Bool, limit: Int) -> String {
+        func matches(_ node: ViewNode, _ query: String) -> Bool {
+            [node.className, node.identifier, node.label, node.value].contains { $0?.localizedCaseInsensitiveContains(query) == true }
+        }
+        // with a query, a view is listed when it matches or has a view that does
+        func wanted(_ node: ViewNode) -> Bool {
+            guard let query, !query.isEmpty else { return true }
+            return matches(node, query) || node.children.contains(where: wanted)
+        }
+        var lines: [String] = []
+        var total = 0
+        func walk(_ node: ViewNode, depth: Int) {
+            guard wanted(node), !(hideGone && node.visibility != .visible), maxDepth.map({ depth <= $0 }) ?? true else { return }
+            total += 1
+            if lines.count < limit {
+                var line = String(repeating: "  ", count: depth) + node.shortName
+                if let label = node.label { line += " “\(label.prefix(60))”" }
+                if let value = node.value, value != node.label { line += " value “\(value.prefix(40))”" }
+                if let identifier = node.identifier { line += " #\(identifier)" }
+                line += " [\(node.x),\(node.y) \(node.width)x\(node.height)]"
+                var flags = node.traits
+                if node.visibility != .visible { flags.insert(node.visibility.rawValue, at: 0) }
+                else if !node.isShown { flags.insert("not shown", at: 0) }
+                if !node.enabled { flags.append("disabled") }
+                if !flags.isEmpty { line += " (\(flags.joined(separator: ", ")))" }
+                lines.append(line)
+            }
+            for child in node.children { walk(child, depth: depth + 1) }
+        }
+        for root in tree.roots { walk(root, depth: 0) }
+        let kind = tree.source == .viewHierarchy ? "views" : "accessibility elements"
+        var header = "screen \(tree.size.width)x\(tree.size.height) px" + (tree.app.map { ", app: \($0)" } ?? "") + ", \(total) \(kind)"
+        if tree.source == .accessibility { header += " (roles, no view classes)" }
+        if total > lines.count { header += ", first \(lines.count) listed" }
+        return clipped(([header] + lines).joined(separator: "\n"))
     }
 
     static func describe(_ element: ScreenElement) -> String {

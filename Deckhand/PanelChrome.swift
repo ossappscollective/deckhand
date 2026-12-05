@@ -4,14 +4,14 @@ import SwiftUI
 
 /// Which panel the bottom of the right column shows.
 enum PanelKind: String {
-    case logs, network
+    case logs, network, views
 }
 
 enum PanelMode: String {
     case hidden, split, full
 }
 
-/// Switches the bottom panel between the log and the network traffic.
+/// Switches the bottom panel between the log, the network traffic and the views.
 struct PanelKindPicker: View {
     @Binding var kind: PanelKind
 
@@ -19,6 +19,7 @@ struct PanelKindPicker: View {
         Picker("", selection: $kind) {
             Text("Logs").tag(PanelKind.logs)
             Text("Network").tag(PanelKind.network)
+            Text("Views").tag(PanelKind.views)
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
         .controlSize(.small)

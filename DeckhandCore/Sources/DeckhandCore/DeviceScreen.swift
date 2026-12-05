@@ -193,6 +193,41 @@ public struct DeviceScreen: Sendable {
     static let androidDumpCommand = "uiautomator dump /data/local/tmp/deckhand-ui-$$.xml 2>&1; "
         + "cat /data/local/tmp/deckhand-ui-$$.xml 2>/dev/null; rm -f /data/local/tmp/deckhand-ui-$$.xml"
 
+    /// The views of the app in front, with their classes where the device tells (an Android app; a simulator gives the
+    /// accessibility tree, which has roles and labels instead).
+    public func viewTree(_ device: Device) async throws -> ViewTree {
+        let tree: ViewTree
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            guard let sdk = locateSDK() else {
+                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            }
+            guard let serial = device.serial else {
+                throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+            }
+            let dump = try await withDeadline(.seconds(15), "dumpsys activity") {
+                try await runner.run(sdk.adbPath, ["-s", serial, "shell", "dumpsys", "activity", "top"])
+            }
+            guard let parsed = AndroidViewDumpParser.parse(dump) else {
+                throw ShellError(command: "dumpsys activity", exitCode: 1,
+                                 stderr: "No app is showing a window on \(device.name), or it is on the home screen.")
+            }
+            tree = parsed
+        case (.ios, false):
+            guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading a simulator's views") }
+            let json = try await withDeadline(.seconds(20), "baguette describe-ui") {
+                try await runner.run(baguette, ["describe-ui", "--udid", device.id])
+            }
+            guard let parsed = BaguetteTreeParser.parseTree(json) else {
+                throw ShellError(command: "baguette describe-ui", exitCode: 1, stderr: "Baguette did not describe the screen")
+            }
+            tree = parsed
+        case (.ios, true):
+            throw ShellError(command: "ui", exitCode: 1, stderr: "Apple offers no way to read the views of a real iPhone or iPad.")
+        }
+        return tree
+    }
+
     private func simulatorTree(_ device: Device) async throws -> ScreenTree {
         guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading a simulator's screen") }
         let json = try await withDeadline(.seconds(20), "baguette describe-ui") {

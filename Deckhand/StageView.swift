@@ -222,6 +222,7 @@ struct MirrorPane: View {
                 Color.black
                 MirrorView(controller: controller, isFocused: chrome?.isFocused ?? true, onActivate: { chrome?.onFocus() },
                            onMiddleClick: chrome.map { chrome in { chrome.onRemove() } })
+                ViewHighlightOverlay(device: device, controller: controller)
                 overlay
             }
             if device.platform == .android || !device.isPhysical { buttonBar }
