@@ -94,6 +94,131 @@ extension DeckhandMCP {
                 await network.clear()
                 return .text("Cleared.")
             },
+            MCPTool(name: "network_rules",
+                    description: "Lists the rules of the proxy (mock, map to a local file, block, delay) with their id, whether they are on, "
+                        + "what they match, what they do and how many requests they have used. Rules apply to the devices being captured "
+                        + "(network_start), in this order, and the first that matches wins.",
+                    readOnly: true) { _ in
+                let rules = await network.rules
+                guard !rules.isEmpty else { return .text("No rules. network_mock, network_block, network_delay and network_map_local add one.") }
+                var lines: [String] = []
+                for rule in rules {
+                    let hits = await network.hits(of: rule)
+                    lines.append("\(rule.id.uuidString.prefix(8))  \(rule.isEnabled ? "on " : "off")  \(rule.method.map { $0 + " " } ?? "")\(rule.pattern)  →  \(rule.actionSummary)  (\(hits) used)")
+                }
+                return .text(lines.joined(separator: "\n"))
+            },
+            MCPTool(name: "network_mock",
+                    description: "Adds a rule that answers matching requests with a response of your own, without asking the server: to test an "
+                        + "error, an empty list, a slow or odd answer. The pattern matches the address with * for any text "
+                        + "(https://api.example.com/v1/users/*, or */login), optionally only for one method. It applies to the devices "
+                        + "being captured (network_start); remove it with network_remove_rule.",
+                    properties: ["url_pattern": Schema.string("The address, with * for any text."),
+                                 "method": Schema.string("Only this method, e.g. POST. Default: any."),
+                                 "status": Schema.integer("The status code. Default 200."),
+                                 "body": Schema.string("The body, as text (JSON, for example)."),
+                                 "content_type": Schema.string("Default application/json."),
+                                 "headers": .object(["type": "object", "description": "More headers: {\"Name\": \"value\"}",
+                                                     "additionalProperties": ["type": "string"]]),
+                                 "name": Schema.string("A name for the rule, for the list.")],
+                    required: ["url_pattern"]) { arguments in
+                var headers = [HTTPHeader("Content-Type", try arguments.optionalString("content_type") ?? "application/json")]
+                for (name, value) in (arguments.values["headers"]?.object ?? [:]).sorted(by: { $0.key < $1.key }) {
+                    headers.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                    headers.append(HTTPHeader(name, value.string ?? value.text))
+                }
+                let status = try arguments.optionalInt("status") ?? 200
+                guard (100...599).contains(status) else { throw MCPToolError("A status is 100 to 599.") }
+                let rule = NetworkRule(name: try arguments.optionalString("name") ?? "", method: try arguments.optionalString("method"),
+                                       pattern: try arguments.string("url_pattern"),
+                                       action: .respond(MockResponse(status: status, headers: headers,
+                                                                     body: Data((try arguments.optionalString("body") ?? "").utf8))))
+                await network.addRule(rule)
+                return .text(await Self.ruleAdded(rule, network))
+            },
+            MCPTool(name: "network_block",
+                    description: "Adds a rule that fails matching requests as a dropped connection does: to test how the app copes when a "
+                        + "service is unreachable. Applies to the devices being captured.",
+                    properties: ["url_pattern": Schema.string("The address, with * for any text."),
+                                 "method": Schema.string("Only this method. Default: any."),
+                                 "name": Schema.string("A name for the rule.")], required: ["url_pattern"]) { arguments in
+                let rule = NetworkRule(name: try arguments.optionalString("name") ?? "", method: try arguments.optionalString("method"),
+                                       pattern: try arguments.string("url_pattern"), action: .block)
+                await network.addRule(rule)
+                return .text(await Self.ruleAdded(rule, network))
+            },
+            MCPTool(name: "network_delay",
+                    description: "Adds a rule that holds matching requests for a while before they go to the server, to test slow endpoints "
+                        + "and timeouts. Applies to the devices being captured.",
+                    properties: ["url_pattern": Schema.string("The address, with * for any text."),
+                                 "milliseconds": Schema.integer("How long to wait, up to 120000."),
+                                 "method": Schema.string("Only this method. Default: any.")],
+                    required: ["url_pattern", "milliseconds"]) { arguments in
+                let rule = NetworkRule(method: try arguments.optionalString("method"), pattern: try arguments.string("url_pattern"),
+                                       action: .delay(milliseconds: min(max(try arguments.int("milliseconds"), 0), 120_000)))
+                await network.addRule(rule)
+                return .text(await Self.ruleAdded(rule, network))
+            },
+            MCPTool(name: "network_map_local",
+                    description: "Adds a rule that answers matching requests with a file on this Mac (read each time, typed by its extension): "
+                        + "a captured response saved and edited, a fixture. Applies to the devices being captured.",
+                    properties: ["url_pattern": Schema.string("The address, with * for any text."),
+                                 "path": Schema.string("An absolute path on this Mac."),
+                                 "status": Schema.integer("The status code. Default 200."),
+                                 "method": Schema.string("Only this method. Default: any.")],
+                    required: ["url_pattern", "path"]) { arguments in
+                let path = try arguments.string("path")
+                guard FileManager.default.fileExists(atPath: path) else { throw MCPToolError("There is no file at \(path).") }
+                let rule = NetworkRule(method: try arguments.optionalString("method"), pattern: try arguments.string("url_pattern"),
+                                       action: .mapLocal(path: path, status: try arguments.optionalInt("status") ?? 200))
+                await network.addRule(rule)
+                return .text(await Self.ruleAdded(rule, network))
+            },
+            MCPTool(name: "network_set_rule",
+                    description: "Turns a rule on or off, by the id network_rules gives (a prefix is enough).",
+                    properties: ["id": Schema.string("The rule's id."), "enabled": Schema.boolean("true to turn it on.")],
+                    required: ["id", "enabled"]) { arguments in
+                var rule = try await rule(matching: try arguments.string("id"))
+                rule.isEnabled = try arguments.bool("enabled", default: true)
+                await network.updateRule(rule)
+                return .text("\(rule.title) is \(rule.isEnabled ? "on" : "off").")
+            },
+            MCPTool(name: "network_remove_rule",
+                    description: "Removes a rule by its id (a prefix is enough), or every rule when no id is given.",
+                    properties: ["id": Schema.string("The rule's id. Default: all of them.")]) { arguments in
+                guard let id = try arguments.optionalString("id") else {
+                    await network.removeAllRules()
+                    return .text("Removed every rule.")
+                }
+                let rule = try await rule(matching: id)
+                await network.removeRule(id: rule.id)
+                return .text("Removed \(rule.title).")
+            },
+            MCPTool(name: "network_repeat",
+                    description: "Sends a recorded request again, as it was or with changes (method, url, headers, body), from this Mac, and "
+                        + "gives the response; it is added to the list too. To try a request with a different body, a missing header, "
+                        + "or after the server was fixed.",
+                    properties: ["id": Schema.integer("The request's id from network_requests."),
+                                 "method": Schema.string("Another method."),
+                                 "url": Schema.string("Another address."),
+                                 "headers": .object(["type": "object", "description": "Replaces the request's headers: {\"Name\": \"value\"}",
+                                                     "additionalProperties": ["type": "string"]]),
+                                 "body": Schema.string("Another body, as text."),
+                                 "max_body_bytes": Schema.integer("Cut the response body at this size. Default 20000.")],
+                    required: ["id"]) { arguments in
+                let id = try arguments.int("id")
+                guard let original = await network.capturedFlow(id: id) else { throw MCPToolError("No request has the id \(id).") }
+                let headers = arguments.values["headers"]?.object.map { object in
+                    object.sorted { $0.key < $1.key }.map { HTTPHeader($0.key, $0.value.string ?? $0.value.text) }
+                }
+                let flow = await network.repeatRequest(original, method: try arguments.optionalString("method"),
+                                                       url: try arguments.optionalString("url"), headers: headers,
+                                                       body: try arguments.optionalString("body").map { Data($0.utf8) })
+                let limit = min(max(try arguments.optionalInt("max_body_bytes") ?? 20_000, 500), 500_000)
+                return flow.state == .failed
+                    ? .failure("The request failed: \(flow.error ?? "no answer")")
+                    : .text(Self.clipped(Self.detail(flow, bodies: true, limit: limit), limit: 600_000))
+            },
             MCPTool(name: "network_conditions",
                     description: "Slows a device's network down or cuts it, to test slow connections and offline behaviour. Presets: "
                         + NetworkConditions.presets.map(\.name).joined(separator: ", ")
@@ -128,12 +253,28 @@ extension DeckhandMCP {
         ]
     }
 
+    @MainActor
+    func rule(matching id: String) throws -> NetworkRule {
+        let found = network.rules.filter { $0.id.uuidString.lowercased().hasPrefix(id.lowercased()) }
+        guard found.count == 1 else {
+            throw MCPToolError(found.isEmpty ? "No rule has the id “\(id)”. network_rules lists them." : "“\(id)” matches several rules: use more of the id.")
+        }
+        return found[0]
+    }
+
+    @MainActor
+    static func ruleAdded(_ rule: NetworkRule, _ network: NetworkViewModel) -> String {
+        "Rule \(rule.id.uuidString.prefix(8)): \(rule.title)  →  \(rule.actionSummary)."
+            + (network.isRunning ? "" : " It applies once a device is being captured (network_start).")
+    }
+
     static func line(_ flow: HTTPFlow) -> String {
         var parts = ["#\(flow.id)", flow.method, flow.statusText, flow.urlString]
         if let duration = flow.duration { parts.append("\(Int(duration * 1000))ms") }
         if flow.responseBodySize > 0 { parts.append(ByteCountFormatter.string(fromByteCount: Int64(flow.responseBodySize), countStyle: .file)) }
         if !flow.kind.isEmpty { parts.append(flow.kind) }
         parts.append(flow.appName)
+        if let rule = flow.ruleName { parts.append("rule: \(rule)") }
         if let error = flow.error { parts.append("error: \(error)") }
         return parts.joined(separator: "  ")
     }

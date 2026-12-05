@@ -22,6 +22,8 @@ public struct ProxyOptions: Sendable {
     /// Replaces the system trust store when checking servers (used by tests).
     public var upstreamAnchors: [SecCertificate]?
     public var maxConnections = 400
+    /// What to answer, block or delay: asked about every request of an inspected client.
+    public var rules: NetworkRuleSet?
 
     public init() {}
 
@@ -498,6 +500,22 @@ private final class ProxySession {
         }
         if delays.latency > 0 { Thread.sleep(forTimeInterval: delays.latency) }
 
+        // the rules of the person using Deckhand, for the clients that are inspected
+        if inspected, let rule = options.rules?.match(method: request.method, url: flow.urlString) {
+            flow.ruleName = rule.title
+            switch rule.action {
+            case .delay(let milliseconds): Thread.sleep(forTimeInterval: Double(milliseconds) / 1000)
+            case .block:
+                drainBody(of: request, from: reader, into: &flow)
+                fail(&flow, "Blocked by the rule “\(rule.title)”", client: channel, respondWith: nil)
+                return false
+            case .respond(let response):
+                return answer(&flow, with: response, request: request, reader: reader, client: channel)
+            case .mapLocal(let path, let status):
+                return answer(&flow, with: rule.localResponse(path: path, status: status), request: request, reader: reader, client: channel)
+            }
+        }
+
         // forward in origin form, minus the headers that only concern the proxy
         request.target = path
         request.headers.removeAll { ["proxy-connection", "proxy-authorization"].contains($0.name.lowercased()) }
@@ -585,6 +603,37 @@ private final class ProxySession {
             fail(&flow, "\(error)", client: channel, respondWith: responseStarted ? nil : 502)
             return false
         }
+    }
+
+    /// Reads the body of a request that is not going to a server, so the connection stays in step and the flow has it.
+    private func drainBody(of request: HTTPRequestHead, from reader: ByteReader, into flow: inout HTTPFlow) {
+        let capture = BodyCapture(limit: options.bodyLimit)
+        try? BodyRelay.relay(HTTPProtocol.framing(forRequest: request), from: reader, to: nil, capture: capture)
+        flow.requestBody = capture.data
+        flow.requestBodySize = capture.total
+    }
+
+    /// Answers a request with a response of a rule. Whether the connection may carry another request.
+    private func answer(_ flow: inout HTTPFlow, with response: MockResponse, request: HTTPRequestHead, reader: ByteReader,
+                        client channel: any ByteChannel) -> Bool {
+        drainBody(of: request, from: reader, into: &flow)
+        flow.requestSentAt = Date()
+        flow.status = response.status
+        flow.reason = MockResponse.reason(response.status)
+        flow.responseHeaders = response.headers + [HTTPHeader("X-Deckhand-Rule", "mocked")]
+        flow.responseBody = response.body
+        flow.responseBodySize = response.body.count
+        flow.firstByteAt = Date()
+        do {
+            try channel.write(response.bytes(forMethod: request.method))
+        } catch {
+            fail(&flow, "\(error)", client: channel, respondWith: nil)
+            return false
+        }
+        flow.state = .complete
+        flow.finishedAt = Date()
+        publish(flow)
+        return HTTPProtocol.keepsAlive(version: request.version, headers: request.headers)
     }
 
     private func fail(_ flow: inout HTTPFlow, _ message: String, client channel: any ByteChannel, respondWith status: Int?) {

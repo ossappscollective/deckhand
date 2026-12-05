@@ -26,6 +26,11 @@ public final class NetworkViewModel {
     public private(set) var conditions = NetworkConditions.online
     public var selectedFlowId: Int?
     public var isPaused = false
+    /// What the proxy answers, blocks or slows down for the devices it inspects, in the order they are tried.
+    public private(set) var rules: [NetworkRule] = []
+    @ObservationIgnored let ruleSet = NetworkRuleSet()
+    private static let rulesKey = "networkRules"
+    @ObservationIgnored private var replayCounter = 1_000_000_000
 
     /// Each device keeps its own filter, like the log's.
     public var filter = HTTPFilter() {
@@ -106,6 +111,10 @@ public final class NetworkViewModel {
            let saved = try? JSONDecoder().decode([String: HTTPFilter].self, from: data) {
             savedFilters = saved
         }
+        if let data = defaults?.data(forKey: Self.rulesKey), let saved = try? JSONDecoder().decode([NetworkRule].self, from: data) {
+            rules = saved
+            ruleSet.rules = saved
+        }
     }
 
     public var isRunning: Bool { if case .running = state { true } else { false } }
@@ -172,6 +181,7 @@ public final class NetworkViewModel {
             options.port = port
             options.allowsNetworkClients = allowsNetworkDevices
             options.inspects = ProxyOptions.inspectsMobile
+            options.rules = ruleSet
             let server = ProxyServer(authority: authority, options: options) { [weak self] flow in
                 Task { @MainActor in self?.receive(flow) }
             }
@@ -696,5 +706,116 @@ extension NetworkViewModel {
     public func capturedFlow(id: Int) -> HTTPFlow? {
         flushPending()
         return indexById[id].map { flows[$0] }
+    }
+}
+
+// MARK: Rules and repeating a request
+
+extension NetworkViewModel {
+    public func addRule(_ rule: NetworkRule) {
+        rules.append(rule)
+        commitRules()
+    }
+
+    public func updateRule(_ rule: NetworkRule) {
+        guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
+        rules[index] = rule
+        commitRules()
+    }
+
+    public func removeRule(id: UUID) {
+        rules.removeAll { $0.id == id }
+        commitRules()
+    }
+
+    public func removeAllRules() {
+        rules = []
+        commitRules()
+    }
+
+    /// How many requests a rule has answered or changed since the app started.
+    public func hits(of rule: NetworkRule) -> Int { ruleSet.hits(of: rule.id) }
+
+    private func commitRules() {
+        ruleSet.rules = rules
+        if let defaults, let data = try? JSONEncoder().encode(rules) { defaults.set(data, forKey: Self.rulesKey) }
+    }
+
+    /// Sends a request again, as it was or with changes, and records the answer in the list. It goes from this Mac, not
+    /// through the proxy, and does not follow redirects: what is shown is the answer to this request.
+    @discardableResult
+    public func repeatRequest(_ original: HTTPFlow, method: String? = nil, url: String? = nil, headers: [HTTPHeader]? = nil,
+                              body: Data? = nil) async -> HTTPFlow {
+        let address = url ?? original.urlString
+        var flow = HTTPFlow(id: nextReplayId(), startedAt: Date(), client: replayClient(for: original), scheme: "https", host: "",
+                            port: 443, method: (method ?? original.method).uppercased(), path: "/")
+        guard let target = URL(string: address), let host = target.host else {
+            flow.state = .failed
+            flow.error = "“\(address)” is not an address"
+            receive(flow)
+            return flow
+        }
+        let scheme = target.scheme ?? "https"
+        flow.scheme = scheme
+        flow.host = host
+        flow.port = target.port ?? (scheme == "https" ? 443 : 80)
+        flow.path = (target.path.isEmpty ? "/" : target.path) + (target.query.map { "?" + $0 } ?? "")
+
+        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.httpMethod = flow.method
+        // headers about the connection and the length belong to the connection that is made now
+        let skipped: Set<String> = ["host", "content-length", "connection", "proxy-connection", "proxy-authorization", "transfer-encoding",
+                                    "accept-encoding"]
+        flow.requestHeaders = (headers ?? original.requestHeaders).filter { !skipped.contains($0.name.lowercased()) }
+        for header in flow.requestHeaders { request.addValue(header.value, forHTTPHeaderField: header.name) }
+        let sent = body ?? (original.isRequestBodyTruncated ? Data() : FlowFormatter.requestBody(of: original))
+        if !sent.isEmpty, !["GET", "HEAD"].contains(flow.method) { request.httpBody = sent }
+        flow.requestBody = request.httpBody ?? Data()
+        flow.requestBodySize = flow.requestBody.count
+
+        let configuration = URLSessionConfiguration.ephemeral
+        // not the Mac's proxy: with a simulator captured that is this one, and a repeat would go through itself
+        configuration.connectionProxyDictionary = [:]
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        flow.requestSentAt = Date()
+        do {
+            let (data, response) = try await session.data(for: request)
+            let http = response as? HTTPURLResponse
+            flow.firstByteAt = Date()
+            flow.status = http?.statusCode
+            flow.reason = http.map { MockResponse.reason($0.statusCode) }
+            flow.responseHeaders = (http?.allHeaderFields ?? [:]).compactMap { key, value in
+                (key as? String).map { HTTPHeader($0, String(describing: value)) }
+            }.sorted { $0.name < $1.name }
+            flow.responseBody = data.prefix(flow.bodyLimit).isEmpty ? Data() : Data(data.prefix(flow.bodyLimit))
+            flow.responseBodySize = data.count
+            flow.state = .complete
+        } catch {
+            flow.state = .failed
+            flow.error = error.localizedDescription
+        }
+        flow.finishedAt = Date()
+        receive(flow)
+        return flow
+    }
+
+    private func nextReplayId() -> Int {
+        replayCounter += 1
+        return replayCounter
+    }
+
+    /// A repeat belongs to the device of the request when that device is being captured: otherwise the list would not show it.
+    private func replayClient(for original: HTTPFlow) -> ClientInfo {
+        let owner = deviceId(of: original)
+        return ClientInfo(app: "Deckhand (repeat)", deviceId: owner.flatMap { captured[$0] != nil ? $0 : nil })
+    }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
