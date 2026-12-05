@@ -404,9 +404,15 @@ static void startInApp(void) {
     [thread start];
 }
 
+/// UIKit is not linked, so this is a UIKit app only where the class exists. The application object may not exist yet: some
+/// runtimes (NativeScript) run the main queue before they start UIApplicationMain, so ask again until it does.
+static void startWhenReady(int attempt) {
+    if (!cls(@"UIApplication")) return;
+    if ([(id)cls(@"UIApplication") sharedApplication]) { startInApp(); return; }
+    if (attempt > 1200) return;   // a minute: it is not an app
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ startWhenReady(attempt + 1); });
+}
+
 __attribute__((constructor)) static void load(void) {
-    // UIKit is not linked, so this is a UIKit app only where the class exists; checked once the process has settled
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (cls(@"UIApplication") && [(id)cls(@"UIApplication") sharedApplication]) startInApp();
-    });
+    dispatch_async(dispatch_get_main_queue(), ^{ startWhenReady(0); });
 }
