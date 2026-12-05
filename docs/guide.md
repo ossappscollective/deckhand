@@ -145,6 +145,15 @@ A simulator has no camera. **Camera** (simulator page) feeds a Mac webcam, a sti
 
 Limits (they come from the library): no audio, and no barcode metadata objects are synthesised, so apps that scan through `AVCaptureMetadataOutput` see the picture but detect nothing.
 
+### Views
+
+The **Views** toolbar button (⌥⌘5, or the Views tab of the bottom panel) shows how the screen of the selected device is built, as a tree that follows the screen about once a second while the panel is open.
+
+- **Android:** the real views of the app in front, from `dumpsys activity top`: class (`androidx.compose.ui.platform.ComposeView`, `RecyclerView`…), resource id, position and size in screen pixels, and state: gone or invisible (and so what is inside them), clickable, focusable, focused, selected, scrolls. Compose and custom-drawn content show as one view, and the dump has no text. Positions of views inside a scrolled `ScrollView` are approximate.
+- **iOS simulator:** the accessibility tree through Baguette (`baguette describe-ui`): roles, labels and identifiers. It is what accessibility exposes, not the view hierarchy: no view classes, and often only a few levels (SwiftUI and many UIKit containers are left out). A real iPhone cannot be read.
+- **On the picture:** the selected view is outlined and filled on the mirror, and the view under the pointer in the list is outlined lightly. The crosshair button in the panel header turns on picking: a click on the picture then selects the view under it (and the list scrolls to it) instead of touching the device.
+- **Search** by class, id or text shows matching views with the views around them; the chevrons fold branches. The detail column gives the full class, id, text, frame, state and path, and **Copy** puts one of them on the clipboard.
+
 ### AI assistants (MCP)
 
 Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
@@ -163,7 +172,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Area | Tools |
 | --- | --- |
 | Devices | `list_devices`, `device_start` (window, headless or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
-| Screen | `screenshot`, `ui_tree`, `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
+| Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes on Android), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
 | Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `adb_shell` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |

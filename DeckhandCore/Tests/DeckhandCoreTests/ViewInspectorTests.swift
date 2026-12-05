@@ -1,0 +1,263 @@
+import Foundation
+import Testing
+@testable import DeckhandCore
+
+/// Two activities of two tasks, the first stopped and the second in front: what `dumpsys activity top` gives.
+private let twoActivities = """
+    TASK 10181:app.example id=386 userId=0
+      ACTIVITY app.example/.ui.MainActivity 49113bc pid=24539
+        Local Activity 2b24d82 State:
+          mResumed=false mStopped=true mFinished=false
+        View Hierarchy:
+          DecorView@cec1253[MainActivity]
+            android.widget.LinearLayout{58484f7 V.E...... .......D 0,0-1860,2480}
+              android.widget.TextView{7af31c2 V.ED..... ......ID 0,0-100,50 #7f0800aa app:id/stale}
+        Looper (main, tid 2) {942a80e}
+    TASK 10123:org.koreader.launcher id=396 userId=0
+      ACTIVITY org.koreader.launcher/.MainActivity 43d3423 pid=26262
+        Local Activity 3166445 State:
+          mResumed=true mStopped=false mFinished=false
+        View Hierarchy:
+          DecorView@40d339f[MainActivity]
+            android.widget.LinearLayout{ae56b4a V.E...... ......ID 0,0-1860,2480}
+              android.view.ViewStub{649e638 G.E...... ......I. 0,0-0,0 #10201b3 android:id/action_mode_bar_stub}
+              android.widget.FrameLayout{6f1e8b5 V.E...... ......ID 0,0-1860,2480 #1020002 android:id/content}
+                android.widget.LinearLayout{1a2b3c4 V.E...... ......ID 100,200-900,1200}
+                  android.widget.Button{5d6e7f8 VFED..C.. .F....ID 10,20-410,120 #7f080010 app:id/login}
+                  android.widget.TextView{9a8b7c6 G.ED..... ......ID 10,150-410,200 #7f080011 app:id/hidden}
+                    android.view.View{0d1e2f3 V.ED..... ......ID 0,0-50,50}
+            android.view.View{3f6f93e I.ED..... ......ID 0,2480-1860,2480 #1020030 android:id/navigationBarBackground}
+        Looper (main, tid 2) {8ec4611}
+          (Total messages: 0, polling=false, quitting=false)
+    """
+
+@Suite("Android view dump")
+struct AndroidViewDumpTests {
+    @Test("the activity that is resumed is the one shown, and its package says which app")
+    func resumed() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivities))
+        #expect(tree.app == "org.koreader.launcher")
+        #expect(tree.source == .viewHierarchy)
+        #expect(tree.flattened.contains { $0.identifier == "app:id/stale" } == false)
+        #expect(tree.roots.count == 1)
+        #expect(tree.roots[0].className == "DecorView")
+        #expect(tree.roots[0].label == "MainActivity")
+        #expect((tree.roots[0].width, tree.roots[0].height) == (1860, 2480))
+    }
+
+    @Test("views nest as their indent says, and ids are their place in the tree")
+    func nesting() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivities))
+        let decor = tree.roots[0]
+        #expect(decor.shortName == "DecorView")
+        #expect(decor.id == "0")
+        #expect(decor.children.map(\.shortName) == ["LinearLayout", "View"])
+        #expect(decor.children[0].id == "0.0")
+        #expect(decor.children[0].children.map(\.shortName) == ["ViewStub", "FrameLayout"])
+        let button = try #require(tree.flattened.first { $0.identifier == "app:id/login" })
+        #expect(button.className == "android.widget.Button")
+        #expect(tree.node(id: button.id) == button)
+        #expect(tree.path(to: button.id).map(\.shortName) == ["DecorView", "LinearLayout", "FrameLayout", "LinearLayout", "Button"])
+    }
+
+    @Test("a position is the parent's added to the view's own")
+    func positions() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivities))
+        let button = try #require(tree.flattened.first { $0.identifier == "app:id/login" })
+        #expect((button.x, button.y, button.width, button.height) == (110, 220, 400, 100))
+        #expect((button.centerX, button.centerY) == (310, 270))
+    }
+
+    @Test("flags become what a view is: clickable, focusable, enabled, visible")
+    func flags() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivities))
+        let button = try #require(tree.flattened.first { $0.identifier == "app:id/login" })
+        #expect(button.traits.contains("clickable"))
+        #expect(button.traits.contains("focusable"))
+        #expect(button.traits.contains("focused"))
+        #expect(button.enabled)
+        #expect(button.visibility == .visible)
+    }
+
+    @Test("gone and invisible views are told apart, and what is inside them is not shown")
+    func visibility() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivities))
+        let gone = try #require(tree.flattened.first { $0.identifier == "app:id/hidden" })
+        #expect(gone.visibility == .gone)
+        #expect(!gone.isShown)
+        #expect(gone.children.first?.visibility == .visible)
+        #expect(gone.children.first?.isShown == false)
+        let bar = try #require(tree.flattened.first { $0.identifier == "android:id/navigationBarBackground" })
+        #expect(bar.visibility == .invisible)
+    }
+
+    @Test("a touch reaches the innermost view that is shown, and later views cover earlier ones")
+    func hitTesting() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivities))
+        #expect(tree.hit(x: 300, y: 250)?.identifier == "app:id/login")
+        // inside the hidden text view's bounds, so the container is what is there
+        #expect(tree.hit(x: 300, y: 330)?.className == "android.widget.LinearLayout")
+        #expect(tree.hit(x: 5000, y: 5000) == nil)
+        #expect(tree.hit(x: 50, y: 50)?.identifier == "android:id/content")
+    }
+
+    @Test("a dump without a view hierarchy is not a tree")
+    func nothing() {
+        #expect(AndroidViewDumpParser.parse("TASK 1\n  ACTIVITY a/.B 1 pid=2\n    mResumed=true\n") == nil)
+        #expect(AndroidViewDumpParser.parse("") == nil)
+    }
+}
+
+@Suite("iOS accessibility tree")
+struct IOSViewTreeTests {
+    @Test("containers stay, frames are pixels, and ids are paths")
+    func nested() throws {
+        let json = """
+            {"role":"AXApplication","label":"Docs","frame":{"x":0,"y":0,"width":402,"height":874},
+             "screen":{"width":402,"height":874,"target":{"pixelSize":{"width":1206,"height":2622}}},
+             "children":[
+               {"role":"AXGroup","label":null,"frame":{"x":0,"y":62,"width":402,"height":54},"children":[
+                 {"role":"AXButton","label":"Plus","identifier":"add","frame":{"x":344,"y":66,"width":38,"height":36},"children":[]}]},
+               {"role":"AXGroup","label":"gone","hidden":true,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[
+                 {"role":"AXButton","label":"inside","frame":{"x":0,"y":0,"width":5,"height":5},"children":[]}]}]}
+            """
+        let tree = try #require(BaguetteTreeParser.parseTree(json))
+        #expect(tree.source == .accessibility)
+        #expect(tree.app == "Docs")
+        #expect(tree.size == ScreenSize(width: 1206, height: 2622))
+        #expect(tree.count == 5)
+        let plus = try #require(tree.node(id: "0.0.0"))
+        #expect(plus.className == "Button")
+        #expect(plus.identifier == "add")
+        #expect((plus.x, plus.y, plus.width, plus.height) == (1032, 198, 114, 108))
+        #expect(tree.hit(x: 1080, y: 250)?.id == "0.0.0")
+        #expect(tree.node(id: "0.1.0")?.isShown == false)
+        #expect(tree.hit(x: 3, y: 3)?.id != "0.1.0")
+    }
+}
+
+private func device(_ id: String, state: DeviceState = .running) -> Device {
+    Device(id: id, name: id, platform: .android, osVersion: "API 35", state: state, serial: "emulator-\(id)")
+}
+
+private func tree(_ nodes: ViewNode...) -> ViewTree {
+    ViewTree(size: ScreenSize(width: 100, height: 100), source: .viewHierarchy, roots: nodes)
+}
+
+private func view(_ id: String, _ name: String = "android.view.View", label: String? = nil, x: Int = 0, y: Int = 0,
+                  children: [ViewNode] = []) -> ViewNode {
+    ViewNode(id: id, className: name, label: label, x: x, y: y, width: 50, height: 50, children: children)
+}
+
+private final class Script: @unchecked Sendable {
+    private let lock = NSLock()
+    private var results: [Result<ViewTree, ShellError>]
+    private(set) var reads: [String] = []
+    init(_ results: [Result<ViewTree, ShellError>]) { self.results = results }
+
+    func next(_ device: Device) throws -> ViewTree {
+        try lock.withLock {
+            reads.append(device.id)
+            let result = results.count > 1 ? results.removeFirst() : results[0]
+            return try result.get()
+        }
+    }
+
+    var count: Int { lock.withLock { reads.count } }
+}
+
+@MainActor
+@Suite("View inspector")
+struct ViewInspectorViewModelTests {
+    private func wait(for condition: @MainActor () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test("following a device reads it, and the tree stays up to date while live")
+    func live() async {
+        let script = Script([.success(tree(view("0", label: "one"))), .success(tree(view("0", label: "two")))])
+        let model = ViewInspectorViewModel(interval: .milliseconds(20)) { try script.next($0) }
+        model.follow(device("a"))
+        await wait { model.tree?.roots.first?.label == "two" }
+        #expect(model.tree?.roots.first?.label == "two")
+        #expect(script.count >= 2)
+        model.stop()
+    }
+
+    @Test("not live reads once, and refresh reads again")
+    func notLive() async {
+        let script = Script([.success(tree(view("0")))])
+        let model = ViewInspectorViewModel(interval: .milliseconds(10)) { try script.next($0) }
+        model.isLive = false
+        model.follow(device("a"))
+        await wait { model.tree != nil }
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(script.count == 1)
+        await model.refresh()
+        #expect(script.count == 2)
+        model.stop()
+    }
+
+    @Test("a device that is not running is not read, and a new device starts from nothing")
+    func devices() async {
+        let script = Script([.success(tree(view("0")))])
+        let model = ViewInspectorViewModel(interval: .milliseconds(10)) { try script.next($0) }
+        model.follow(device("a", state: .stopped))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(script.count == 0)
+        model.follow(device("a"))
+        await wait { model.tree != nil }
+        model.selectedId = "0"
+        model.follow(device("b"))
+        #expect(model.tree == nil)
+        #expect(model.selectedId == nil)
+        model.stop()
+    }
+
+    @Test("a failure is said, and the last tree stays until a read works")
+    func failure() async {
+        let script = Script([.success(tree(view("0"))), .failure(ShellError(command: "dumpsys", exitCode: 1, stderr: "busy")),
+                             .success(tree(view("0", label: "back")))])
+        let model = ViewInspectorViewModel(interval: .milliseconds(20)) { try script.next($0) }
+        model.follow(device("a"))
+        await wait { model.error != nil }
+        #expect(model.error == "busy")
+        #expect(model.tree != nil)
+        await wait { model.error == nil && model.tree?.roots.first?.label == "back" }
+        #expect(model.error == nil)
+        model.stop()
+    }
+
+    @Test("a selection follows its view when the tree changes shape")
+    func selection() async {
+        let script = Script([
+            .success(tree(view("0", children: [view("0.0", "a.Header"), view("0.1", "a.Button", label: "OK", x: 10)]))),
+            .success(tree(view("0", children: [view("0.0", "a.Banner"), view("0.1", "a.Header"), view("0.2", "a.Button", label: "OK", x: 12)])))
+        ])
+        let model = ViewInspectorViewModel(interval: .milliseconds(15)) { try script.next($0) }
+        model.isLive = false
+        model.follow(device("a"))
+        await wait { model.tree != nil }
+        model.selectedId = "0.1"
+        await model.refresh()
+        #expect(model.selectedId == "0.2")
+        #expect(model.selected?.label == "OK")
+        model.stop()
+    }
+
+    @Test("a click on the picture picks the view under it")
+    func picking() async {
+        let script = Script([.success(tree(view("0", children: [view("0.0", "a.Button", x: 10)])))])
+        let model = ViewInspectorViewModel { try script.next($0) }
+        model.isLive = false
+        model.follow(device("a"))
+        await wait { model.tree != nil }
+        model.select(atX: 20, y: 20)
+        #expect(model.selectedId == "0.0")
+        model.hover(atX: 1, y: 1)
+        #expect(model.hoveredId == "0")
+        model.select(atX: 900, y: 900)
+        #expect(model.selectedId == nil)
+        model.stop()
+    }
+}
