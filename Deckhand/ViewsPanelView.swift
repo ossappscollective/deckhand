@@ -19,6 +19,9 @@ struct ViewsPanelView: View {
     let onToggleFull: () -> Void
     let onClose: () -> Void
 
+    private enum Mode { case tree, audit }
+
+    @State private var mode = Mode.tree
     @State private var search = ""
     @State private var relaunching = false
     @State private var relaunchError: String?
@@ -88,10 +91,17 @@ struct ViewsPanelView: View {
 
     private var searchBar: some View {
         HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Picker("", selection: $mode) {
+                Text("Tree").tag(Mode.tree)
+                Text(model.issues.isEmpty ? "Audit" : "Audit (\(model.issues.count))").tag(Mode.audit)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+            .help("Check the screen for controls a screen reader cannot name, and touch targets that are too small")
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).padding(.leading, 6)
             TextField("Class, id or text", text: $search)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .disabled(mode == .audit)
             if !search.isEmpty {
                 Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)
@@ -161,7 +171,7 @@ struct ViewsPanelView: View {
     private var content: some View {
         if let tree = model.tree {
             HStack(spacing: 0) {
-                list(of: tree)
+                if mode == .audit { auditList(of: tree) } else { list(of: tree) }
                 Divider()
                 ViewDetail(tree: tree, node: model.selected, model: model)
                     .frame(width: 280)
@@ -172,6 +182,47 @@ struct ViewsPanelView: View {
             Text(model.error ?? "No views yet").font(.system(size: 12)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// What is wrong with the screen: pick one to select the view on the mirror.
+    private func auditList(of tree: ViewTree) -> some View {
+        let issues = model.issues.sorted { $0.severity != $1.severity ? $0.severity > $1.severity : false }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if issues.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Nothing to report", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                        Text(tree.roots.first?.ref == nil && tree.source == .viewHierarchy
+                             ? "Sizes are checked from the device's dump. Attach the inspector to check labels too."
+                             : "Every control that can be touched has a label and is big enough.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 11.5))
+                    .padding(10)
+                }
+                ForEach(issues) { issue in
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: issue.severity == .error ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(issue.severity == .error ? Color.red : Color.orange)
+                            .font(.system(size: 11))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(issue.rule.title).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                            Text(issue.message).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(issue.nodeId == model.selectedId ? Color.accentColor.opacity(0.25) : .clear)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.selectedId = issue.nodeId }
+                    .onHover { inside in
+                        if inside { model.hoveredId = issue.nodeId } else if model.hoveredId == issue.nodeId { model.hoveredId = nil }
+                    }
+                    Divider()
+                }
+            }
         }
     }
 

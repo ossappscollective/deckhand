@@ -223,6 +223,10 @@ public struct DeviceScreen: Sendable {
                                  stderr: "\(package) gave no views: it may be busy, or draw without views.")
             }
             parsed.app = package
+            // `Physical density: 420` and, when it was changed, `Override density: 480`: a dp is density / 160 pixels
+            if let density = try? await runner.run(sdk.adbPath, ["-s", serial, "shell", "wm", "density"]) {
+                parsed.scale = Self.density(in: density).map { $0 / 160 }
+            }
             tree = parsed
         case (.ios, false):
             guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading a simulator's views") }
@@ -237,6 +241,12 @@ public struct DeviceScreen: Sendable {
             throw ShellError(command: "ui", exitCode: 1, stderr: "Apple offers no way to read the views of a real iPhone or iPad.")
         }
         return tree
+    }
+
+    static func density(in output: String) -> Double? {
+        let override = output.firstMatch(of: /Override density: (\d+)/).flatMap { Double($0.1) }
+        let physical = output.firstMatch(of: /Physical density: (\d+)/).flatMap { Double($0.1) }
+        return override ?? physical
     }
 
     private func simulatorTree(_ device: Device) async throws -> ScreenTree {
@@ -254,7 +264,7 @@ public struct DeviceScreen: Sendable {
 
 /// `baguette describe-ui`: the accessibility tree of the app in front, with frames in points.
 enum BaguetteTreeParser {
-    private static let interactiveRoles: Set<String> = [
+    static let interactiveRoles: Set<String> = [
         "Button", "TextField", "SecureTextField", "TextArea", "SearchField", "Switch", "Slider", "Link", "CheckBox",
         "RadioButton", "PopUpButton", "MenuItem", "MenuButton", "Cell", "Tab", "Stepper", "Picker", "SegmentedControl"
     ]

@@ -64,6 +64,9 @@ public struct ViewNode: Identifiable, Equatable, Sendable {
     public var centerX: Int { x + width / 2 }
     public var centerY: Int { y + height / 2 }
 
+    /// Something a finger does something to: a button, a switch, a row that takes a tap.
+    public var isInteractive: Bool { traits.contains("clickable") }
+
     public func contains(x px: Int, y py: Int) -> Bool {
         px >= x && px < x + width && py >= y && py < y + height
     }
@@ -83,13 +86,17 @@ public struct ViewTree: Equatable, Sendable {
     public var roots: [ViewNode]
     /// The process of the app, when the device says: how an app that is only known by a localized name is found.
     public var processId: Int?
+    /// Pixels in a point (iOS) or a dp (Android), where the device says: what turns a length in pixels into the unit sizes
+    /// are asked in.
+    public var scale: Double?
 
-    public init(size: ScreenSize, app: String? = nil, source: Source, roots: [ViewNode], processId: Int? = nil) {
+    public init(size: ScreenSize, app: String? = nil, source: Source, roots: [ViewNode], processId: Int? = nil, scale: Double? = nil) {
         self.size = size
         self.app = app
         self.source = source
         self.roots = roots
         self.processId = processId
+        self.scale = scale
     }
 
     public var count: Int {
@@ -330,7 +337,9 @@ extension BaguetteTreeParser {
             var traits: [String] = []
             if node["focused"]?.bool == true { traits.append("focused") }
             if let subrole = text("subrole") { traits.append(subrole.replacing(/^AX/, with: "")) }
-            var result = ViewNode(id: id, className: (node["role"]?.string ?? "Element").replacing(/^AX/, with: ""),
+            let role = (node["role"]?.string ?? "Element").replacing(/^AX/, with: "")
+            if BaguetteTreeParser.interactiveRoles.contains(role) { traits.append("clickable") }
+            var result = ViewNode(id: id, className: role,
                                   identifier: text("identifier"), label: text("label") ?? text("title"), value: text("value"),
                                   x: Int(pixels: x * scale), y: Int(pixels: y * scale),
                                   width: Int(pixels: width * scale), height: Int(pixels: height * scale),
@@ -345,6 +354,6 @@ extension BaguetteTreeParser {
         // the id of an element is `ax1:<simulator>:<process>:…`
         let pid = root["nodeId"]?.string?.firstMatch(of: /^ax1:[^:]+:(\d+):/).flatMap { Int($0.1) }
         return ViewTree(size: size, app: root["label"]?.string.flatMap { $0.isEmpty ? nil : $0 }, source: .accessibility,
-                        roots: [tree], processId: pid)
+                        roots: [tree], processId: pid, scale: scale)
     }
 }

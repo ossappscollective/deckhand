@@ -328,3 +328,100 @@ private let twoActivitiesForPicking = """
               android.widget.Button{2 VFED..C.. ......ID 100,200-500,300 #7f08 app:id/login}
         Looper (main, tid 2) {1}
     """
+
+
+@Suite("Accessibility audit")
+struct AccessibilityAuditTests {
+    private func button(_ id: String, label: String? = nil, size: Int = 144, traits: [String] = ["clickable"], shown: Bool = true,
+                        children: [ViewNode] = []) -> ViewNode {
+        ViewNode(id: id, className: "UIButton", label: label, x: 0, y: 0, width: size, height: size, isShown: shown, traits: traits,
+                 children: children, ref: "0x" + id)
+    }
+
+    private func tree(_ nodes: ViewNode..., scale: Double? = 3) -> ViewTree {
+        ViewTree(size: ScreenSize(width: 1000, height: 1000), source: .viewHierarchy,
+                 roots: [ViewNode(id: "0", className: "UIWindow", x: 0, y: 0, width: 1000, height: 1000, children: nodes, ref: "0x0")],
+                 scale: scale)
+    }
+
+    @Test("a control with no label and no text in it is an error; one with a label is not")
+    func missingLabel() {
+        let issues = AccessibilityAudit.run(tree(button("0.0"), button("0.1", label: "Save")), platform: .ios)
+        #expect(issues.map(\.nodeId) == ["0.0"])
+        #expect(issues[0].rule == .missingLabel)
+        #expect(issues[0].severity == .error)
+    }
+
+    @Test("a control inside an unlabelled control is not a second finding")
+    func nestedUnlabelled() {
+        let outer = button("0.0", children: [button("0.0.0"), button("0.0.1", label: "Inner")])
+        let issues = AccessibilityAudit.run(tree(outer), platform: .ios)
+        // the outer one has a labelled control inside it, so it is named, and the unlabelled sibling is its own finding
+        #expect(issues.map(\.nodeId) == ["0.0.0"])
+        let bare = button("0.1", children: [button("0.1.0")])
+        #expect(AccessibilityAudit.run(tree(bare), platform: .ios).map(\.nodeId) == ["0.1"])
+    }
+
+    @Test("a row is labelled by the text in it, as a screen reader reads it")
+    func labelInside() {
+        let row = button("0.0", children: [ViewNode(id: "0.0.0", className: "UILabel", label: "Inbox", x: 0, y: 0, width: 50, height: 20)])
+        #expect(AccessibilityAudit.run(tree(row), platform: .ios).isEmpty)
+        let hiddenText = button("0.0", children: [ViewNode(id: "0.0.0", className: "UILabel", label: "Inbox", x: 0, y: 0, width: 50, height: 20,
+                                                           visibility: .gone, isShown: false)])
+        #expect(AccessibilityAudit.run(tree(hiddenText), platform: .ios).map(\.rule) == [.missingLabel])
+    }
+
+    @Test("size is asked in points on iOS and dp on Android, from the scale")
+    func targetSize() {
+        // 100 px at 3 px a point is 33 pt: under 44, over half of it
+        let small = AccessibilityAudit.run(tree(button("0.0", label: "A", size: 100)), platform: .ios)
+        #expect(small.map(\.rule) == [.smallTarget])
+        #expect(small[0].severity == .warning)
+        #expect(small[0].message.contains("33.3 × 33.3 pt"))
+        // 100 px at 2.625 px a dp is 38 dp: under 48
+        let android = AccessibilityAudit.run(tree(button("0.0", label: "A", size: 100), scale: 2.625), platform: .android)
+        #expect(android[0].message.contains("38.1 × 38.1 dp"))
+        // 60 px at 3 is 20 pt: under half of 44
+        #expect(AccessibilityAudit.run(tree(button("0.0", label: "A", size: 60)), platform: .ios)[0].severity == .error)
+        #expect(AccessibilityAudit.run(tree(button("0.0", label: "A", size: 132)), platform: .ios).isEmpty)
+        // 132 px is 44 pt on iOS and 50 dp at 2.625: both big enough
+        #expect(AccessibilityAudit.run(tree(button("0.0", label: "A", size: 132), scale: 2.625), platform: .android).isEmpty)
+    }
+
+    @Test("without a scale nothing is said about size, and views that are not shown or not touched are left alone")
+    func leftAlone() {
+        #expect(AccessibilityAudit.run(tree(button("0.0", label: "A", size: 10), scale: nil), platform: .ios).isEmpty)
+        #expect(AccessibilityAudit.run(tree(button("0.0", shown: false)), platform: .ios).isEmpty)
+        #expect(AccessibilityAudit.run(tree(button("0.0", traits: [])), platform: .ios).isEmpty)
+        #expect(AccessibilityAudit.run(tree(button("0.0", size: 2)), platform: .ios).isEmpty)
+    }
+
+    @Test("a tree from a device dump has no text, so no label is missing from it")
+    func dumpHasNoText() {
+        var dump = tree(button("0.0", size: 100))
+        dump.roots[0].ref = nil
+        dump.roots[0].children[0].ref = nil
+        let issues = AccessibilityAudit.run(dump, platform: .android)
+        #expect(issues.map(\.rule) == [.smallTarget])
+    }
+
+    @Test("Android's density is read from wm density, an override first")
+    func density() {
+        #expect(DeviceScreen.density(in: "Physical density: 420\n") == 420)
+        #expect(DeviceScreen.density(in: "Physical density: 420\nOverride density: 480\n") == 480)
+        #expect(DeviceScreen.density(in: "nope") == nil)
+    }
+
+    @Test("the inspector gives the scale of the screen: an iOS scale, or an Android density")
+    func scaleOfTrees() throws {
+        let ios: JSONValue = ["screen": ["w": 100, "h": 200, "scale": 3], "windows": [
+            ["ref": "0x1", "class": "UIWindow", "frame": [0, 0, 100, 200], "traits": ["clickable"], "children": []]]]
+        #expect(InspectorTreeParser.parse(ios, app: nil)?.scale == 3)
+        let android: JSONValue = ["screen": ["w": 1080, "h": 2400, "scale": 1, "density": 2.625], "windows": [
+            ["ref": "0x1", "class": "DecorView", "frame": [0, 0, 1080, 2400], "visibility": "visible", "children": []]]]
+        let tree = try #require(InspectorTreeParser.parse(android, app: nil))
+        #expect(tree.scale == 2.625)
+        #expect(tree.size == ScreenSize(width: 1080, height: 2400))
+        #expect(try #require(InspectorTreeParser.parse(ios, app: nil)).roots[0].isInteractive)
+    }
+}
