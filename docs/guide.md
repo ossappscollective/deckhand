@@ -120,6 +120,18 @@ On Android, apps that target Android 7 or later ignore the user certificate stor
 
 Limits: HTTP/1.1 only (HTTP/2 and gRPC apps may fail), WebSocket frames are not shown, apps that pin certificates cannot be decrypted, Android apps only trust the user store if they opt in.
 
+### Rules: mock, block, delay and repeat
+
+For the devices being captured, the proxy can answer for the server. Right-click a request → **Rule from This Request**, or **Rules** (the wand in the panel header) → **Add…**:
+
+- **Mock Response…** answers matching requests with a status, headers and body of your own, without asking the server (the editor starts from the real response). Test an error, an empty list, an odd answer.
+- **Respond with a File…** answers with a file on your Mac, read each time and typed by its extension.
+- **Delay…** holds the request for a while before it goes to the server; **Block** fails it as a dropped connection does.
+
+A rule has an address with `*` for any text and `?` for one character (`https://api.example.com/v1/*`, or `*/login`; without a scheme it is matched against the host and what follows), and optionally one method. The first enabled rule that matches wins; the order is the list's. Rules are kept between launches, switch on and off in the list, and count the requests they used. A request a rule answered has a wand in the Path column. Only inspected devices are affected, never the other apps on the Mac.
+
+**Repeat** sends a request again as it was; **Edit and Repeat…** changes the method, address, headers or body first. It is sent from the Mac, not through the proxy, without following redirects, and the answer is added to the list as a request of "Deckhand (repeat)".
+
 ### Slow network
 
 The **Network** menu of the Network panel slows the selected device down, with the Network Link Conditioner presets (Wi-Fi, LTE, 3G, Edge, Very Bad Network, Offline) or a custom latency, download and upload speed. An Android emulator is slowed by the emulator itself (`adb emu network speed` and `delay`, airplane mode for Offline), so all its traffic is affected and it works without capturing. Simulators and phones are slowed through the proxy: every request pays the latency, the transfer is limited to the speed, and Offline fails each connection (recorded as a failed request). That needs capturing, so choosing a speed starts it for that device (the sidebar shows the red record button) and a message says so; choosing No Limit ends it again, unless you started the capturing yourself, and stopping the capture ends the slowdown. Only traffic that goes through the macOS proxy is slowed: apps that ignore the system proxy or use raw sockets are not. The menu shows the active preset in orange. The **Network** section of the tools panel has the same presets and custom values, for a device whose Network panel is closed.
@@ -181,7 +193,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `adb_shell` |
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
-| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions` |
+| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
 | Camera | `camera_start`, `camera_stop` (iOS simulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |
 

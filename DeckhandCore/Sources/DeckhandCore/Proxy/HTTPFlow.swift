@@ -78,6 +78,8 @@ public struct HTTPFlow: Identifiable, Equatable, Sendable {
     /// A CONNECT that Deckhand did not open, or a WebSocket after its upgrade: only the connection is shown.
     public var isTunnel = false
     public var isWebSocket = false
+    /// The rule that answered this request or changed it, by name: the response is not the server's.
+    public var ruleName: String?
     public var isHTTPS: Bool { scheme == "https" }
     public var requestSentAt: Date?
     public var firstByteAt: Date?
