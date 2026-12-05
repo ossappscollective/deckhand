@@ -47,7 +47,7 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 - **Logs.** `logcat` and `log stream` with search, levels, per-app filters and columns you can arrange.
 - **Start headless.** Boot an emulator without its own window, or a simulator without opening the Simulator app, so the mirror is the only screen.
 - **Shortcuts.** A Device menu with the Simulator's own keys, and the same ones on Android: Home, App Switcher, Lock, rotate, dark mode, text size, screenshot, recording.
-- **Per-device tools.** Screenshots and recordings, dark mode, open a URL, install apps (`.app`, `.apk`, `.aab`, Expo and EAS builds, links), browse, launch and uninstall apps, set a location, clean status bar, a virtual camera for simulators.
+- **Per-device tools.** Screenshots and recordings, dark mode, open a URL, install apps (`.app`, `.apk`, `.apkm`, `.aab`, Expo and EAS builds, links), browse, launch and uninstall apps, set a location, clean status bar, a virtual camera for simulators.
 - **Virtual devices.** Create, rename, clone and delete simulators and AVDs, with the advanced hardware options.
 - **Light.** Native SwiftUI with no third-party dependencies. It makes no network requests of its own.
 

@@ -37,7 +37,7 @@ Click a device to open its page, or open its **⋯** menu for the quick actions 
 | Screenshot / record | `simctl io` | `screencap` / emulator console `screenrecord` |
 | Dark / light | `simctl ui appearance` | `cmd uimode night` |
 | Open URL | `simctl openurl` | `am start -a VIEW` |
-| Install | `simctl install` | `adb install -r`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
+| Install | `simctl install` | `adb install -r`; `.apkm` / `.xapk` split bundles through `adb install-multiple`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
 | Apps | `simctl listapps`, launch, terminate, uninstall, show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
 | Location | `simctl location` | `emu geo fix` |
 | Extras | clean 9:41 status bar | rotate, animations, show taps, reboot, shell |
@@ -128,7 +128,7 @@ The **Network** menu of the Network panel slows the selected device down, with t
 
 - **Keyboard** (Android): click the picture and type. Text, Return, Delete, Tab, arrows and Esc (Back) go to the device; Cmd+C / X / A / V copy, cut, select all and paste. With the adb fallback engine only typing and special keys work.
 - **Clipboard**: while a mirror is open the Mac and the device clipboards are kept in sync (scrcpy engine for Android, `simctl pbsync` for simulators). Settings → Mirror turns it off.
-- **Drag & drop** files or folders on the window. Android: `.apk` / `.aab` / `.apks` install, everything else (folders included) is copied to `Download`. Simulators: `.app` / `.tar.gz` / `.zip` install, photos and videos go to the Photos library, everything else (folders included) lands in Files › On My iPhone. iPhones and iPads: `.ipa` / `.app` install; Apple gives no way to copy arbitrary files to a real device. A progress card over the mirror shows what is being installed or copied (and which file of several); with the mirror hidden a small pill in the corner does. Stopping, restarting or erasing a device shows one too.
+- **Drag & drop** files or folders on the window. Android: `.apk` / `.apkm` / `.xapk` / `.aab` / `.apks` install, everything else (folders included) is copied to `Download`. Simulators: `.app` / `.tar.gz` / `.zip` install, photos and videos go to the Photos library, everything else (folders included) lands in Files › On My iPhone. iPhones and iPads: `.ipa` / `.app` install; Apple gives no way to copy arbitrary files to a real device. A progress card over the mirror shows what is being installed or copied (and which file of several); with the mirror hidden a small pill in the corner does. Stopping, restarting or erasing a device shows one too.
 - Simulators: touch, swipe, typing (non-ASCII is pasted) and Cmd+C / V / A / X work through [Baguette](https://github.com/tddworks/baguette)'s `baguette input`, which uses the private SimulatorKit input surface Apple does not expose. Without Baguette the picture is view-only. On Xcode 27 the first connection runs `baguette heal` (restarts SpringBoard) so Device Hub does not swallow the touches. **Open Simulator** jumps to the real host app.
 
 ### Virtual camera for iOS simulators
@@ -150,7 +150,7 @@ Shown in their own section (Settings → Physical devices turns it off). Android
 
 ### Install links
 
-`expo-orbit:///download?url=https://…` and `deckhand://install?url=https://…` open the window with a confirmation sheet listing the running devices that can take the build (`.apk`, `.apks` or `.aab` for Android, `.tar.gz` for simulators, `.ipa` for iPhones). Nothing is downloaded until you press **Download & Install**. `deckhand://hub` just opens the window. Expo Orbit registers the same `expo-orbit` scheme; choose who gets the links in Settings → Install links.
+`expo-orbit:///download?url=https://…` and `deckhand://install?url=https://…` open the window with a confirmation sheet listing the running devices that can take the build (`.apk`, `.apkm`, `.xapk`, `.apks` or `.aab` for Android, `.tar.gz` for simulators, `.ipa` for iPhones). Nothing is downloaded until you press **Download & Install**. `deckhand://hub` just opens the window. Expo Orbit registers the same `expo-orbit` scheme; choose who gets the links in Settings → Install links.
 
 ### Android hardware options
 
