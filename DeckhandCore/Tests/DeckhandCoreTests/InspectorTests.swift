@@ -132,6 +132,46 @@ struct InspectorServerTests {
         #expect(server.apps(udid: "SIM-1").isEmpty)
     }
 
+    @Test("an app in the background is not asked: the app in front without the inspector gets none")
+    func backgroundIsNotAsked() async throws {
+        let server = InspectorServer(path: socketPath())
+        try server.start()
+        defer { server.stop() }
+        let background = try FakeApp(path: server.path, udid: "SIM-1", name: "RN", active: false)
+        defer { background.close() }
+        await waitFor { !server.apps(udid: "SIM-1").isEmpty }
+        await #expect(throws: InspectorError.noApp) { try await server.request(udid: "SIM-1", op: "tree") }
+        // it comes to the front: now it answers
+        try background.send(["t": "active", "active": true])
+        await waitFor { server.apps(udid: "SIM-1").first?.isActive == true }
+        let answer = Task { try await server.request(udid: "SIM-1", op: "tree") }
+        let received = try background.nextRequest()
+        try background.send(["t": "res", "id": received["id"] ?? .null, "ok": true, "windows": []])
+        _ = try await answer.value
+        // and goes to the back again
+        try background.send(["t": "active", "active": false])
+        await waitFor { server.apps(udid: "SIM-1").first?.isActive == false }
+        await #expect(throws: InspectorError.noApp) { try await server.request(udid: "SIM-1", op: "tree") }
+    }
+
+    @Test("putting everything back reaches every app, in front or not")
+    func resetReachesAll() async throws {
+        let server = InspectorServer(path: socketPath())
+        try server.start()
+        defer { server.stop() }
+        let first = try FakeApp(path: server.path, udid: "SIM-1", name: "A", active: false)
+        let second = try FakeApp(path: server.path, udid: "SIM-1", name: "B", active: true)
+        defer { first.close(); second.close() }
+        await waitFor { server.apps(udid: "SIM-1").count == 2 }
+        let done = Task { try await server.requestAll(udid: "SIM-1", op: "reset") }
+        for app in [first, second] {
+            let received = try app.nextRequest()
+            #expect(received["op"] == "reset")
+            try app.send(["t": "res", "id": received["id"] ?? .null, "ok": true])
+        }
+        try await done.value
+    }
+
     @Test("the app in front is the one asked, and is listed first")
     func front() async throws {
         let server = InspectorServer(path: socketPath())

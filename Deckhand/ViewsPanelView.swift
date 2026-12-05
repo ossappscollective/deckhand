@@ -217,9 +217,17 @@ private struct ViewRow: View {
     let onSelect: () -> Void
     let onHover: (Bool) -> Void
 
+    private static let indentLevels = 9
+    private static let indentStep: CGFloat = 9
+
     var body: some View {
         HStack(spacing: 4) {
-            Color.clear.frame(width: CGFloat(depth) * 12, height: 1)
+            // a deep tree (React Native, SwiftUI) would push its names out of the list: indent to a depth, then show the rest as a number
+            Color.clear.frame(width: CGFloat(min(depth, Self.indentLevels)) * Self.indentStep, height: 1)
+            if depth > Self.indentLevels {
+                Text("\(depth)").font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(.tertiary)
+                    .help("Depth \(depth) in the tree")
+            }
             Button(action: onFold) {
                 Image(systemName: isFolded ? "chevron.right" : "chevron.down")
                     .font(.system(size: 8, weight: .bold))
