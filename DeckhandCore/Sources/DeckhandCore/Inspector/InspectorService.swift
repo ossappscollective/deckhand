@@ -118,14 +118,36 @@ public final class InspectorService {
         return tree
     }
 
-    /// Starts the app in front again, so that it loads the library. The app is found by the name the accessibility tree gave.
-    public func relaunchForeground(named name: String?, on device: Device) async throws {
-        guard let name, !name.isEmpty else { throw InspectorError.app("There is no app in front to start again") }
-        let apps = try await SimulatorTools(runner: runner).listApps(device, includeSystem: true)
+    /// Starts the app in front again, so that it loads the library. The app is found by its process when the tree says which (a
+    /// name is not enough: it is localized, and two apps may share it), and otherwise by the name accessibility gave.
+    public func relaunchForeground(of tree: ViewTree?, on device: Device) async throws {
+        let tools = SimulatorTools(runner: runner)
+        if let pid = tree?.processId {
+            let listing = try await runner.run("/usr/bin/xcrun", ["simctl", "spawn", device.id, "launchctl", "list"])
+            if let bundleId = SimulatorProcesses.bundleId(ofProcess: pid, in: listing) {
+                try await tools.relaunch(device, app: bundleId)
+                return
+            }
+        }
+        guard let name = tree?.app, !name.isEmpty else { throw InspectorError.app("There is no app in front to start again") }
+        let apps = try await tools.listApps(device, includeSystem: true)
         guard let app = apps.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw InspectorError.app("Could not tell which app “\(name)” is: start it from the Apps list")
         }
-        try await SimulatorTools(runner: runner).relaunch(device, app: app.id)
+        try await tools.relaunch(device, app: app.id)
+    }
+}
+
+/// The processes of a simulator, from `launchctl list`: `PID  Status  UIKitApplication:com.example.app[1a2b][rb-legacy]`.
+enum SimulatorProcesses {
+    static func bundleId(ofProcess pid: Int, in listing: String) -> String? {
+        for line in listing.split(whereSeparator: \.isNewline) {
+            let columns = line.split(whereSeparator: { $0 == "\t" || $0 == " " }).map(String.init)
+            guard columns.count >= 3, Int(columns[0]) == pid, columns[2].hasPrefix("UIKitApplication:") else { continue }
+            let label = columns[2].dropFirst("UIKitApplication:".count)
+            return label.prefix { $0 != "[" }.description
+        }
+        return nil
     }
 }
 

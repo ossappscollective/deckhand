@@ -121,7 +121,7 @@ struct ViewsPanelView: View {
                         relaunching = true
                         relaunchError = nil
                         Task {
-                            do { try await inspector.relaunchForeground(named: model.tree?.app, on: device) } catch {
+                            do { try await inspector.relaunchForeground(of: model.tree, on: device) } catch {
                                 relaunchError = ErrorMessage.friendly(error)
                             }
                             relaunching = false

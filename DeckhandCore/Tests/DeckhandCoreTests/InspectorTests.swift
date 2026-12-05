@@ -285,6 +285,36 @@ struct InspectorTreeTests {
     }
 }
 
+@Suite("Finding the app in front")
+struct ForegroundAppTests {
+    @Test("the process of an accessibility tree names the app whatever its localized name is")
+    func processOfATree() throws {
+        let json = """
+            {"role":"AXApplication","label":"OSS Docs Scanneur","nodeId":"ax1:1eb213bb-a1d3-4af1-a605-811c95037a68:4635:1796476179-278305:e61cb8e7",
+             "frame":{"x":0,"y":0,"width":402,"height":874},
+             "screen":{"width":402,"height":874,"target":{"pixelSize":{"width":1206,"height":2622}}},"children":[]}
+            """
+        let tree = try #require(BaguetteTreeParser.parseTree(json))
+        #expect(tree.processId == 4635)
+        #expect(tree.app == "OSS Docs Scanneur")
+    }
+
+    @Test("launchctl's list gives the bundle id of a process")
+    func bundleId() {
+        let listing = """
+            PID\tStatus\tLabel
+            4635\t0\tUIKitApplication:com.akylas.documentscanner[4a3f][rb-legacy]
+            4701\t0\tUIKitApplication:com.apple.Preferences[1111][rb-legacy]
+            -\t0\tcom.apple.backboardd
+            4800\t0\tcom.apple.mobilesafari
+            """
+        #expect(SimulatorProcesses.bundleId(ofProcess: 4635, in: listing) == "com.akylas.documentscanner")
+        #expect(SimulatorProcesses.bundleId(ofProcess: 4701, in: listing) == "com.apple.Preferences")
+        #expect(SimulatorProcesses.bundleId(ofProcess: 4800, in: listing) == nil)
+        #expect(SimulatorProcesses.bundleId(ofProcess: 1, in: listing) == nil)
+    }
+}
+
 @Suite("Inspector library")
 struct InspectorDylibTests {
     @Test("the library is copied to a path of its own for each version")

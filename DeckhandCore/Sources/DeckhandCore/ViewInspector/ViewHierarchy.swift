@@ -78,12 +78,15 @@ public struct ViewTree: Equatable, Sendable {
     public var app: String?
     public var source: Source
     public var roots: [ViewNode]
+    /// The process of the app, when the device says: how an app that is only known by a localized name is found.
+    public var processId: Int?
 
-    public init(size: ScreenSize, app: String? = nil, source: Source, roots: [ViewNode]) {
+    public init(size: ScreenSize, app: String? = nil, source: Source, roots: [ViewNode], processId: Int? = nil) {
         self.size = size
         self.app = app
         self.source = source
         self.roots = roots
+        self.processId = processId
     }
 
     public var count: Int {
@@ -323,7 +326,9 @@ extension BaguetteTreeParser {
             return result
         }
         guard let tree = build(root, id: "0", parentShown: true) else { return nil }
+        // the id of an element is `ax1:<simulator>:<process>:…`
+        let pid = root["nodeId"]?.string?.firstMatch(of: /^ax1:[^:]+:(\d+):/).flatMap { Int($0.1) }
         return ViewTree(size: size, app: root["label"]?.string.flatMap { $0.isEmpty ? nil : $0 }, source: .accessibility,
-                        roots: [tree])
+                        roots: [tree], processId: pid)
     }
 }
