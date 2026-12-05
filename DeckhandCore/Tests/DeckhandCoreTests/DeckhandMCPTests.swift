@@ -415,6 +415,36 @@ struct DeckhandMCPTests {
         #expect(repeated.isError)
     }
 
+    @Test("app data tools read a simulator's files and preferences, and say why an Android app is closed")
+    func appData() async throws {
+        let harness = await Harness()
+        let root = NSTemporaryDirectory() + "mcp-appdata-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: root + "/Documents", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/Library/Preferences", withIntermediateDirectories: true)
+        try "hello".write(toFile: root + "/Documents/a.txt", atomically: true, encoding: .utf8)
+        try Data([0xff, 0x00, 0x10]).write(to: URL(fileURLWithPath: root + "/Documents/b.bin"))
+        try PropertyListSerialization.data(fromPropertyList: ["name": "Ann"], format: .binary, options: 0)
+            .write(to: URL(fileURLWithPath: root + "/Library/Preferences/com.x.plist"))
+        harness.runner.responses["/usr/bin/xcrun simctl get_app_container SIM-1 com.x data"] = .success(root + "\n")
+
+        let files = try await harness.call("app_files", ["device": "SIM-1", "app": "com.x", "path": "Documents"])
+        #expect(files.text.contains("Documents/a.txt  5 bytes"))
+        #expect(try await harness.call("app_file_read", ["device": "SIM-1", "app": "com.x", "path": "Documents/a.txt"]).text == "hello")
+        #expect(try await harness.call("app_file_read", ["device": "SIM-1", "app": "com.x", "path": "Documents/b.bin"]).text.contains("ff 00 10"))
+        #expect(try await harness.call("app_file_read", ["device": "SIM-1", "app": "com.x", "path": "../x"]).isError)
+        #expect(try await harness.call("app_preferences", ["device": "SIM-1", "app": "com.x"]).text.contains("name (string) = Ann"))
+        let set = try await harness.call("set_app_preference", ["device": "SIM-1", "app": "com.x", "key": "count", "value": "4", "type": "int"])
+        #expect(!set.isError, "\(set.text)")
+        #expect(try await harness.call("app_preferences", ["device": "SIM-1", "app": "com.x", "query": "count"]).text.contains("count (int) = 4"))
+        #expect(try await harness.call("set_app_preference", ["device": "SIM-1", "app": "com.x", "key": "count", "value": "x", "type": "int"]).isError)
+
+        harness.runner.responses["\(adb) -s \(serial) shell run-as com.y ls -lA '.'"] = .failure(
+            ShellError(command: "adb", exitCode: 1, stderr: "run-as: package not debuggable: com.y"))
+        let closed = try await harness.call("app_files", ["device": .string(serial), "app": "com.y"])
+        #expect(closed.isError)
+        #expect(closed.text.contains("debuggable"))
+    }
+
     @Test("network_conditions refuses an unknown preset")
     func conditions() async throws {
         let harness = await Harness()

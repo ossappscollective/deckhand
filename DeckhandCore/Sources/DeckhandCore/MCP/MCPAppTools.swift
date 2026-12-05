@@ -95,14 +95,6 @@ extension DeckhandMCP {
 
     /// The same lists the app's own tools read, without touching what its window shows.
     private func installedApps(on device: Device, includeSystem: Bool) async throws -> [InstalledApp] {
-        switch (device.platform, device.isPhysical) {
-        case (.ios, true): return try await PhysicalIOSTools(runner: runner).listApps(device, includeSystem: includeSystem)
-        case (.ios, false): return try await SimulatorTools(runner: runner).listApps(device, includeSystem: includeSystem)
-        case (.android, _):
-            guard let sdk = locateSDK() else {
-                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
-            }
-            return try await EmulatorTools(runner: runner, sdk: sdk).listApps(device, includeSystem: includeSystem)
-        }
+        try await appData.installedApps(on: device, includeSystem: includeSystem)
     }
 }

@@ -17,6 +17,7 @@ struct HubView: View {
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
     @State private var logs = LogViewModel(defaults: .standard) { Preferences.locateSDK() }
     @State private var views = ViewInspectorViewModel(read: ViewsReader.read)
+    @State private var appData = AppDataViewModel(service: AppDataReader.service)
     @Environment(InspectorService.self) private var inspector
     @Environment(MCPController.self) private var mcp
     @Environment(NetworkViewModel.self) private var network
@@ -115,6 +116,14 @@ struct HubView: View {
                 }
                 .toggleStyle(.button)
                 .help("Show the views of the app on the selected device")
+            }
+            ToolbarItem {
+                Toggle(isOn: Binding(get: { logMode != .hidden && showInspector && panelKind == .data },
+                                     set: { togglePanel(.data, on: $0) })) {
+                    Label("Data", systemImage: "externaldrive")
+                }
+                .toggleStyle(.button)
+                .help("Browse the files, preferences and databases of an app on the selected device")
             }
             ToolbarItem {
                 Toggle(isOn: Binding(get: { logMode != .hidden && showInspector && panelKind == .ai },
@@ -378,6 +387,10 @@ struct HubView: View {
                                         AIPanelView(controller: mcp, kind: kindBinding, isFull: logMode == .full,
                                                     onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                     onClose: { setLogMode(.hidden) })
+                                    } else if panelKind == .data {
+                                        AppDataPanelView(device: device, model: appData, kind: kindBinding, isFull: logMode == .full,
+                                                         onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
+                                                         onClose: { setLogMode(.hidden) })
                                     } else if panelKind == .views {
                                         ViewsPanelView(device: device, model: views, inspector: inspector, kind: kindBinding, isFull: logMode == .full,
                                                        onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
@@ -695,6 +708,7 @@ struct HubView: View {
         case .showLogs: panel(.logs)
         case .showNetwork: panel(.network)
         case .showViews: panel(.views)
+        case .showData: panel(.data)
         case .showAI: panel(.ai)
         case .showTools: changePanels { showInspector.toggle() }
         }
