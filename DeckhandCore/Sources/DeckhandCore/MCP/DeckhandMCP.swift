@@ -43,10 +43,11 @@ public struct DeckhandMCP: Sendable {
         network_requests records the HTTP(S) traffic of a device, with bodies.
         """
 
-    public func makeServer(version: String) -> MCPServer {
+    public func makeServer(version: String, gate: (any MCPGate)? = nil) -> MCPServer {
         var all: [MCPTool] = []
         all += deviceTools()
         all += screenTools()
+        all += waitTools()
         all += viewTools()
         all += appTools()
         all += environmentTools()
@@ -54,7 +55,7 @@ public struct DeckhandMCP: Sendable {
         all += networkTools()
         all += cameraTools()
         all += apkTools()
-        return MCPServer(name: "deckhand", version: version, instructions: Self.instructions, tools: all)
+        return MCPServer(name: "deckhand", version: version, instructions: Self.instructions, tools: all, gate: gate)
     }
 
     /// Ends what the tools keep open between calls.
