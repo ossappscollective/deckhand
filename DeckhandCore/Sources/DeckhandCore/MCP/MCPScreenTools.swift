@@ -35,7 +35,7 @@ extension DeckhandMCP {
                         + "where known, position and size in the pixels of the screenshot, and its state (gone, invisible, clickable, "
                         + "focused…). On Android these are the real views with their classes (androidx.compose.ui.platform.ComposeView, "
                         + "RecyclerView…), more than ui_tree shows; Compose and custom-drawn content appear as one view. On an iOS "
-                        + "simulator it is the accessibility tree (roles, no classes), and needs Baguette. Use it to learn how a "
+                        + "simulator it is only the accessibility tree (roles and labels, no classes, often few levels), and needs Baguette. Use it to learn how a "
                         + "screen is built or why a view is not showing.",
                     properties: ["device": Schema.device,
                                  "query": Schema.string("Only views whose class, identifier or text contains this, with the views around them."),

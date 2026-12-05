@@ -88,7 +88,7 @@ struct ViewsPanelView: View {
                     .buttonStyle(.plain)
             }
             if model.tree?.source == .accessibility {
-                Text("accessibility tree: roles, no view classes")
+                Text("accessibility elements only: iOS gives no view classes, and few levels")
                     .font(.system(size: 10)).foregroundStyle(.tertiary)
             }
         }
