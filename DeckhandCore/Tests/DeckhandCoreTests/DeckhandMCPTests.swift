@@ -175,6 +175,56 @@ struct DeckhandMCPTests {
         #expect(!trimmed.text.contains("hidden"))
     }
 
+    @Test("wait_for_element finds an element at once, and says what it saw when it never comes")
+    func waitForElement() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(loginScreen)
+        let found = try await harness.call("wait_for_element", ["device": "emulator-5554", "label": "Sign in", "timeout_seconds": 0])
+        #expect(!found.isError, "\(found.text)")
+        #expect(found.text.hasPrefix("Button “Sign in” id=com.example:id/login at (540, 880) is on the screen"))
+        let missing = try await harness.call("wait_for_element", ["device": "emulator-5554", "label": "Register", "timeout_seconds": 0])
+        #expect(missing.isError)
+        #expect(missing.text.contains("did not appear within 0 s"))
+        #expect(missing.text.contains("Welcome back"))
+        let gone = try await harness.call("wait_for_element", ["device": "emulator-5554", "label": "Register", "state": "absent", "timeout_seconds": 0])
+        #expect(!gone.isError)
+        let stays = try await harness.call("wait_for_element", ["device": "emulator-5554", "label": "Sign in", "state": "absent", "timeout_seconds": 0])
+        #expect(stays.isError)
+        let nothing = try await harness.call("wait_for_element", ["device": "emulator-5554"])
+        #expect(nothing.text.contains("Give a “label” or an “id”"))
+    }
+
+    @Test("tap_view needs the inspector in the app in front, and says so")
+    func tapViewNeedsInspector() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("tap_view", ["device": "emulator-5554", "ref": "0x1"])
+        #expect(result.isError)
+        #expect(result.text.contains("does not have the inspector"))
+    }
+
+    @Test("get_crashes reads the crash buffer and the ANRs of an Android device")
+    func androidCrashes() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) logcat -b crash -d -v threadtime -t 600"] = .success("""
+            12-05 23:00:01.100  4242  4242 E AndroidRuntime: FATAL EXCEPTION: main
+            12-05 23:00:01.100  4242  4242 E AndroidRuntime: Process: app.example, PID: 4242
+            12-05 23:00:01.100  4242  4242 E AndroidRuntime: java.lang.NullPointerException: no title
+            12-05 23:00:01.100  4242  4242 E AndroidRuntime: \tat app.example.Main.onCreate(Main.kt:12)
+            12-05 23:00:01.100  4242  4242 E AndroidRuntime: \tat android.app.Activity.performCreate(Activity.java:8000)
+            """)
+        harness.runner.responses["\(adb) -s \(serial) shell logcat -b events -d -t 2000 | grep am_anr"] = .success(
+            "12-05 23:01:00.000  1000  1100 I am_anr  : [0,5555,app.slow,949906118,Input dispatching timed out]")
+        let result = try await harness.call("get_crashes", ["device": "emulator-5554"])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text.contains("2 crashes on Pixel_8"))
+        #expect(result.text.contains("app.example: java.lang.NullPointerException: no title"))
+        #expect(result.text.contains("    app.example.Main.onCreate(Main.kt:12)"))
+        #expect(result.text.contains("app.slow: ANR: Input dispatching timed out"))
+        harness.runner.responses["\(adb) -s \(serial) logcat -b crash -d -v threadtime -t 600"] = .success("")
+        harness.runner.responses["\(adb) -s \(serial) shell logcat -b events -d -t 2000 | grep am_anr"] = .success("")
+        #expect(try await harness.call("get_crashes", ["device": "emulator-5554"]).text == "No crashes found on Pixel_8.")
+    }
+
     @Test("an empty tree says why, and what to do")
     func emptyTree() {
         let text = DeckhandMCP.format(ScreenTree(size: ScreenSize(width: 100, height: 200), app: nil, elements: []),
