@@ -179,28 +179,35 @@ struct ViewsPanelView: View {
 
     private func list(of tree: ViewTree) -> some View {
         let rows = rows(of: tree)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in
-                        ViewRow(node: row.node, depth: row.depth, isSelected: row.id == model.selectedId,
-                                isHovered: row.id == model.hoveredId, isFolded: collapsed.contains(row.id),
-                                canFold: search.isEmpty && !row.node.children.isEmpty,
-                                onFold: { if !collapsed.insert(row.id).inserted { collapsed.remove(row.id) } },
-                                onSelect: { model.selectedId = row.id },
-                                onHover: { inside in
-                                    if inside { model.hoveredId = row.id } else if model.hoveredId == row.id { model.hoveredId = nil }
-                                })
-                            .id(row.id)
+        // the views around the selected one: a deep tree is read by its parents
+        let ancestors = Set(model.selectedId.map { tree.path(to: $0).dropLast().map(\.id) } ?? [])
+        return GeometryReader { viewport in
+            ScrollViewReader { proxy in
+                // a deep tree is wider than the list: it scrolls sideways, and keeps every level of its indentation
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { row in
+                            ViewRow(node: row.node, depth: row.depth, isSelected: row.id == model.selectedId,
+                                    isAncestor: ancestors.contains(row.id),
+                                    isHovered: row.id == model.hoveredId, isFolded: collapsed.contains(row.id),
+                                    canFold: search.isEmpty && !row.node.children.isEmpty,
+                                    onFold: { if !collapsed.insert(row.id).inserted { collapsed.remove(row.id) } },
+                                    onSelect: { model.selectedId = row.id },
+                                    onHover: { inside in
+                                        if inside { model.hoveredId = row.id } else if model.hoveredId == row.id { model.hoveredId = nil }
+                                    })
+                                .frame(minWidth: viewport.size.width, alignment: .leading)
+                                .id(row.id)
+                        }
                     }
                 }
-            }
-            .onChange(of: model.selectedId) { _, id in
-                guard let id else { return }
-                // a view picked on the picture may be inside a folded one
-                let folded = tree.path(to: id).dropLast().map(\.id).filter(collapsed.contains)
-                if !folded.isEmpty { collapsed.subtract(folded) }
-                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                .onChange(of: model.selectedId) { _, id in
+                    guard let id else { return }
+                    // a view picked on the picture may be inside a folded one
+                    let folded = tree.path(to: id).dropLast().map(\.id).filter(collapsed.contains)
+                    if !folded.isEmpty { collapsed.subtract(folded) }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                }
             }
         }
     }
@@ -210,6 +217,8 @@ private struct ViewRow: View {
     let node: ViewNode
     let depth: Int
     let isSelected: Bool
+    /// A view that holds the selected one.
+    let isAncestor: Bool
     let isHovered: Bool
     let isFolded: Bool
     let canFold: Bool
@@ -217,54 +226,64 @@ private struct ViewRow: View {
     let onSelect: () -> Void
     let onHover: (Bool) -> Void
 
-    private static let indentLevels = 9
-    private static let indentStep: CGFloat = 9
+    private static let indentStep: CGFloat = 10
 
     var body: some View {
-        HStack(spacing: 4) {
-            // a deep tree (React Native, SwiftUI) would push its names out of the list: indent to a depth, then show the rest as a number
-            Color.clear.frame(width: CGFloat(min(depth, Self.indentLevels)) * Self.indentStep, height: 1)
-            if depth > Self.indentLevels {
-                Text("\(depth)").font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(.tertiary)
-                    .help("Depth \(depth) in the tree")
+        HStack(spacing: 0) {
+            // a line for each level the row is inside, joining the rows of a parent from its first child to its last
+            ForEach(0..<depth, id: \.self) { _ in
+                Color.clear
+                    .frame(width: Self.indentStep)
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.13)).frame(width: 1) }
             }
-            Button(action: onFold) {
-                Image(systemName: isFolded ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 12, height: 14)
-                    .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Button(action: onFold) {
+                    Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(canFold ? 1 : 0)
+                .disabled(!canFold)
+                Text(node.shortName)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .font(.system(size: 11.5, weight: isAncestor ? .bold : .medium, design: .monospaced))
+                    .foregroundStyle(node.isShown ? Color.primary : Color.secondary)
+                    .strikethrough(node.visibility == .gone, color: .secondary)
+                if let label = node.label {
+                    Text("“\(label)”").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
+                if let identifier = node.identifier {
+                    Text(identifier.split(separator: "/").last.map(String.init) ?? identifier)
+                        .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                }
+                Spacer(minLength: 0)
+                if node.visibility != .visible {
+                    Image(systemName: node.visibility == .gone ? "eye.slash" : "eye.slash.fill")
+                        .font(.system(size: 9)).foregroundStyle(.secondary)
+                        .help(node.visibility == .gone ? "Gone: takes no room" : "Invisible: takes room, draws nothing")
+                }
             }
-            .buttonStyle(.plain)
-            .opacity(canFold ? 1 : 0)
-            .disabled(!canFold)
-            Text(node.shortName)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(node.isShown ? Color.primary : Color.secondary)
-                .strikethrough(node.visibility == .gone, color: .secondary)
-            if let label = node.label {
-                Text("“\(label)”").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if let identifier = node.identifier {
-                Text(identifier.split(separator: "/").last.map(String.init) ?? identifier)
-                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if node.visibility != .visible {
-                Image(systemName: node.visibility == .gone ? "eye.slash" : "eye.slash.fill")
-                    .font(.system(size: 9)).foregroundStyle(.secondary)
-                    .help(node.visibility == .gone ? "Gone: takes no room" : "Invisible: takes room, draws nothing")
-            }
+            .padding(.leading, 4)
+            .padding(.trailing, 8)
+            .padding(.vertical, 2)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .background(isSelected ? Color.accentColor.opacity(0.25) : (isHovered ? Color.primary.opacity(0.07) : .clear))
+        .padding(.leading, 6)
+        .background(background)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover(perform: onHover)
+    }
+
+    private var background: Color {
+        if isSelected { return Color.accentColor.opacity(0.25) }
+        if isHovered { return Color.primary.opacity(0.07) }
+        // the parents of the selected view stand out, so a deep row can be followed up to where it belongs
+        return isAncestor ? Color.accentColor.opacity(0.09) : .clear
     }
 }
 
