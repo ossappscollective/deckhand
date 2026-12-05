@@ -20,7 +20,9 @@ struct DeckhandApp: App {
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
     @State private var inspector = InspectorService(
-        dylib: InspectorDylib(bundled: { Bundle.main.path(forResource: "DeckhandInspector", ofType: "zip") }))
+        dylib: InspectorDylib(bundled: { Bundle.main.path(forResource: "DeckhandInspector", ofType: "zip") }),
+        android: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
+                                  locateSDK: { Preferences.locateSDK() }))
 
     init() {
         Preferences.registerDefaults()

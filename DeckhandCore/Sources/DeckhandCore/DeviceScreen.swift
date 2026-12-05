@@ -205,13 +205,24 @@ public struct DeviceScreen: Sendable {
             guard let serial = device.serial else {
                 throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
             }
-            let dump = try await withDeadline(.seconds(15), "dumpsys activity") {
-                try await runner.run(sdk.adbPath, ["-s", serial, "shell", "dumpsys", "activity", "top"])
+            // `dumpsys activity top` lists some tasks and not always the one on the screen: ask which app is in front, then
+            // for the views of that app only, so that what is shown is never another app's
+            let front = try await withDeadline(.seconds(15), "dumpsys activity") {
+                try await runner.run(sdk.adbPath, ["-s", serial, "shell",
+                                                   "dumpsys activity activities | grep -m3 -E 'topResumedActivity|ResumedActivity'"])
             }
-            guard let parsed = AndroidViewDumpParser.parse(dump) else {
+            guard let package = LogAppDiscovery.parseForegroundPackage(front) else {
                 throw ShellError(command: "dumpsys activity", exitCode: 1,
                                  stderr: "No app is showing a window on \(device.name), or it is on the home screen.")
             }
+            let dump = try await withDeadline(.seconds(15), "dumpsys activity") {
+                try await runner.run(sdk.adbPath, ["-s", serial, "shell", "dumpsys", "activity", package])
+            }
+            guard var parsed = AndroidViewDumpParser.parse(dump) else {
+                throw ShellError(command: "dumpsys activity", exitCode: 1,
+                                 stderr: "\(package) gave no views: it may be busy, or draw without views.")
+            }
+            parsed.app = package
             tree = parsed
         case (.ios, false):
             guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading a simulator's views") }

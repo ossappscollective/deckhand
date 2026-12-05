@@ -621,7 +621,8 @@ struct HubView: View {
     /// The views are read while their panel is open, and only for the device in focus. An iOS simulator also gets the
     /// inspector library, which makes the apps that start there from now on tell their views and take changes.
     private func followViews(_ device: Device, visible: Bool) async {
-        let inspectable = device.platform == .ios && !device.isPhysical && device.state == .running
+        // a simulator, or an Android device or emulator: a real iPhone has no inspector
+        let inspectable = (device.platform == .android || !device.isPhysical) && device.state == .running
         guard visible else {
             views.stop()
             for id in inspector.armed { await inspector.disable(id) }

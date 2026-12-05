@@ -42,17 +42,27 @@ public final class InspectorServer: @unchecked Sendable {
     private final class Connection: @unchecked Sendable {
         let serial: Int
         let channel: SocketChannel
+        /// The device of the listener it came in on, when that has one.
+        let deviceId: String?
         var app: InspectorApp?
         var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
-        init(serial: Int, channel: SocketChannel) {
+        init(serial: Int, channel: SocketChannel, deviceId: String?) {
             self.serial = serial
             self.channel = channel
+            self.deviceId = deviceId
         }
     }
 
+    /// A socket apps connect to. The one for iOS simulators has no device: an app says which it is in. The ones for Android
+    /// devices each belong to one, because `adb reverse` gives every device the same name to connect to.
+    private struct Listener {
+        let descriptor: Int32
+        let path: String
+        let deviceId: String?
+    }
+
     private let lock = NSLock()
-    private var listener: Int32 = -1
-    private var running = false
+    private var listeners: [Int32: Listener] = [:]
     private var connections: [Int: Connection] = [:]
     private var nextSerial = 0
     private var nextRequest = 0
@@ -61,10 +71,16 @@ public final class InspectorServer: @unchecked Sendable {
         self.path = path
     }
 
-    public var isRunning: Bool { lock.withLock { running } }
+    public var isRunning: Bool { lock.withLock { !listeners.isEmpty } }
 
+    /// Listens on the default socket, for iOS simulators.
     public func start() throws {
-        guard !isRunning else { return }
+        try listen(path: path, deviceId: nil)
+    }
+
+    /// Listens on another socket, whose connections all come from `deviceId`.
+    public func listen(path: String, deviceId: String?) throws {
+        guard !lock.withLock({ listeners.values.contains { $0.path == path } }) else { return }
         unlink(path)
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw InspectorError.bind("could not create a socket") }
@@ -86,40 +102,66 @@ public final class InspectorServer: @unchecked Sendable {
                 Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard bound == 0, listen(descriptor, 16) == 0 else {
+        guard bound == 0, Darwin.listen(descriptor, 16) == 0 else {
             let reason = String(cString: strerror(errno))
             Darwin.close(descriptor)
             throw InspectorError.bind("could not listen on \(path): \(reason)")
         }
         // only this user's processes may connect
         chmod(path, 0o600)
-        lock.withLock {
-            listener = descriptor
-            running = true
-        }
-        let thread = Thread { [weak self] in self?.acceptLoop(descriptor) }
+        lock.withLock { listeners[descriptor] = Listener(descriptor: descriptor, path: path, deviceId: deviceId) }
+        let thread = Thread { [weak self] in self?.acceptLoop(descriptor, deviceId: deviceId) }
         thread.name = "deckhand.inspector.accept"
         thread.start()
     }
 
-    public func stop() {
-        let (descriptor, open) = lock.withLock { () -> (Int32, [Connection]) in
-            defer {
-                running = false
-                listener = -1
-                connections = [:]
-            }
-            return (listener, Array(connections.values))
+    /// Stops listening on a socket, and drops the apps that came in on it.
+    public func stopListening(path: String) {
+        let (closed, open) = lock.withLock { () -> ([Listener], [Connection]) in
+            let closed = listeners.values.filter { $0.path == path }
+            for listener in closed { listeners[listener.descriptor] = nil }
+            // apps of simulators connect on the default socket and say which they are: they are not dropped by the path alone
+            return (closed, [])
         }
-        if descriptor >= 0 {
-            shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
-            unlink(path)
+        closed.forEach(close)
+        _ = open
+    }
+
+    /// Stops listening for one Android device, and drops its apps.
+    public func stopListening(deviceId: String) {
+        let (closed, open) = lock.withLock { () -> ([Listener], [Connection]) in
+            let closed = listeners.values.filter { $0.deviceId == deviceId }
+            for listener in closed { listeners[listener.descriptor] = nil }
+            let open = connections.values.filter { $0.deviceId == deviceId }
+            for connection in open { connections[connection.serial] = nil }
+            return (closed, open)
         }
+        closed.forEach(close)
         for connection in open {
             connection.channel.close()
             failPending(of: connection, with: InspectorError.disconnected)
         }
+    }
+
+    public func stop() {
+        let (closed, open) = lock.withLock { () -> ([Listener], [Connection]) in
+            defer {
+                listeners = [:]
+                connections = [:]
+            }
+            return (Array(listeners.values), Array(connections.values))
+        }
+        closed.forEach(close)
+        for connection in open {
+            connection.channel.close()
+            failPending(of: connection, with: InspectorError.disconnected)
+        }
+    }
+
+    private func close(_ listener: Listener) {
+        shutdown(listener.descriptor, SHUT_RDWR)
+        Darwin.close(listener.descriptor)
+        unlink(listener.path)
     }
 
     /// Every connected app.
@@ -203,8 +245,8 @@ public final class InspectorServer: @unchecked Sendable {
 
     // MARK: Connections
 
-    private func acceptLoop(_ descriptor: Int32) {
-        while lock.withLock({ running && listener == descriptor }) {
+    private func acceptLoop(_ descriptor: Int32, deviceId: String?) {
+        while lock.withLock({ listeners[descriptor] != nil }) {
             let client = accept(descriptor, nil, nil)
             if client < 0 {
                 if errno == EINTR { continue }
@@ -213,7 +255,7 @@ public final class InspectorServer: @unchecked Sendable {
             let channel = SocketChannel(descriptor: client)
             let connection = lock.withLock { () -> Connection in
                 nextSerial += 1
-                let connection = Connection(serial: nextSerial, channel: channel)
+                let connection = Connection(serial: nextSerial, channel: channel, deviceId: deviceId)
                 connections[connection.serial] = connection
                 return connection
             }
@@ -240,7 +282,9 @@ public final class InspectorServer: @unchecked Sendable {
         case "hello":
             lock.withLock {
                 connection.app = InspectorApp(pid: message["pid"]?.int ?? 0, bundleId: message["bundle"]?.string ?? "",
-                                              name: message["name"]?.string ?? "", udid: message["udid"]?.string ?? "",
+                                              name: message["name"]?.string ?? "",
+                                              // the socket an Android app came in on says which device it is on
+                                              udid: connection.deviceId ?? message["udid"]?.string ?? "",
                                               isActive: message["active"]?.bool ?? false)
             }
             onChange?()
