@@ -280,7 +280,7 @@ private struct InstallAppView: View {
 
     private var extensions: [String] {
         Array(Set(targets.devices.flatMap { device -> [String] in
-            guard device.platform == .ios else { return ["apk", "aab", "apks"] }
+            guard device.platform == .ios else { return ["apk", "apkm", "xapk", "aab", "apks"] }
             return device.isPhysical ? ["ipa", "app", "gz", "zip"] : ["app", "gz", "zip"]
         }))
     }
@@ -290,7 +290,7 @@ private struct InstallAppView: View {
             return "Each device takes the builds that fit it (.apk on Android, .app or .tar.gz on a simulator, .ipa on an iPhone); the others are skipped."
         }
         let device = targets.primary
-        guard device.platform == .ios else { return "An .apk, an .apks set, or an .aab (needs bundletool: brew install bundletool)." }
+        guard device.platform == .ios else { return "An .apk, an .apkm or .xapk bundle, an .apks set, or an .aab (.apks and .aab need bundletool: brew install bundletool)." }
         return device.isPhysical ? "A signed .ipa or .app, or a .tar.gz / .zip containing one."
                                  : "A .app, or a .tar.gz / .zip containing one (EAS and Expo builds work)."
     }

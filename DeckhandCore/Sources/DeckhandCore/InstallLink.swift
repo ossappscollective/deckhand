@@ -31,7 +31,7 @@ public enum InstallLink {
 
     static func platform(of url: URL) -> Platform? {
         let path = url.path.lowercased()
-        if path.hasSuffix(".apk") || path.hasSuffix(".aab") || path.hasSuffix(".apks") { return .android }
+        if [".apk", ".apkm", ".xapk", ".aab", ".apks"].contains { path.hasSuffix($0) } { return .android }
         if path.hasSuffix(".tar.gz") || path.hasSuffix(".tgz") || path.hasSuffix(".ipa") || path.hasSuffix(".app") {
             return .ios
         }

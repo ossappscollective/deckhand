@@ -129,7 +129,7 @@ public enum FileDrop {
         let archive = name.hasSuffix(".tar.gz") || ext == "tgz" || ext == "zip"
         switch device.platform {
         case .android:
-            return ["apk", "aab", "apks"].contains(ext) ? .install : .push
+            return ["apk", "apkm", "xapk", "aab", "apks"].contains(ext) ? .install : .push
         case .ios where device.isPhysical:
             return ext == "ipa" || ext == "app" || archive ? .install : .unsupported("Only .ipa and .app files can be dropped on an iPhone or iPad")
         case .ios:
@@ -489,10 +489,11 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", RemoteShell.quote(url)])
     }
 
-    /// Installs an `.apk`, an `.apks` set, or an `.aab` (turned into device-specific APKs with bundletool).
+    /// Installs an `.apk`, an `.apkm` or `.xapk` (a zip of split APKs), an `.apks` set, or an `.aab` (turned into
+    /// device-specific APKs with bundletool).
     public func install(_ device: Device, source: String) async throws {
         let path = try await AppPackageResolver(runner: runner, fileExtension: "apk",
-                                                acceptedExtensions: ["apk", "aab", "apks"],
+                                                acceptedExtensions: ["apk", "apkm", "xapk", "aab", "apks"],
                                                 temporaryDirectory: temporaryDirectory).resolve(source)
         switch URL(fileURLWithPath: path).pathExtension.lowercased() {
         case "aab":
@@ -503,9 +504,25 @@ public struct EmulatorTools: Sendable {
             try await installApks(device, apks)
         case "apks":
             try await installApks(device, path)
+        case "apkm", "xapk":
+            try await installSplits(device, bundle: path)
         default:
             try await adb(device, ["install", "-r", "-t", path])
         }
+    }
+
+    /// An `.apkm` (APKMirror) or `.xapk` is a zip of the base APK and its splits: unpacked, and installed together as one app.
+    private func installSplits(_ device: Device, bundle: String) async throws {
+        let directory = "\(temporaryDirectory)/deckhand-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try await runner.run("/usr/bin/unzip", ["-q", bundle, "-d", directory])
+        let found = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [])
+            .filter { $0.lowercased().hasSuffix(".apk") }.sorted()
+        guard !found.isEmpty else {
+            throw ShellError(command: "install", exitCode: 1, stderr: "No .apk found in \((bundle as NSString).lastPathComponent)")
+        }
+        try await adb(device, ["install-multiple", "-r", "-t"] + found.map { "\(directory)/\($0)" })
     }
 
     private func installApks(_ device: Device, _ apks: String) async throws {

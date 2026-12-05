@@ -582,3 +582,51 @@ private let ipad = Device(id: "UDID-2", name: "iPad Pro", platform: .ios, osVers
     #expect(vm.message?.text == "Installed app · skipped iPhone 16 Pro")
     #expect(vm.message?.isError == false)
 }
+
+/// Unpacks for real and records the rest, for the installs that read what an archive held.
+private struct UnzippingRunner: ShellRunner {
+    let recorder = MockShellRunner()
+
+    func run(_ executable: String, _ arguments: [String]) async throws -> String {
+        if executable == "/usr/bin/unzip" { return try await ProcessShellRunner().run(executable, arguments) }
+        return try await recorder.run(executable, arguments)
+    }
+
+    func launchDetached(_ executable: String, _ arguments: [String], failureWindow: Duration) async throws {}
+}
+
+private func makeBundle(named name: String, files: [String], in directory: String) async throws -> String {
+    let payload = "\(directory)/payload"
+    try FileManager.default.createDirectory(atPath: payload, withIntermediateDirectories: true)
+    for file in files { try "x".write(toFile: "\(payload)/\(file)", atomically: true, encoding: .utf8) }
+    let bundle = "\(directory)/\(name)"
+    try await ProcessShellRunner().run("/bin/sh", ["-c", "cd '\(payload)' && /usr/bin/zip -q '\(bundle)' \(files.joined(separator: " "))"])
+    return bundle
+}
+
+@Test func installTakesAnApkmAsOneAppOfSeveralSplits() async throws {
+    let directory = NSTemporaryDirectory() + "DeckhandTests-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let bundle = try await makeBundle(named: "app.apkm", files: ["info.json", "base.apk", "split_config.en.apk"], in: directory)
+    let runner = UnzippingRunner()
+    let tools = EmulatorTools(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd", namer: fixedNamer,
+                              temporaryDirectory: directory)
+    try await tools.install(avd, source: bundle)
+    let command = try #require(runner.recorder.commands.first)
+    #expect(runner.recorder.commands.count == 1)
+    #expect(command.hasPrefix("\(adb) install-multiple -r -t \(directory)/deckhand-"))
+    #expect(command.contains("/base.apk "))
+    #expect(command.hasSuffix("/split_config.en.apk"))
+    #expect(!command.contains("info.json"))
+}
+
+@Test func apkmWithoutAnApkSaysSo() async throws {
+    let directory = NSTemporaryDirectory() + "DeckhandTests-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let bundle = try await makeBundle(named: "empty.xapk", files: ["manifest.json"], in: directory)
+    let runner = UnzippingRunner()
+    let tools = EmulatorTools(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd", namer: fixedNamer,
+                              temporaryDirectory: directory)
+    await #expect(throws: ShellError.self) { try await tools.install(avd, source: bundle) }
+    #expect(runner.recorder.commands.isEmpty)
+}

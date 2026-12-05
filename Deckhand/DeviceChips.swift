@@ -32,6 +32,7 @@ struct DeviceChips<Accessory: View>: View {
         let isShown = selection.shows(entry.id)
         return HStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 3).fill(entry.tint).frame(width: 9, height: 9)
+            PlatformBadge(device: entry.device, size: 11)
             Text(entry.device.name).font(.system(size: 11)).lineLimit(1)
             accessory(entry)
         }

@@ -10,6 +10,8 @@ private let adb = "/sdk/platform-tools/adb -s emulator-5554"
 @Test func androidDropsInstallPackagesAndCopyEverythingElse() {
     #expect(FileDrop.action(for: "/x/app.apk", on: emulator) == .install)
     #expect(FileDrop.action(for: "/x/app.AAB", on: emulator) == .install)
+    #expect(FileDrop.action(for: "/x/app.apkm", on: emulator) == .install)
+    #expect(FileDrop.action(for: "/x/App.XAPK", on: emulator) == .install)
     #expect(FileDrop.action(for: "/x/photo.jpg", on: emulator) == .push)
     #expect(FileDrop.action(for: "/x/notes.txt", on: emulator) == .push)
 }

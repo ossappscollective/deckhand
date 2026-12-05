@@ -156,6 +156,7 @@ private struct PaneHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 3).fill(chrome.tint).frame(width: 9, height: 9)
+            PlatformBadge(device: device)
             Text(device.name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
             Circle().fill(SidebarRow.color(for: device.state)).frame(width: 7, height: 7)
             Spacer(minLength: 4)
