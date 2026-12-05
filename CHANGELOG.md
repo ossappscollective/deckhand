@@ -6,6 +6,7 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **APK Library** for Android: drop `.apk`, `.apks`, `.apkm` or `.xapk` files on the library (sidebar → APK Library, or the APK Library section of an Android device's tools) and Deckhand keeps a copy, with the name, icon and version read from the build, so there is no need to download it again. The section of the focused emulator or phone lists the library, shows which apps are installed on it (and whether it is another version), and installs, updates, opens or uninstalls them in one click; another version of the same app is kept next to the first. Names and versions come from `aapt2` in the Android SDK's build-tools (bundles carry their own)
 - A platform logo in the header of each pane and on the device chips of the log and network panels (Apple's for iOS, the Android robot's for Android), to tell the two apart when both are in the window; its tooltip says whether it is a simulator, an emulator or a phone
 - Android: `.apkm` and `.xapk` bundles install like an `.apk`, from a drop on the window, Install App or a link (their split APKs are installed together with `adb install-multiple`)
 - Settings → Mirror → **Keep the camera ready in the simulators shown**: the simulator camera library stays loaded in the simulators in the window, so apps that start from then on can use a camera you start afterwards with no restart. Off by default, because until a camera is started those apps see one that shows nothing instead of none
@@ -83,6 +84,8 @@ All notable changes to Deckhand are documented here.
 - Virtual camera for iOS simulators (webcam, image or looping video), using Baguette's injected `VirtualCamera.dylib`, plus a Relaunch action for simulator apps
 
 ### Changed
+
+- Android installs allow a version downgrade (`adb install -d`), so an older build from the APK Library replaces a newer one where Android permits it
 
 - An iOS simulator's picture is taken from the simulator's own framebuffer (the surface Simulator and Device Hub draw from) and shown as it is, with no H.264 encoder, decoder or pipe in between, so it follows the simulator frame for frame. It needs the Xcode's private SimulatorKit, and falls back to Baguette's stream, then to screenshots, when that is not available
 - The Android emulator's picture comes from the emulator's own screen stream instead of an H.264 encoder running inside the emulated device, which shared the emulator's CPU and made the picture stutter: moving things stay smooth, with no hiccups every few frames. Touch, keys and the clipboard still go through scrcpy (or adb when scrcpy is not installed), and an emulator without a gRPC server, or a phone, keeps the scrcpy and `screenrecord` engines

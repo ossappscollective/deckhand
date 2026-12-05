@@ -22,6 +22,9 @@ struct HubView: View {
     @AppStorage("hubInspectorFraction") private var inspectorFraction = 0.38
     @State private var dragStartWidth: CGFloat?
     @State private var creating: Platform?
+    /// Whether the window shows the app library in place of a device.
+    @State private var showingLibrary = false
+    @Environment(ApkLibraryViewModel.self) private var apkLibrary
     @State private var mirrors = MirrorStage()
     /// Whether the tools column acts on the focused device or on every running device on the stage.
     @State private var toolScope = ToolScope.focused
@@ -134,7 +137,10 @@ struct HubView: View {
         view
         .focusedSceneValue(\.hubActions, HubActions(device: selected, isRecording: selected.map { tools.isRecording($0) } ?? false,
                                                    perform: { perform($0) }))
-        .onChange(of: router.selection) { _, _ in creating = nil }
+        .onChange(of: router.selection) { _, _ in
+            creating = nil
+            showingLibrary = false
+        }
         .background(WindowAccessor { windowFit.attach($0) })
         // a panel shown or hidden: the window takes the width at the same time, so the picture keeps its size
         .onChange(of: columnVisibility) { old, new in sidebarChanged(from: old, to: new) }
@@ -206,7 +212,22 @@ struct HubView: View {
 
     /// What the sidebar selects is the stage: a click shows one device alone, ⌘-click adds or takes off one.
     private var stageSelection: Binding<Set<String>> {
-        Binding(get: { Set(workspace.stage) }, set: { select($0) })
+        Binding(get: { showingLibrary ? [Self.libraryTag] : Set(workspace.stage) }, set: { selectRow($0) })
+    }
+
+    /// The library is a row of the sidebar's list, so it highlights like a device; it shows alone, and the stage is kept
+    /// behind it for when a device is chosen again.
+    private static let libraryTag = "deckhand.apk-library"
+
+    private func selectRow(_ ids: Set<String>) {
+        let devices = ids.subtracting([Self.libraryTag])
+        if ids.contains(Self.libraryTag), !showingLibrary || devices.isEmpty {
+            showingLibrary = true
+            creating = nil
+            return
+        }
+        showingLibrary = false
+        select(devices)
     }
 
     private func select(_ ids: Set<String>) {
@@ -230,6 +251,10 @@ struct HubView: View {
             deviceSection("Android Emulators", list.androidDevices, error: list.androidError)
             if !list.physicalDevices.isEmpty || list.physicalError != nil {
                 deviceSection("Physical Devices", list.physicalDevices, error: list.physicalError)
+            }
+            Section("Library") {
+                LibrarySidebarRow(count: apkLibrary.entries.count)
+                    .tag(Self.libraryTag)
             }
         }
         .listStyle(.sidebar)
@@ -297,6 +322,8 @@ struct HubView: View {
             CreateDeviceView(platform: platform, onDone: { creating = nil })
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
+        } else if showingLibrary {
+            ApkLibraryView()
         } else if let device = selected {
             GeometryReader { geometry in
                 let split = splitWidths(total: geometry.size.width)
@@ -800,6 +827,32 @@ struct SidebarRow: View {
         case .stopped: Color(nsColor: .tertiaryLabelColor)
         case .unavailable: .red
         }
+    }
+}
+
+/// The library's row in the sidebar, drawn like a device's: the same insets and the same pill under the pointer.
+private struct LibrarySidebarRow: View {
+    let count: Int
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "shippingbox").frame(width: 8 + 4).foregroundStyle(.secondary)
+            Text("APK Library").lineLimit(1)
+            Spacer(minLength: 4)
+            if count > 0 { Text("\(count)").font(.system(size: 11)).foregroundStyle(.secondary) }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(
+            Group {
+                if hovering {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.08)).padding(.horizontal, 10)
+                }
+            })
     }
 }
 

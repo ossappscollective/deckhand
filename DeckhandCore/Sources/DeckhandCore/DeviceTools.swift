@@ -507,7 +507,7 @@ public struct EmulatorTools: Sendable {
         case "apkm", "xapk":
             try await installSplits(device, bundle: path)
         default:
-            try await adb(device, ["install", "-r", "-t", path])
+            try await adb(device, ["install", "-r", "-t", "-d", path])
         }
     }
 
@@ -522,7 +522,7 @@ public struct EmulatorTools: Sendable {
         guard !found.isEmpty else {
             throw ShellError(command: "install", exitCode: 1, stderr: "No .apk found in \((bundle as NSString).lastPathComponent)")
         }
-        try await adb(device, ["install-multiple", "-r", "-t"] + found.map { "\(directory)/\($0)" })
+        try await adb(device, ["install-multiple", "-r", "-t", "-d"] + found.map { "\(directory)/\($0)" })
     }
 
     private func installApks(_ device: Device, _ apks: String) async throws {
@@ -545,6 +545,20 @@ public struct EmulatorTools: Sendable {
             : Array(user)
         return all.map { InstalledApp(id: $0, name: $0, isSystem: !user.contains($0)) }
             .sorted { $0.id < $1.id }
+    }
+
+    /// The version code of every package on the device, by package name; 0 where the device does not say.
+    public func installedVersions(_ device: Device) async throws -> [String: Int] {
+        Self.parseVersionedPackages(try await adb(device, ["shell", "pm", "list", "packages", "--show-versioncode"]))
+    }
+
+    static func parseVersionedPackages(_ output: String) -> [String: Int] {
+        var versions: [String: Int] = [:]
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let match = line.firstMatch(of: /^package:(\S+)(?:\s+versionCode:(\d+))?/) else { continue }
+            versions[String(match.1)] = match.2.flatMap { Int($0) } ?? 0
+        }
+        return versions
     }
 
     public func launch(_ device: Device, app: String) async throws {
