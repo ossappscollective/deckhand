@@ -158,8 +158,11 @@ extension InspectorService: ViewEditing {
     }
 
     public func reset(ref: String?, on device: Device) async throws {
-        var parameters: [String: JSONValue] = [:]
-        if let ref { parameters["ref"] = .string(ref) }
-        _ = try await server.request(udid: device.id, op: "reset", parameters)
+        guard let ref else {
+            // everything that was changed, in every app that has the library
+            try await server.requestAll(udid: device.id, op: "reset")
+            return
+        }
+        _ = try await server.request(udid: device.id, op: "reset", ["ref": .string(ref)])
     }
 }

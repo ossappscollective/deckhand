@@ -71,15 +71,19 @@ extension DeckhandMCP {
         guard device.platform == .ios, !device.isPhysical else { return (try await screen.viewTree(device), nil) }
         await inspector.enable(device)
         var failure: String?
-        do { return (try await inspector.tree(for: device), nil) } catch { failure = ErrorMessage.friendly(error) }
-        let tree = try await screen.viewTree(device)
-        if inspector.app(on: device) != nil, let failure {
-            return (tree, "(The app has the inspector, but it failed: \(failure))")
+        do {
+            return (try await inspector.tree(for: device), nil)
+        } catch InspectorError.noApp {
+            // the app in front was started before the library was loaded
+        } catch {
+            failure = ErrorMessage.friendly(error)
         }
+        let tree = try await screen.viewTree(device)
+        if let failure { return (tree, "(The app has the inspector, but it failed: \(failure))") }
         guard inspector.isArmed(device) else {
             return (tree, "(The inspector could not be loaded: \(inspector.error ?? "unknown reason"))")
         }
-        return (tree, "(Accessibility elements only. The inspector is loaded in this simulator now: relaunch_app the app, then ask again "
+        return (tree, "(Accessibility elements only: this app started before the inspector was loaded. relaunch_app it, then ask again "
                 + "for every view with its class.)")
     }
 

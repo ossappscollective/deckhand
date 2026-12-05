@@ -19,7 +19,7 @@ public enum InspectorError: LocalizedError, Equatable, CustomStringConvertible, 
 
     public var description: String {
         switch self {
-        case .noApp: "No app of this simulator has the inspector in it: it is loaded when an app starts"
+        case .noApp: "The app in front of this simulator does not have the inspector: it is loaded when an app starts"
         case .disconnected: "The app closed its connection"
         case .timeout: "The app did not answer"
         case .app(let message): message
@@ -135,15 +135,37 @@ public final class InspectorServer: @unchecked Sendable {
 
     // MARK: Requests
 
-    /// Asks the app that is in front on `udid` (or the one that connected last), and gives its answer.
+    /// Asks the app that is in front on `udid`, and gives its answer. An app that is in the background is not asked: it may
+    /// be alive and connected, but it is not what the screen shows, and answering from it would keep showing an app the
+    /// person has left.
     public func request(udid: String, op: String, _ parameters: [String: JSONValue] = [:],
                         timeout: Duration = .seconds(10)) async throws -> JSONValue {
-        let (connection, id) = try lock.withLock { () -> (Connection, Int) in
-            let candidates = connections.values.filter { $0.app?.udid == udid }
-                .sorted { ($0.app?.isActive == true ? 1 : 0, $0.serial) > ($1.app?.isActive == true ? 1 : 0, $1.serial) }
-            guard let chosen = candidates.first else { throw InspectorError.noApp }
+        let connection = try lock.withLock { () -> Connection in
+            let front = connections.values.filter { $0.app?.udid == udid && $0.app?.isActive == true }
+                .max { $0.serial < $1.serial }
+            guard let front else { throw InspectorError.noApp }
+            return front
+        }
+        return try await ask(connection, op: op, parameters, timeout: timeout)
+    }
+
+    /// Asks every connected app of `udid`, front or not: for what has to reach them all, such as putting changes back. The
+    /// first failure is thrown once all have answered.
+    public func requestAll(udid: String, op: String, _ parameters: [String: JSONValue] = [:],
+                           timeout: Duration = .seconds(10)) async throws {
+        let all = lock.withLock { connections.values.filter { $0.app?.udid == udid }.sorted { $0.serial < $1.serial } }
+        guard !all.isEmpty else { throw InspectorError.noApp }
+        var failure: Error?
+        for connection in all {
+            do { _ = try await ask(connection, op: op, parameters, timeout: timeout) } catch { failure = failure ?? error }
+        }
+        if let failure { throw failure }
+    }
+
+    private func ask(_ connection: Connection, op: String, _ parameters: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
+        let id = lock.withLock { () -> Int in
             nextRequest += 1
-            return (chosen, nextRequest)
+            return nextRequest
         }
         var message = parameters
         message["t"] = "req"
