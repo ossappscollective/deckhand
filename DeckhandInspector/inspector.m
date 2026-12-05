@@ -104,6 +104,12 @@ static NSDictionary *describeView(UIView *view, int depth, BOOL parentShown, id<
     if (view.clipsToBounds) [traits addObject:@"clips"];
     if (isKind(view, @"UIControl") && !((UIControl *)view).enabled) [traits addObject:@"disabled"];
     if (view.isFirstResponder) [traits addObject:@"focused"];
+    // something a finger does something to: a control, or a view with a tap recognizer
+    BOOL tappable = isKind(view, @"UIControl");
+    if (!tappable) for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
+        if (recognizer.enabled && [recognizer isKindOfClass:cls(@"UITapGestureRecognizer")]) { tappable = YES; break; }
+    }
+    if (tappable && view.userInteractionEnabled) [traits addObject:@"clickable"];
     NSMutableArray *children = [NSMutableArray array];
     if (depth < kMaxDepth) {
         for (UIView *sub in view.subviews) [children addObject:describeView(sub, depth + 1, shown, space)];

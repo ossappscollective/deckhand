@@ -6,6 +6,8 @@ import Observation
 @Observable
 public final class ViewInspectorViewModel {
     public private(set) var tree: ViewTree?
+    /// What is wrong with the screen for a screen reader or a thumb, kept with the tree.
+    public private(set) var issues: [AuditIssue] = []
     public private(set) var device: Device?
     public private(set) var error: String?
     public private(set) var isLoading = false
@@ -56,6 +58,7 @@ public final class ViewInspectorViewModel {
         wanted = device
         if device?.id != self.device?.id {
             tree = nil
+            issues = []
             selectedId = nil
             hoveredId = nil
             error = nil
@@ -100,6 +103,7 @@ public final class ViewInspectorViewModel {
             if fresh != tree {
                 keepSelection(in: fresh)
                 tree = fresh
+                issues = AccessibilityAudit.run(fresh, platform: device.platform)
                 if let selected, selected.ref != propertiesRef, editor != nil { loadProperties() }
             }
         } catch is CancellationError {

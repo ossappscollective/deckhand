@@ -46,6 +46,29 @@ extension DeckhandMCP {
                 try await inspector.attachAndroid(device, package: package)
                 return .text("\(package) has the inspector now: view_tree shows its views with their text. It ends when the app quits.")
             },
+            MCPTool(name: "accessibility_audit",
+                    description: "Checks the screen for what makes an app hard to use with a screen reader or a thumb: controls that can be "
+                        + "touched but have no label (so VoiceOver or TalkBack says nothing for them), and touch targets smaller than "
+                        + "44 pt (iOS) or 48 dp (Android). Each finding names the view, where it is and, with the inspector, its "
+                        + "@address. Labels need the view tree with text: an iOS simulator's accessibility tree or inspector, an Android "
+                        + "app with attach_view_inspector (the device's dump has none, and then only sizes are checked).",
+                    properties: ["device": Schema.device], readOnly: true) { arguments in
+                let device = try await device(arguments)
+                let (tree, note) = try await viewTree(of: device)
+                let issues = AccessibilityAudit.run(tree, platform: device.platform)
+                var lines = ["\(issues.count) issues in \(tree.count) views" + (tree.app.map { " of \($0)" } ?? "")]
+                for issue in issues.sorted(by: { $0.severity != $1.severity ? $0.severity > $1.severity : false }) {
+                    var line = "[\(issue.severity.rawValue)] \(issue.rule.title): \(issue.message)"
+                    if let node = tree.node(id: issue.nodeId) {
+                        line += " at (\(node.centerX), \(node.centerY))"
+                        if let identifier = node.identifier { line += " #\(identifier)" }
+                        if let ref = node.ref { line += " @\(ref)" }
+                    }
+                    lines.append(line)
+                }
+                if let note { lines.append(note) }
+                return .text(Self.clipped(lines.joined(separator: "\n")))
+            },
             MCPTool(name: "view_properties",
                     description: "The properties of one view of an iOS simulator's app, from view_tree's @address: hidden, alpha, "
                         + "frame, colours, corner radius, text and so on, with the type of each, the ones that can be changed, and "
