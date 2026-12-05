@@ -23,6 +23,10 @@ final class MCPController {
         }
     }
 
+    /// What the AI may do, and what it did.
+    let policy: MCPPolicy
+    let log = MCPActivityLog()
+
     private(set) var state: State = .off
     private(set) var token: String
     var isEnabled: Bool {
@@ -30,6 +34,24 @@ final class MCPController {
             guard isEnabled != oldValue else { return }
             defaults.set(isEnabled, forKey: Preferences.mcpEnabledKey)
             apply()
+        }
+    }
+    /// Nothing the AI asks runs, until it is turned off again. Not kept: a new launch starts with it off.
+    var isPaused = false {
+        didSet { policy.paused = isPaused }
+    }
+    /// The AI may look and not change anything.
+    var isReadOnly: Bool {
+        didSet {
+            policy.readOnly = isReadOnly
+            defaults.set(isReadOnly, forKey: Preferences.mcpReadOnlyKey)
+        }
+    }
+    /// The AI may erase, uninstall, clear data and run a shell.
+    var allowsDestructive: Bool {
+        didSet {
+            policy.allowsDestructive = allowsDestructive
+            defaults.set(allowsDestructive, forKey: Preferences.mcpAllowDestructiveKey)
         }
     }
     var port: Int {
@@ -53,6 +75,11 @@ final class MCPController {
         self.token = token
         tokenBox = TokenBox(token)
         isEnabled = defaults.bool(forKey: Preferences.mcpEnabledKey)
+        let readOnly = defaults.bool(forKey: Preferences.mcpReadOnlyKey)
+        let allowsDestructive = defaults.object(forKey: Preferences.mcpAllowDestructiveKey) as? Bool ?? true
+        isReadOnly = readOnly
+        self.allowsDestructive = allowsDestructive
+        policy = MCPPolicy(readOnly: readOnly, allowsDestructive: allowsDestructive)
         let savedPort = defaults.integer(forKey: Preferences.mcpPortKey)
         port = savedPort > 0 ? savedPort : 8765
     }
@@ -102,7 +129,8 @@ final class MCPController {
             state = .off
             return
         }
-        let endpoint = MCPEndpoint(server: mcp.makeServer(version: Self.version), token: { [tokenBox] in tokenBox.value })
+        let gate = MCPActivityGate(policy: policy, log: log)
+        let endpoint = MCPEndpoint(server: mcp.makeServer(version: Self.version, gate: gate), token: { [tokenBox] in tokenBox.value })
         let server = LocalHTTPServer(port: port) { await endpoint.handle($0) }
         do {
             state = .running(port: try server.start())

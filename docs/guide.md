@@ -179,10 +179,15 @@ The server is part of the app and works on the same devices and models as the wi
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
 | Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `adb_shell` |
+| Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
 | Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions` |
 | Camera | `camera_start`, `camera_stop` (iOS simulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |
+
+**What the AI did, and your hand on it.** The **AI** tab of the bottom panel (⌥⌘6) lists every call as it happens: the tool, what it was asked, whether it worked, how long it took and the error when it did not. **Pause AI** refuses everything an assistant asks until you resume. **Read-only** (the shield menu, or Settings › MCP) lets it look (screenshots, trees, logs) and refuses what changes anything; **Allow destructive tools** off refuses erase, uninstall, clear data and `adb_shell`. A refused call comes back to the model with the reason, so it can tell you. The pause is not kept across launches; the two limits are.
+
+For flows that do not flake: `wait_for_element` waits for an element to appear or to go (with `timeout_seconds` 0 it is an assertion), `wait_for_idle` waits until the screen stops changing, `tap_view` taps a view by its `@address`, and `get_crashes` gives the exception and the top of the stack of the app's latest crashes (iOS simulator reports, Android crash buffer and ANRs).
 
 Every tool takes a `device` (id, serial, name or a part of the name; left out, the only running device). **Coordinates are pixels of the screenshot**: `screenshot` says its size, `ui_tree` lists each element with its centre in the same space, and `tap`, `swipe` and `tap_element` use it, on iOS and Android alike. `ui_tree` reads the accessibility tree of an iOS simulator through Baguette (`baguette describe-ui`) and Android's uiautomator; a real iPhone cannot be read. On a simulator, touch, swipe, keys and typing need Baguette too, like the mirror; a real iPhone cannot be touched at all. Android types ASCII only through `adb`.
 

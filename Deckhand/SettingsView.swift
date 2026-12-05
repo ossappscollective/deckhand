@@ -173,6 +173,11 @@ struct SettingsView: View {
             Text("Claude Code, Cursor and other MCP clients can then list and boot devices, look at their screen, tap and type, install apps, read logs and record network traffic. Deckhand listens on this Mac only (127.0.0.1), and a client needs the token below.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Toggle("Read-only: the AI can look but not change anything", isOn: $mcp.isReadOnly)
+            Toggle("Allow destructive tools: erase, uninstall, clear data, shell", isOn: $mcp.allowsDestructive)
+            Text("What an AI asked and what ran is in the AI tab of the window's bottom panel, where it can also be paused.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("Port") {
                 TextField("Port", value: $mcp.port, format: .number.grouping(.never))
                     .labelsHidden()
