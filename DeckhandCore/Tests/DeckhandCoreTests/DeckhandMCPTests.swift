@@ -1,0 +1,419 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import DeckhandCore
+
+private let adb = "/sdk/platform-tools/adb"
+private let serial = "emulator-5554"
+
+private struct ChunkStreamer: ByteStreaming {
+    let chunks: [Data]
+    func stream(_ executable: String, _ arguments: [String]) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { continuation in
+            for chunk in chunks { continuation.yield(chunk) }
+            continuation.finish()
+        }
+    }
+}
+
+/// One running simulator and one running emulator, behind a mock shell.
+@MainActor
+private struct Harness {
+    let runner = MockShellRunner()
+    let mcp: DeckhandMCP
+    let server: MCPServer
+
+    init(baguette: String? = nil, streamer: any ByteStreaming = ChunkStreamer(chunks: []), android: Bool = true) async {
+        runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(
+            #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-5":[{"udid":"SIM-1","name":"iPhone 16","state":"Booted","isAvailable":true},{"udid":"SIM-2","name":"iPad Air","state":"Shutdown","isAvailable":true}]}}"#)
+        runner.responses["\(adb) -s \(serial) emu avd name"] = .success("Pixel_8\r\nOK\r\n")
+        if android {
+            runner.responses["/sdk/emulator/emulator -list-avds"] = .success("Pixel_8\n")
+            runner.responses["\(adb) devices"] = .success("List of devices attached\n\(serial)\tdevice\n")
+        } else {
+            runner.responses["/sdk/emulator/emulator -list-avds"] = .success("")
+            runner.responses["\(adb) devices"] = .success("List of devices attached\n")
+        }
+        let sdk: @Sendable () -> AndroidSDK? = { AndroidSDK(root: "/sdk") }
+        let devices = DeviceListViewModel(runner: runner, locateSDK: sdk)
+        let tools = DeviceToolsViewModel(runner: runner, locateSDK: sdk)
+        let network = NetworkViewModel(runner: runner, locateSDK: sdk)
+        let camera = VirtualCameraViewModel()
+        let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
+                                          locateSDK: sdk)
+        mcp = DeckhandMCP(devices: devices, tools: tools, network: network, camera: camera, apkLibrary: library,
+                          runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
+        server = mcp.makeServer(version: "test")
+        await devices.refresh()
+    }
+
+    struct Result {
+        let text: String
+        let isError: Bool
+        let content: [JSONValue]
+    }
+
+    func call(_ name: String, _ arguments: [String: JSONValue] = [:]) async throws -> Result {
+        let message: JSONValue = ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": ["name": .string(name), "arguments": .object(arguments)]]
+        let data = try #require(await server.handle(try JSONEncoder().encode(message)))
+        let answer = try JSONDecoder().decode(JSONValue.self, from: data)
+        let result = try #require(answer["result"], "no result: \(answer.text)")
+        let content = result["content"]?.array ?? []
+        return Result(text: content.compactMap { $0["text"]?.string }.joined(separator: "\n"),
+                      isError: result["isError"]?.bool ?? false, content: content)
+    }
+}
+
+private let loginScreen = """
+    <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+    <hierarchy rotation="0">
+      <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example" content-desc="" clickable="false" enabled="true" scrollable="false" bounds="[0,0][1080,2400]">
+        <node index="0" text="Welcome back" resource-id="com.example:id/title" class="android.widget.TextView" package="com.example" content-desc="" clickable="false" enabled="true" scrollable="false" bounds="[100,300][980,420]" />
+        <node index="1" text="" resource-id="com.example:id/email" class="android.widget.EditText" package="com.example" content-desc="" clickable="true" enabled="true" focused="true" scrollable="false" bounds="[100,500][980,640]" />
+        <node index="2" text="Sign in" resource-id="com.example:id/login" class="android.widget.Button" package="com.example" content-desc="" clickable="true" enabled="true" scrollable="false" bounds="[100,800][980,960]" />
+        <node index="3" text="" resource-id="" class="android.view.View" package="com.example" content-desc="" clickable="false" enabled="true" scrollable="false" bounds="[0,1000][1080,1000]" />
+      </node>
+    </hierarchy>
+    UI hierchary dumped to: /dev/stdout
+    """
+
+@MainActor
+@Suite("Deckhand MCP tools")
+struct DeckhandMCPTests {
+    @Test("list_devices shows every device with its kind and state")
+    func listDevices() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("list_devices")
+        let devices = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(result.text.utf8))["devices"]?.array)
+        #expect(devices.count == 3)
+        let phone = try #require(devices.first { $0["id"] == "SIM-1" })
+        #expect(phone["kind"] == "simulator")
+        #expect(phone["state"] == "running")
+        #expect(devices.first { $0["id"] == "SIM-2" }?["state"] == "stopped")
+        #expect(devices.first { $0["id"] == "Pixel_8" }?["serial"] == "emulator-5554")
+    }
+
+    @Test("a device is found by id, serial, name or a part of the name")
+    func resolving() async throws {
+        let harness = await Harness()
+        for reference in ["SIM-1", "iphone 16", "iPhone", "emulator-5554", "pixel"] {
+            let result = try await harness.call("set_appearance", ["device": .string(reference), "mode": "dark"])
+            #expect(!result.text.contains("No device matches"), "\(reference): \(result.text)")
+        }
+        let nothing = try await harness.call("screenshot", ["device": "Galaxy"])
+        #expect(nothing.isError)
+        #expect(nothing.text.contains("No device matches “Galaxy”"))
+    }
+
+    @Test("with two devices running one must be named, and a stopped one is refused")
+    func choosing() async throws {
+        let harness = await Harness()
+        let ambiguous = try await harness.call("ui_tree")
+        #expect(ambiguous.isError)
+        #expect(ambiguous.text.contains("Several devices are running"))
+        let stopped = try await harness.call("screenshot", ["device": "iPad Air"])
+        #expect(stopped.isError)
+        #expect(stopped.text.contains("iPad Air is not running. Start it with device_start"))
+    }
+
+    @Test("the only running device is the default")
+    func onlyOne() async throws {
+        let harness = await Harness(android: false)
+        harness.runner.responses["\(adb) -s \(serial) shell input tap 1 1"] = .success("")
+        harness.mcp.screen.geometry.remember(ScreenSize(width: 10, height: 10), of: harness.mcp.devices.iosDevices[0])
+        let result = try await harness.call("set_appearance", ["mode": "dark"])
+        #expect(!result.isError)
+        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl ui SIM-1 appearance dark"))
+    }
+
+    @Test("ui_tree reads uiautomator, keeping what a person sees or touches and giving each its centre")
+    func androidTree() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(loginScreen)
+        let result = try await harness.call("ui_tree", ["device": "emulator-5554"])
+        #expect(!result.isError)
+        #expect(result.text.hasPrefix("screen 1080x2400 px, app: com.example, 3 elements"))
+        #expect(result.text.contains("Button “Sign in” id=com.example:id/login at (540, 880) size 880x160 [interactive]"))
+        #expect(result.text.contains("TextView “Welcome back”"))
+        #expect(result.text.contains("EditText id=com.example:id/email at (540, 570) size 880x140 [focused, interactive]"))
+        #expect(!result.text.contains("1000"))
+        let filtered = try await harness.call("ui_tree", ["device": "emulator-5554", "query": "SIGN"])
+        #expect(filtered.text.contains("1 elements"))
+    }
+
+    @Test("an empty tree says why, and what to do")
+    func emptyTree() {
+        let text = DeckhandMCP.format(ScreenTree(size: ScreenSize(width: 100, height: 200), app: nil, elements: []),
+                                      query: nil, interactiveOnly: false, limit: 10)
+        #expect(text.hasPrefix("screen 100x200 px, 0 elements"))
+        #expect(text.contains("Use screenshot, and tap by coordinates."))
+    }
+
+    @Test("a dump that fails because another program holds UI automation says so")
+    func uiAutomationBusy() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(
+            "java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@af81374already registered!\nKilled")
+        let result = try await harness.call("ui_tree", ["device": "emulator-5554"])
+        #expect(result.isError)
+        #expect(result.text.contains("Another program probably holds it"))
+        harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success("Killed\n")
+        #expect(try await harness.call("ui_tree", ["device": "emulator-5554"]).text.contains("Another program probably holds it"))
+    }
+
+    @Test("tap_element finds the element on the screen and taps its centre")
+    func tapElement() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(loginScreen)
+        let result = try await harness.call("tap_element", ["device": "emulator-5554", "label": "sign in"])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text.contains("Tapped Button “Sign in”"))
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input tap 540 880"))
+        let byId = try await harness.call("tap_element", ["device": "emulator-5554", "id": "com.example:id/email"])
+        #expect(!byId.isError)
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input tap 540 570"))
+        let missing = try await harness.call("tap_element", ["device": "emulator-5554", "label": "Register"])
+        #expect(missing.isError)
+        #expect(missing.text.contains("Nothing on the screen matches “Register”"))
+    }
+
+    @Test("tap and swipe use the screen's pixels, and refuse a point outside it")
+    func tapAndSwipe() async throws {
+        let harness = await Harness()
+        let phone = try #require(harness.mcp.devices.androidDevices.first)
+        harness.mcp.screen.geometry.remember(ScreenSize(width: 1080, height: 2400), of: phone)
+        _ = try await harness.call("tap", ["device": "pixel", "x": 100, "y": 200])
+        _ = try await harness.call("tap", ["device": "pixel", "x": 100, "y": 200, "hold_ms": 800])
+        _ = try await harness.call("swipe", ["device": "pixel", "from_x": 500, "from_y": 1800, "to_x": 500, "to_y": 600])
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input tap 100 200"))
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input swipe 100 200 100 200 800"))
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input swipe 500 1800 500 600 300"))
+        let outside = try await harness.call("tap", ["device": "pixel", "x": 5000, "y": 10])
+        #expect(outside.isError)
+        #expect(outside.text.contains("outside the screen, which is 1080x2400 px"))
+    }
+
+    @Test("keys and text go to the device; Android types ASCII only; iOS has no Back")
+    func keysAndText() async throws {
+        let harness = await Harness()
+        _ = try await harness.call("press_key", ["device": "pixel", "key": "back"])
+        _ = try await harness.call("type_text", ["device": "pixel", "text": "hi there"])
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input keyevent 4"))
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input text 'hi%sthere'"))
+        let accents = try await harness.call("type_text", ["device": "pixel", "text": "café"])
+        #expect(accents.isError)
+        let back = try await harness.call("press_key", ["device": "iphone", "key": "back"])
+        #expect(back.isError)
+        #expect(back.text.contains("iOS has no Back key"))
+        let unknown = try await harness.call("press_key", ["device": "pixel", "key": "f13"])
+        #expect(unknown.text.contains("Unknown key “f13”"))
+    }
+
+    @Test("touching a simulator without Baguette says how to get it")
+    func noBaguette() async throws {
+        let harness = await Harness()
+        let tree = try await harness.call("ui_tree", ["device": "iphone"])
+        #expect(tree.isError)
+        #expect(tree.text.contains("brew install baguette"))
+        let tap = try await harness.call("press_key", ["device": "iphone", "key": "home"])
+        #expect(tap.text.contains("brew install baguette"))
+    }
+
+    @Test("screenshot returns a JPEG and its size")
+    func screenshot() async throws {
+        let harness = await Harness(streamer: ChunkStreamer(chunks: [try png(width: 40, height: 80)]))
+        let result = try await harness.call("screenshot", ["device": "pixel"])
+        #expect(!result.isError, "\(result.text)")
+        let image = try #require(result.content.first { $0["type"] == "image" })
+        #expect(image["mimeType"] == "image/jpeg")
+        let bytes = try #require(Data(base64Encoded: image["data"]?.string ?? ""))
+        #expect(bytes.starts(with: [0xff, 0xd8]))
+        #expect(result.text.contains("40x80 px"))
+    }
+
+    @Test("get_logs reads logcat, names the app of each line and filters")
+    func logs() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) logcat -d -v threadtime -t 6000"] = .success("""
+            --------- beginning of main
+            12-05 21:47:01.100  4242  4242 I MainActivity: started
+            12-05 21:47:02.200  4242  4300 E Network: request failed 500
+            12-05 21:47:03.300  9999  9999 D Other: noise
+            """)
+        harness.runner.responses["\(adb) -s \(serial) shell ps -A -o PID,NAME"] = .success("PID NAME\n4242 com.example\n9999 com.other\n")
+        let errors = try await harness.call("get_logs", ["device": "pixel", "min_level": "error"])
+        #expect(errors.text == "1 lines\n21:47:02.200 E com.example Network: request failed 500")
+        let app = try await harness.call("get_logs", ["device": "pixel", "app": "com.other"])
+        #expect(app.text.contains("noise"))
+        #expect(!app.text.contains("started"))
+        let none = try await harness.call("get_logs", ["device": "pixel", "query": "zzz"])
+        #expect(none.text == "No log lines match.")
+        let bad = try await harness.call("get_logs", ["device": "pixel", "query": "(", "regex": true])
+        #expect(bad.text.contains("not a valid regular expression"))
+    }
+
+    @Test("adb_shell is for Android only")
+    func shell() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell getprop ro.product.model"] = .success("sdk_gphone\n")
+        let ok = try await harness.call("adb_shell", ["device": "pixel", "command": "getprop ro.product.model"])
+        #expect(ok.text == "sdk_gphone\n")
+        let sim = try await harness.call("adb_shell", ["device": "iphone", "command": "ls"])
+        #expect(sim.isError)
+    }
+
+    @Test("an app of the wrong kind is refused before anything runs")
+    func installFit() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("install_app", ["device": "pixel", "source": "/tmp/Thing.app"])
+        #expect(result.isError)
+        #expect(result.text.contains("is not a build Pixel_8 takes"))
+        #expect(!harness.runner.commands.contains { $0.contains("install") })
+    }
+
+    @Test("an app is launched through the app's own tool")
+    func launch() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("launch_app", ["device": "iphone", "app": "com.example.app"])
+        #expect(!result.isError)
+        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl launch SIM-1 com.example.app"))
+    }
+
+    @Test("a failing command is reported as it failed")
+    func failure() async throws {
+        let harness = await Harness()
+        harness.runner.responses["/usr/bin/xcrun simctl launch SIM-1 nope"] = .failure(
+            ShellError(command: "simctl", exitCode: 1, stderr: "The request was denied"))
+        let result = try await harness.call("launch_app", ["device": "iphone", "app": "nope"])
+        #expect(result.isError)
+        #expect(result.text == "The request was denied")
+    }
+
+    @Test("with nothing captured, network_requests says how to start")
+    func networkIdle() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("network_requests")
+        #expect(result.text.contains("start with network_start"))
+        let missing = try await harness.call("network_request", ["id": 4])
+        #expect(missing.isError)
+    }
+
+    @Test("network_conditions refuses an unknown preset")
+    func conditions() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("network_conditions", ["device": "pixel", "preset": "Dial-up"])
+        #expect(result.isError)
+        #expect(result.text.contains("Unknown preset “Dial-up”"))
+    }
+
+    @Test("an Android emulator is slowed through its own console")
+    func slowEmulator() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("network_conditions", ["device": "pixel", "preset": "3G"])
+        #expect(!result.isError, "\(result.text)")
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) emu network delay 100"))
+        #expect(result.text == "Pixel_8: 3G (780 kbps down, 330 kbps up, 100 ms).")
+    }
+
+    @Test("the library says it is empty")
+    func library() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("apk_library_list")
+        #expect(result.text.contains("The library is empty"))
+        let install = try await harness.call("apk_library_install", ["device": "pixel", "build": "anything"])
+        #expect(install.isError)
+    }
+
+    @Test("every tool has a name, a description and an object schema, and the names are unique")
+    func catalogue() async throws {
+        let harness = await Harness()
+        let data = try #require(await harness.server.handle(
+            try JSONEncoder().encode(["jsonrpc": "2.0", "id": 1, "method": "tools/list"] as JSONValue)))
+        let tools = try #require(try JSONDecoder().decode(JSONValue.self, from: data)["result"]?["tools"]?.array)
+        let names = tools.compactMap { $0["name"]?.string }
+        #expect(Set(names).count == names.count)
+        #expect(names.count >= 35)
+        for tool in tools {
+            #expect(tool["description"]?.string?.isEmpty == false, "\(tool["name"]?.string ?? "")")
+            #expect(tool["inputSchema"]?["type"] == "object")
+            let required = tool["inputSchema"]?["required"]?.array?.compactMap(\.string) ?? []
+            let properties = tool["inputSchema"]?["properties"]?.object ?? [:]
+            for name in required { #expect(properties[name] != nil, "\(tool["name"]?.string ?? "") requires \(name)") }
+        }
+        for expected in ["list_devices", "screenshot", "ui_tree", "tap", "tap_element", "swipe", "type_text", "press_key",
+                         "network_start", "network_requests", "get_logs", "camera_start", "apk_library_install"] {
+            #expect(names.contains(expected), "\(expected)")
+        }
+    }
+}
+
+private func png(width: Int, height: Int) throws -> Data {
+    let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let image = try #require(context.makeImage())
+    let output = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, image, nil)
+    #expect(CGImageDestinationFinalize(destination))
+    return output as Data
+}
+
+@Suite("Screen readers")
+struct ScreenReaderTests {
+    @Test("Baguette's tree is flattened into pixels: points times the screen's scale")
+    func baguette() throws {
+        let json = """
+            {"role":"AXApplication","label":"Docs","frame":{"x":0,"y":0,"width":402,"height":874},
+             "screen":{"width":402,"height":874,"orientation":"portrait","target":{"pixelSize":{"width":1206,"height":2622}}},
+             "children":[
+               {"role":"AXGroup","label":null,"frame":{"x":0,"y":62,"width":402,"height":54},"children":[
+                 {"role":"AXButton","label":"Plus","identifier":"add","enabled":true,"frame":{"x":344,"y":66,"width":38,"height":36},"children":[]},
+                 {"role":"AXHeading","label":"Documents","frame":{"x":16,"y":66,"width":160,"height":36},"children":[]}]},
+               {"role":"AXTextField","label":null,"value":"hello","frame":{"x":28,"y":808,"width":226,"height":28},"children":[]},
+               {"role":"AXGenericElement","label":"hidden thing","hidden":true,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[]},
+               {"role":"AXGenericElement","label":null,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[]}]}
+            """
+        let tree = try #require(BaguetteTreeParser.parse(json))
+        #expect(tree.size == ScreenSize(width: 1206, height: 2622))
+        #expect(tree.app == "Docs")
+        #expect(tree.elements.count == 3)
+        let plus = try #require(tree.elements.first { $0.label == "Plus" })
+        #expect(plus.role == "Button")
+        #expect(plus.identifier == "add")
+        #expect(plus.interactive)
+        #expect((plus.x, plus.y, plus.width, plus.height) == (1032, 198, 114, 108))
+        #expect((plus.centerX, plus.centerY) == (1089, 252))
+        #expect(tree.elements.first { $0.role == "TextField" }?.value == "hello")
+    }
+
+    @Test("something that is not a tree is not one")
+    func notATree() {
+        #expect(BaguetteTreeParser.parse("nope") == nil)
+        #expect(BaguetteTreeParser.parse(#"{"children":[]}"#) == nil)
+    }
+
+    @Test("uiautomator bounds are read, and an error message is not a tree")
+    func bounds() {
+        let parsed = UIAutomatorParser.bounds("[10,20][110,70]")
+        #expect(parsed?.x == 10)
+        #expect(parsed?.width == 100)
+        #expect(parsed?.height == 50)
+        #expect(UIAutomatorParser.parse("ERROR: null root node returned by UiTestAutomationBridge.") == nil)
+    }
+
+    @Test("a PNG is made a JPEG of the same size; a JPEG is left alone")
+    func compression() throws {
+        let image = try DeviceScreen.compress(try png(width: 30, height: 60))
+        #expect(image.size == ScreenSize(width: 30, height: 60))
+        #expect(image.mimeType == "image/jpeg")
+        #expect(image.data.starts(with: [0xff, 0xd8]))
+        #expect(try DeviceScreen.compress(image.data).data == image.data)
+        #expect(throws: ShellError.self) { try DeviceScreen.compress(Data("not a picture".utf8)) }
+    }
+}

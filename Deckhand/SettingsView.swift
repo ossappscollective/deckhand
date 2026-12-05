@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
+    @Environment(MCPController.self) private var mcp
     @State private var launchModel = LaunchAtLoginModel()
     @State private var linkHandler = LinkHandlerModel()
 
@@ -125,6 +126,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            tab("MCP", "sparkles") { mcpSections }
             tab("Mirror", "rectangle.on.rectangle") {
             Section("Mirror") {
                 Toggle("Sync the clipboard with the mirrored device", isOn: $syncClipboard)
@@ -161,6 +163,49 @@ struct SettingsView: View {
             launchModel.refresh()
             linkHandler.refresh()
         }
+    }
+
+    @ViewBuilder
+    private var mcpSections: some View {
+        @Bindable var mcp = mcp
+        Section("AI assistants") {
+            Toggle("Let AI assistants drive devices (MCP server)", isOn: $mcp.isEnabled)
+            Text("Claude Code, Cursor and other MCP clients can then list and boot devices, look at their screen, tap and type, install apps, read logs and record network traffic. Deckhand listens on this Mac only (127.0.0.1), and a client needs the token below.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LabeledContent("Port") {
+                TextField("Port", value: $mcp.port, format: .number.grouping(.never))
+                    .labelsHidden()
+                    .frame(maxWidth: 90)
+            }
+            switch mcp.state {
+            case .off: EmptyView()
+            case .running(let port):
+                Label("Listening on 127.0.0.1:\(port)", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+
+        Section("Connect a client") {
+            LabeledContent("Address") { Text(mcp.endpoint).textSelection(.enabled).font(.system(.caption, design: .monospaced)) }
+            HStack {
+                Button("Copy Claude Code Command") { mcp.copy(mcp.claudeCodeCommand) }
+                Button("Copy JSON Config") { mcp.copy(mcp.jsonConfig) }
+            }
+            HStack {
+                Button("Copy Token") { mcp.copy(mcp.token) }
+                Button("New Token…") { mcp.regenerateToken() }
+            }
+            Text("Anyone with the token can run commands on your devices, including `adb shell`, erase and uninstall. A new token ends every connection that uses the old one.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .disabled(!mcp.isEnabled)
     }
 
     /// Each tab is its own scrolling form, so the window stays a fixed size however many options a tab has.

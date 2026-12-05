@@ -681,3 +681,20 @@ public final class NetworkViewModel {
         defaults.set(data, forKey: Self.filtersKey)
     }
 }
+
+extension NetworkViewModel {
+    /// What was captured, oldest first, with the filter given here and none of the panel's: for a reader that is not the
+    /// panel. `deviceId` keeps what one device sent; nil is every device.
+    public func capturedFlows(matching filter: HTTPFilter = HTTPFilter(hidesTunnels: false), deviceId: String? = nil) -> [HTTPFlow] {
+        flushPending()
+        let matcher = filter.compiled()
+        return flows.filter { flow in
+            (deviceId == nil || self.deviceId(of: flow) == deviceId) && matcher.matches(flow)
+        }
+    }
+
+    public func capturedFlow(id: Int) -> HTTPFlow? {
+        flushPending()
+        return indexById[id].map { flows[$0] }
+    }
+}

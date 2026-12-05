@@ -1,0 +1,305 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+public struct ScreenSize: Equatable, Sendable {
+    public var width: Int
+    public var height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+}
+
+/// One picture of a device's screen, and its size in pixels: the space touches and `ScreenElement`s are given in.
+public struct ScreenshotImage: Equatable, Sendable {
+    public let data: Data
+    public let mimeType: String
+    public let size: ScreenSize
+}
+
+/// A part of what the screen shows, in screen pixels.
+public struct ScreenElement: Equatable, Sendable {
+    public var role: String
+    public var label: String?
+    public var value: String?
+    public var identifier: String?
+    public var x: Int
+    public var y: Int
+    public var width: Int
+    public var height: Int
+    public var enabled = true
+    /// Something a finger does something to: a button, a field, a switch, a row that takes a tap.
+    public var interactive = false
+    public var traits: [String] = []
+
+    public var centerX: Int { x + width / 2 }
+    public var centerY: Int { y + height / 2 }
+}
+
+public struct ScreenTree: Equatable, Sendable {
+    public var size: ScreenSize
+    /// The app in the foreground, when the device says which.
+    public var app: String?
+    public var elements: [ScreenElement]
+}
+
+/// Remembers how big each device's screen was last seen, so a touch can be given in pixels without looking again.
+public final class ScreenGeometry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sizes: [String: ScreenSize] = [:]
+
+    public init() {}
+
+    public func size(of device: Device) -> ScreenSize? { lock.withLock { sizes[device.id] } }
+
+    public func remember(_ size: ScreenSize, of device: Device) { lock.withLock { sizes[device.id] = size } }
+
+    public func forget(_ device: Device) { lock.withLock { sizes[device.id] = nil } }
+}
+
+/// Looks at a device's screen: a picture, and the elements it is made of.
+public struct DeviceScreen: Sendable {
+    private let runner: any ShellRunner
+    private let streamer: any ByteStreaming
+    private let locateSDK: @Sendable () -> AndroidSDK?
+    private let locateBaguette: @Sendable () -> String?
+    private let temporaryDirectory: String
+    public let geometry: ScreenGeometry
+
+    public init(runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
+                geometry: ScreenGeometry = ScreenGeometry(), temporaryDirectory: String = NSTemporaryDirectory(),
+                locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
+                locateSDK: @escaping @Sendable () -> AndroidSDK?) {
+        self.runner = runner
+        self.streamer = streamer
+        self.geometry = geometry
+        self.temporaryDirectory = temporaryDirectory
+        self.locateBaguette = locateBaguette
+        self.locateSDK = locateSDK
+    }
+
+    // MARK: Picture
+
+    public func screenshot(_ device: Device) async throws -> ScreenshotImage {
+        let raw: Data
+        switch (device.platform, device.isPhysical) {
+        case (.android, _): raw = try await androidScreenshot(device)
+        case (.ios, false): raw = try await SimulatorTools(runner: runner).captureFrame(device)
+        case (.ios, true): raw = try await physicalIOSScreenshot(device)
+        }
+        let image = try Self.compress(raw)
+        geometry.remember(image.size, of: device)
+        return image
+    }
+
+    private func androidScreenshot(_ device: Device) async throws -> Data {
+        guard let sdk = locateSDK() else {
+            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+        }
+        guard let serial = device.serial else {
+            throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+        }
+        // `exec-out` hands the PNG over untouched, with no file on the device
+        let stream = streamer.stream(sdk.adbPath, ["-s", serial, "exec-out", "screencap", "-p"])
+        return try await withDeadline(.seconds(20), "adb screencap") {
+            var data = Data()
+            for try await chunk in stream { data.append(chunk) }
+            return data
+        }
+    }
+
+    private func physicalIOSScreenshot(_ device: Device) async throws -> Data {
+        let directory = temporaryDirectory + "/deckhand-mcp"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = try await PhysicalIOSTools(runner: runner).screenshot(device, directory: directory)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        return try Data(contentsOf: URL(fileURLWithPath: path))
+    }
+
+    /// A picture for a model: JPEG at the screen's own size, so what it sees is what a touch is given in. PNGs of a phone
+    /// screen are several megabytes.
+    static func compress(_ data: Data) throws -> ScreenshotImage {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw ShellError(command: "screenshot", exitCode: 1, stderr: "The device did not give a picture")
+        }
+        let size = ScreenSize(width: image.width, height: image.height)
+        if CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString {
+            return ScreenshotImage(data: data, mimeType: "image/jpeg", size: size)
+        }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw ShellError(command: "screenshot", exitCode: 1, stderr: "Could not encode the picture")
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw ShellError(command: "screenshot", exitCode: 1, stderr: "Could not encode the picture")
+        }
+        return ScreenshotImage(data: output as Data, mimeType: "image/jpeg", size: size)
+    }
+
+    /// The size of the screen, from the last picture or tree, or from a new picture.
+    public func size(of device: Device) async throws -> ScreenSize {
+        if let known = geometry.size(of: device) { return known }
+        return try await screenshot(device).size
+    }
+
+    // MARK: Elements
+
+    public func tree(_ device: Device) async throws -> ScreenTree {
+        let tree: ScreenTree
+        switch (device.platform, device.isPhysical) {
+        case (.android, _): tree = try await androidTree(device)
+        case (.ios, false): tree = try await simulatorTree(device)
+        case (.ios, true):
+            throw ShellError(command: "ui", exitCode: 1,
+                             stderr: "Apple offers no way to read the screen of a real iPhone or iPad. Use screenshot instead.")
+        }
+        geometry.remember(tree.size, of: device)
+        return tree
+    }
+
+    private func androidTree(_ device: Device) async throws -> ScreenTree {
+        guard let sdk = locateSDK() else {
+            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+        }
+        guard let serial = device.serial else {
+            throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+        }
+        var lastFailure = "the screen could not be read"
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(600)) }
+            let output = try await withDeadline(.seconds(25), "uiautomator dump") {
+                try await runner.run(sdk.adbPath, ["-s", serial, "shell", Self.androidDumpCommand])
+            }
+            if let tree = UIAutomatorParser.parse(output) { return tree }
+            // only one program can use UI automation at a time: a test run or Appium holding it makes the dump fail
+            // (the failure itself goes to logcat; what the shell prints is the word "Killed")
+            if output.contains("already registered") || output.trimmingCharacters(in: .whitespacesAndNewlines) == "Killed" {
+                throw ShellError(command: "uiautomator dump", exitCode: 1, stderr: "UI automation did not start on \(device.name). "
+                    + "Another program probably holds it (a UI test run, Appium, Maestro): stop it, then ask again. "
+                    + "Screenshots still work.")
+            }
+            // a screen that is changing gives "null root node"; a moment later it answers
+            lastFailure = output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200).description
+        }
+        throw ShellError(command: "uiautomator dump", exitCode: 1, stderr: lastFailure)
+    }
+
+    /// The dump goes to a file and is read back: `/dev/stdout` gives no XML on some versions, and `exec-out` with
+    /// `/dev/tty` not on all of them. What the tool says about a failure comes first, then the XML.
+    static let androidDumpCommand = "uiautomator dump /data/local/tmp/deckhand-ui-$$.xml 2>&1; "
+        + "cat /data/local/tmp/deckhand-ui-$$.xml 2>/dev/null; rm -f /data/local/tmp/deckhand-ui-$$.xml"
+
+    private func simulatorTree(_ device: Device) async throws -> ScreenTree {
+        guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading a simulator's screen") }
+        let json = try await withDeadline(.seconds(20), "baguette describe-ui") {
+            try await runner.run(baguette, ["describe-ui", "--udid", device.id])
+        }
+        guard let tree = BaguetteTreeParser.parse(json) else {
+            throw ShellError(command: "baguette describe-ui", exitCode: 1,
+                             stderr: "Baguette did not describe the screen: \(json.prefix(200))")
+        }
+        return tree
+    }
+}
+
+/// `baguette describe-ui`: the accessibility tree of the app in front, with frames in points.
+enum BaguetteTreeParser {
+    private static let interactiveRoles: Set<String> = [
+        "Button", "TextField", "SecureTextField", "TextArea", "SearchField", "Switch", "Slider", "Link", "CheckBox",
+        "RadioButton", "PopUpButton", "MenuItem", "MenuButton", "Cell", "Tab", "Stepper", "Picker", "SegmentedControl"
+    ]
+
+    static func parse(_ json: String) -> ScreenTree? {
+        guard let root = try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)), root.object != nil else { return nil }
+        let screen = root["screen"]
+        guard let pointWidth = screen?["width"]?.double, let pointHeight = screen?["height"]?.double, pointWidth > 0 else { return nil }
+        let pixels = screen?["target"]?["pixelSize"]
+        let scale = (pixels?["width"]?.double).map { $0 / pointWidth } ?? 1
+        let size = ScreenSize(width: Int((pointWidth * scale).rounded()),
+                              height: Int(((pixels?["height"]?.double ?? pointHeight * scale)).rounded()))
+        var elements: [ScreenElement] = []
+        func walk(_ node: JSONValue) {
+            if let element = element(of: node, scale: scale) { elements.append(element) }
+            for child in node["children"]?.array ?? [] { walk(child) }
+        }
+        for child in root["children"]?.array ?? [] { walk(child) }
+        return ScreenTree(size: size, app: root["label"]?.string.flatMap { $0.isEmpty ? nil : $0 }, elements: elements)
+    }
+
+    private static func element(of node: JSONValue, scale: Double) -> ScreenElement? {
+        guard node["hidden"]?.bool != true, let frame = node["frame"],
+              let x = frame["x"]?.double, let y = frame["y"]?.double,
+              let width = frame["width"]?.double, let height = frame["height"]?.double,
+              width > 0, height > 0 else { return nil }
+        func text(_ key: String) -> String? {
+            guard let value = node[key]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return value
+        }
+        let role = (node["role"]?.string ?? "Element").replacing(/^AX/, with: "")
+        let label = text("label") ?? text("title")
+        let value = text("value")
+        let identifier = text("identifier")
+        let interactive = interactiveRoles.contains(role)
+        guard label != nil || value != nil || identifier != nil || interactive else { return nil }
+        var traits: [String] = []
+        if node["focused"]?.bool == true { traits.append("focused") }
+        return ScreenElement(role: role, label: label, value: value, identifier: identifier,
+                             x: Int((x * scale).rounded()), y: Int((y * scale).rounded()),
+                             width: Int((width * scale).rounded()), height: Int((height * scale).rounded()),
+                             enabled: node["enabled"]?.bool ?? true, interactive: interactive, traits: traits)
+    }
+}
+
+/// `uiautomator dump`: the view hierarchy of the app in front, with bounds in pixels.
+final class UIAutomatorParser: NSObject, XMLParserDelegate {
+    private var elements: [ScreenElement] = []
+    private var size: ScreenSize?
+    private var app: String?
+
+    static func parse(_ output: String) -> ScreenTree? {
+        // the tool prints a line after the XML ("UI hierchary dumped to: ..."), and an error instead of it when it fails
+        guard let start = output.range(of: "<?xml") ?? output.range(of: "<hierarchy"),
+              let end = output.range(of: "</hierarchy>") else { return nil }
+        let parser = XMLParser(data: Data(output[start.lowerBound..<end.upperBound].utf8))
+        let delegate = UIAutomatorParser()
+        parser.delegate = delegate
+        guard parser.parse(), let size = delegate.size else { return nil }
+        return ScreenTree(size: size, app: delegate.app, elements: delegate.elements)
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName: String?,
+                attributes: [String: String]) {
+        guard elementName == "node", let bounds = Self.bounds(attributes["bounds"]) else { return }
+        if size == nil { size = ScreenSize(width: bounds.x + bounds.width, height: bounds.y + bounds.height) }
+        if app == nil, let package = attributes["package"], !package.isEmpty, package != "com.android.systemui" { app = package }
+        func text(_ key: String) -> String? {
+            guard let value = attributes[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return value
+        }
+        func flag(_ key: String) -> Bool { attributes[key] == "true" }
+        let className = attributes["class"] ?? "View"
+        let role = className.split(separator: ".").last.map(String.init) ?? className
+        let label = text("text") ?? text("content-desc")
+        let interactive = flag("clickable") || flag("long-clickable") || flag("checkable") || flag("scrollable")
+            || className.hasSuffix("EditText")
+        guard bounds.width > 0, bounds.height > 0, label != nil || interactive else { return }
+        var traits: [String] = []
+        for (key, name) in [("checked", "checked"), ("selected", "selected"), ("focused", "focused"),
+                            ("scrollable", "scrollable"), ("password", "password")] where flag(key) { traits.append(name) }
+        elements.append(ScreenElement(role: role, label: label,
+                                      value: nil, identifier: text("resource-id"),
+                                      x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+                                      enabled: attributes["enabled"] != "false", interactive: interactive, traits: traits))
+    }
+
+    /// `[0,63][1080,210]`
+    static func bounds(_ text: String?) -> (x: Int, y: Int, width: Int, height: Int)? {
+        guard let text, let match = text.firstMatch(of: /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/),
+              let x1 = Int(match.1), let y1 = Int(match.2), let x2 = Int(match.3), let y2 = Int(match.4) else { return nil }
+        return (x1, y1, x2 - x1, y2 - y1)
+    }
+}

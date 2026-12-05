@@ -1,0 +1,118 @@
+import AppKit
+import DeckhandCore
+import Observation
+
+/// Runs the MCP server while Settings says so: the AI assistants of the user drive the devices through it.
+@MainActor
+@Observable
+final class MCPController {
+    enum State: Equatable {
+        case off
+        case running(port: Int)
+        case failed(String)
+    }
+
+    /// The server reads the token on its own threads.
+    private final class TokenBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: String
+        init(_ value: String) { stored = value }
+        var value: String {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    private(set) var state: State = .off
+    private(set) var token: String
+    var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            defaults.set(isEnabled, forKey: Preferences.mcpEnabledKey)
+            apply()
+        }
+    }
+    var port: Int {
+        didSet {
+            guard port != oldValue else { return }
+            defaults.set(port, forKey: Preferences.mcpPortKey)
+            if isEnabled { apply() }
+        }
+    }
+
+    private let defaults: UserDefaults
+    private let tokenBox: TokenBox
+    private var mcp: DeckhandMCP?
+    private var server: LocalHTTPServer?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let stored = defaults.string(forKey: Preferences.mcpTokenKey) ?? ""
+        let token = stored.isEmpty ? MCPToken.generate() : stored
+        if stored.isEmpty { defaults.set(token, forKey: Preferences.mcpTokenKey) }
+        self.token = token
+        tokenBox = TokenBox(token)
+        isEnabled = defaults.bool(forKey: Preferences.mcpEnabledKey)
+        let savedPort = defaults.integer(forKey: Preferences.mcpPortKey)
+        port = savedPort > 0 ? savedPort : 8765
+    }
+
+    var endpoint: String { "http://127.0.0.1:\(port)\(MCPEndpoint.path)" }
+
+    var claudeCodeCommand: String {
+        "claude mcp add --transport http deckhand \(endpoint) --header \"Authorization: Bearer \(token)\""
+    }
+
+    var jsonConfig: String {
+        """
+        {
+          "mcpServers": {
+            "deckhand": {
+              "url": "\(endpoint)",
+              "headers": { "Authorization": "Bearer \(token)" }
+            }
+          }
+        }
+        """
+    }
+
+    /// Gives the server what it drives. The app calls it once its models exist.
+    func attach(_ mcp: DeckhandMCP) {
+        self.mcp = mcp
+        apply()
+    }
+
+    func regenerateToken() {
+        token = MCPToken.generate()
+        tokenBox.value = token
+        defaults.set(token, forKey: Preferences.mcpTokenKey)
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Makes the server match the setting: running when on, closed when off.
+    private func apply() {
+        server?.stop()
+        server = nil
+        guard isEnabled, let mcp else {
+            mcp?.shutdown()
+            state = .off
+            return
+        }
+        let endpoint = MCPEndpoint(server: mcp.makeServer(version: Self.version), token: { [tokenBox] in tokenBox.value })
+        let server = LocalHTTPServer(port: port) { await endpoint.handle($0) }
+        do {
+            state = .running(port: try server.start())
+            self.server = server
+        } catch {
+            state = .failed(String(describing: error))
+        }
+    }
+
+    private static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+}

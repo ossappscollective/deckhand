@@ -1,0 +1,175 @@
+import Foundation
+
+/// The keys every device has, by name: what a model asks for, and what each platform calls it.
+public enum DeviceKey: String, CaseIterable, Sendable {
+    case home, back, appSwitcher = "app_switcher", lock, volumeUp = "volume_up", volumeDown = "volume_down"
+    case enter, backspace, tab, escape, up, down, left, right
+
+    var androidCode: Int {
+        switch self {
+        case .home: 3
+        case .back: 4
+        case .appSwitcher: 187
+        case .lock: 26
+        case .volumeUp: 24
+        case .volumeDown: 25
+        case .enter: 66
+        case .backspace: 67
+        case .tab: 61
+        case .escape: 111
+        case .up: 19
+        case .down: 20
+        case .left: 21
+        case .right: 22
+        }
+    }
+}
+
+/// Touch, keys and text for a running device, with no mirror open: `adb shell input` for Android, and Baguette's input
+/// process for a simulator (one for each, kept while the simulator runs, because starting one costs about a second).
+/// Coordinates are screen pixels, the space of `DeviceScreen`'s pictures.
+public final class DeviceInput: @unchecked Sendable {
+    private let runner: any ShellRunner
+    private let locateSDK: @Sendable () -> AndroidSDK?
+    private let locateBaguette: @Sendable () -> String?
+    private let screen: DeviceScreen
+    private let lock = NSLock()
+    private var sessions: [String: SimulatorInputSession] = [:]
+
+    public init(runner: any ShellRunner = ProcessShellRunner(), screen: DeviceScreen,
+                locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
+                locateSDK: @escaping @Sendable () -> AndroidSDK?) {
+        self.runner = runner
+        self.screen = screen
+        self.locateBaguette = locateBaguette
+        self.locateSDK = locateSDK
+    }
+
+    public func tap(_ device: Device, x: Int, y: Int, hold: Duration = .milliseconds(50)) async throws {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            if hold > .milliseconds(200) {
+                // `input tap` has no length: a swipe that does not move is a long press
+                try await android(device).swipe(from: (x, y), to: (x, y), duration: hold)
+            } else {
+                try await android(device).tap(x: x, y: y)
+            }
+        case (.ios, false):
+            let (session, size) = try await simulator(device)
+            session.touch(.down, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
+            try await Task.sleep(for: hold)
+            session.touch(.up, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
+            try await settle(session)
+        case (.ios, true): throw Self.noInput
+        }
+    }
+
+    public func swipe(_ device: Device, from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration) async throws {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            try await android(device).swipe(from: from, to: to, duration: duration)
+        case (.ios, false):
+            let (session, size) = try await simulator(device)
+            let width = Double(size.width), height = Double(size.height)
+            // a drag is a finger that moves: the steps are what scrolling and flicking measure their speed from
+            let steps = max(6, min(40, Int(duration / .milliseconds(16))))
+            session.touch(.down, x: Double(from.x), y: Double(from.y), width: width, height: height)
+            for step in 1...steps {
+                let fraction = Double(step) / Double(steps)
+                session.touch(.move, x: Double(from.x) + Double(to.x - from.x) * fraction,
+                              y: Double(from.y) + Double(to.y - from.y) * fraction, width: width, height: height)
+                try await Task.sleep(for: duration / steps)
+            }
+            session.touch(.up, x: Double(to.x), y: Double(to.y), width: width, height: height)
+            try await settle(session)
+        case (.ios, true): throw Self.noInput
+        }
+    }
+
+    public func type(_ device: Device, text: String) async throws {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            guard text.unicodeScalars.allSatisfy({ $0.isASCII }) else {
+                throw MCPToolError("Android's input command types ASCII only. Put the text in the field some other way.")
+            }
+            try await android(device).type(text)
+        case (.ios, false):
+            let (session, _) = try await simulator(device)
+            // Baguette types US-ASCII; anything else goes through the pasteboard
+            if text.unicodeScalars.allSatisfy({ $0.isASCII }) { session.type(text) } else { session.paste(text) }
+            try await settle(session)
+        case (.ios, true): throw Self.noInput
+        }
+    }
+
+    public func press(_ device: Device, key: DeviceKey) async throws {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            try await android(device).press(keyCode: key.androidCode)
+        case (.ios, false):
+            guard key != .back else {
+                throw MCPToolError("iOS has no Back key. Tap the app's own back button, or swipe in from the left edge.")
+            }
+            let (session, _) = try await simulator(device)
+            switch key {
+            case .home: session.press(.home)
+            case .lock: session.press(.lock)
+            case .appSwitcher: session.press(.appSwitcher)
+            case .volumeUp: session.press(.volumeUp)
+            case .volumeDown: session.press(.volumeDown)
+            case .enter: session.key(code: "Enter")
+            case .backspace: session.key(code: "Backspace")
+            case .tab: session.key(code: "Tab")
+            case .escape: session.key(code: "Escape")
+            case .up: session.key(code: "ArrowUp")
+            case .down: session.key(code: "ArrowDown")
+            case .left: session.key(code: "ArrowLeft")
+            case .right: session.key(code: "ArrowRight")
+            case .back: break
+            }
+            try await settle(session)
+        case (.ios, true): throw Self.noInput
+        }
+    }
+
+    /// Ends the input process of a device, or of all of them (when Deckhand quits).
+    public func stop(_ device: Device? = nil) {
+        let ended = lock.withLock { () -> [SimulatorInputSession] in
+            guard let device else {
+                defer { sessions = [:] }
+                return Array(sessions.values)
+            }
+            return sessions.removeValue(forKey: device.id).map { [$0] } ?? []
+        }
+        ended.forEach { $0.stop() }
+    }
+
+    private static let noInput = MCPToolError(
+        "Apple gives no way to touch a real iPhone or iPad from the Mac. Use a simulator.")
+
+    private func android(_ device: Device) throws -> AndroidInput {
+        guard let sdk = locateSDK() else {
+            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+        }
+        guard let serial = device.serial else {
+            throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+        }
+        return AndroidInput(runner: runner, sdk: sdk, serial: serial)
+    }
+
+    private func simulator(_ device: Device) async throws -> (SimulatorInputSession, ScreenSize) {
+        guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Touching a simulator") }
+        let size = try await screen.size(of: device)
+        if let session = lock.withLock({ sessions[device.id] }), session.isAlive { return (session, size) }
+        let session = SimulatorInputSession(executable: baguette, udid: device.id, runner: runner)
+        try await session.start()
+        lock.withLock { sessions[device.id] = session }
+        return (session, size)
+    }
+
+    /// Baguette answers each gesture on its own time; a short wait lets the app react before the next call looks.
+    private func settle(_ session: SimulatorInputSession) async throws {
+        try await Task.sleep(for: .milliseconds(80))
+        if let failure = session.failure { throw MCPToolError("The simulator did not take the input: \(failure)") }
+    }
+}
