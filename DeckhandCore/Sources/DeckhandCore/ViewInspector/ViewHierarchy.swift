@@ -26,11 +26,14 @@ public struct ViewNode: Identifiable, Equatable, Sendable {
     public var children: [ViewNode]
     /// What names the view in the app that has it, when an inspector inside the app answers: the key to change it by.
     public var ref: String?
+    /// Whether the view puts something on the screen itself (a background, text, an image), and is not only a container.
+    public var draws: Bool
 
     public init(id: String, className: String, identifier: String? = nil, label: String? = nil, value: String? = nil,
                 x: Int, y: Int, width: Int, height: Int, visibility: Visibility = .visible, isShown: Bool = true,
-                enabled: Bool = true, traits: [String] = [], children: [ViewNode] = [], ref: String? = nil) {
+                enabled: Bool = true, traits: [String] = [], children: [ViewNode] = [], ref: String? = nil, draws: Bool = true) {
         self.ref = ref
+        self.draws = draws
         self.id = id
         self.className = className
         self.identifier = identifier
@@ -124,20 +127,33 @@ public struct ViewTree: Equatable, Sendable {
         return result.last?.id == id ? result : []
     }
 
-    /// The innermost view that is shown at a point: what a finger there would touch. A view drawn later covers the ones
-    /// before it.
-    public func hit(x: Int, y: Int) -> ViewNode? {
-        func search(_ nodes: [ViewNode]) -> ViewNode? {
-            for node in nodes.reversed() where node.isShown && node.width > 0 && node.height > 0 && node.contains(x: x, y: y) {
-                return search(node.children) ?? node
-            }
-            // a view with no size of its own may still have views in it
-            for node in nodes.reversed() where node.isShown && (node.width == 0 || node.height == 0) {
-                if let inner = search(node.children) { return inner }
-            }
-            return nil
+    /// Every view that is shown at a point, the one on top first: a view drawn later covers the ones before it, and a view
+    /// inside another is drawn after it. A view inside one that clips to its bounds only counts inside those bounds.
+    public func hitStack(x: Int, y: Int) -> [ViewNode] {
+        flattened.reversed().filter { node in
+            guard node.isShown, node.width > 0, node.height > 0, node.contains(x: x, y: y) else { return false }
+            return path(to: node.id).dropLast().allSatisfy { !$0.traits.contains("clips") || $0.contains(x: x, y: y) }
         }
-        return search(roots)
+    }
+
+    /// The views to pick from at a point, the most specific first: the ones that draw something, the smallest first and, among
+    /// equals, the one on top. A page, a background or an overlay as big as the screen is under everything and above
+    /// everything at once, so the top of the stack is a poor guess for what a person points at; the smallest view that draws is
+    /// the text, the icon, the button. When no view draws, the stack as it is.
+    public func pickStack(x: Int, y: Int) -> [ViewNode] {
+        let stack = hitStack(x: x, y: y)
+        let drawing = stack.filter(\.draws)
+        guard !drawing.isEmpty else { return stack }
+        // a stable sort: the order of the stack, top first, decides between views of the same size
+        return drawing.enumerated().sorted { first, second in
+            let (a, b) = (first.element.width * first.element.height, second.element.width * second.element.height)
+            return a == b ? first.offset < second.offset : a < b
+        }.map(\.element)
+    }
+
+    /// The view a click at a point picks first.
+    public func hit(x: Int, y: Int) -> ViewNode? {
+        pickStack(x: x, y: y).first
     }
 }
 
@@ -243,7 +259,7 @@ public enum AndroidViewDumpParser {
         var built: [String: ViewNode] = [:]
         var order: [(id: String, parent: String?)] = []
         if let window {
-            built["0"] = ViewNode(id: "0", className: "DecorView", label: window, x: 0, y: 0, width: 0, height: 0)
+            built["0"] = ViewNode(id: "0", className: "DecorView", label: window, x: 0, y: 0, width: 0, height: 0, draws: false)
             order.append(("0", nil))
             childCount[[0]] = 0
         }
@@ -266,7 +282,7 @@ public enum AndroidViewDumpParser {
             built[id] = ViewNode(id: id, className: line.name, identifier: line.identifier,
                                  x: origin.x + line.left, y: origin.y + line.top, width: line.right - line.left,
                                  height: line.bottom - line.top, visibility: visibility, isShown: shown,
-                                 enabled: flags[2] == "E", traits: traits)
+                                 enabled: flags[2] == "E", traits: traits, draws: flags[3] == "D")
             order.append((id, parent.map { $0.path.map(String.init).joined(separator: ".") }))
             stack.append((path, (origin.x + line.left, origin.y + line.top), shown))
         }

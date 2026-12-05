@@ -72,7 +72,7 @@ enum InspectorTreeParser {
                                   x: pixels(x), y: pixels(y), width: pixels(w), height: pixels(h),
                                   visibility: hidden || transparent ? .invisible : .visible,
                                   isShown: parentShown && !hidden && !transparent, enabled: !traits.contains("disabled"),
-                                  traits: traits, ref: node["ref"]?.string)
+                                  traits: traits, ref: node["ref"]?.string, draws: node["draws"]?.bool ?? true)
             result.children = (node["children"]?.array ?? []).enumerated().compactMap {
                 build($0.element, id: "\(id).\($0.offset)", parentShown: result.isShown)
             }

@@ -261,3 +261,70 @@ struct ViewInspectorViewModelTests {
         model.stop()
     }
 }
+
+@Suite("Picking views")
+struct PickingTests {
+    /// A window with a page that draws, a button on it, and an empty container laid over all of it.
+    private let tree = ViewTree(size: ScreenSize(width: 100, height: 100), source: .viewHierarchy, roots: [
+        ViewNode(id: "0", className: "UIWindow", x: 0, y: 0, width: 100, height: 100, children: [
+            ViewNode(id: "0.0", className: "Page", x: 0, y: 0, width: 100, height: 100, children: [
+                ViewNode(id: "0.0.0", className: "Button", x: 10, y: 10, width: 30, height: 30)]),
+            ViewNode(id: "0.1", className: "PassthroughView", x: 0, y: 0, width: 100, height: 100, children: [
+                ViewNode(id: "0.1.0", className: "Empty", x: 0, y: 0, width: 50, height: 50, draws: false)], draws: false)
+        ], draws: false)
+    ])
+
+    @Test("the top of the stack is a container that draws nothing, so the view under it is the hit")
+    func hit() {
+        #expect(tree.hitStack(x: 20, y: 20).map { $0.id } == ["0.1.0", "0.1", "0.0.0", "0.0", "0"])
+        #expect(tree.hit(x: 20, y: 20)?.id == "0.0.0")
+        #expect(tree.hit(x: 80, y: 80)?.id == "0.0")
+    }
+
+    @Test("a big view that draws is under the small one that is on it, so the small one is picked first")
+    func smallestFirst() {
+        // an overlay as big as the screen that draws (a SwiftUI page), laid over a label
+        let overlaid = ViewTree(size: ScreenSize(width: 100, height: 100), source: .viewHierarchy, roots: [
+            ViewNode(id: "0", className: "Window", x: 0, y: 0, width: 100, height: 100, children: [
+                ViewNode(id: "0.0", className: "Label", x: 10, y: 10, width: 20, height: 10),
+                ViewNode(id: "0.1", className: "BigOverlay", x: 0, y: 0, width: 100, height: 100)], draws: false)])
+        #expect(overlaid.pickStack(x: 15, y: 12).map { $0.id } == ["0.0", "0.1"])
+        #expect(overlaid.hit(x: 15, y: 12)?.id == "0.0")
+    }
+
+    @Test("when nothing draws, the top view is the hit")
+    func nothingDraws() {
+        let bare = ViewTree(size: ScreenSize(width: 10, height: 10), source: .viewHierarchy, roots: [
+            ViewNode(id: "0", className: "A", x: 0, y: 0, width: 10, height: 10, children: [
+                ViewNode(id: "0.0", className: "B", x: 0, y: 0, width: 5, height: 5, draws: false)], draws: false)])
+        #expect(bare.hit(x: 1, y: 1)?.id == "0.0")
+    }
+
+    @Test("a view outside a parent that clips is not there")
+    func clipping() {
+        let clipped = ViewTree(size: ScreenSize(width: 100, height: 100), source: .viewHierarchy, roots: [
+            ViewNode(id: "0", className: "Parent", x: 0, y: 0, width: 20, height: 20, traits: ["clips"], children: [
+                ViewNode(id: "0.0", className: "Child", x: 0, y: 0, width: 80, height: 80)])])
+        #expect(clipped.hitStack(x: 10, y: 10).map { $0.id } == ["0.0", "0"])
+        #expect(clipped.hitStack(x: 60, y: 60).isEmpty)
+        #expect(clipped.hit(x: 60, y: 60) == nil)
+    }
+
+    @Test("Android's draw flag says whether a view draws")
+    func androidFlag() throws {
+        let tree = try #require(AndroidViewDumpParser.parse(twoActivitiesForPicking))
+        #expect(tree.flattened.first { $0.identifier == "app:id/login" }?.draws == true)
+        #expect(tree.flattened.first { $0.identifier == "android:id/content" }?.draws == false)
+    }
+}
+
+private let twoActivitiesForPicking = """
+    TASK 1:app.example id=1 userId=0
+      ACTIVITY app.example/.Main 1 pid=2
+        mResumed=true
+        View Hierarchy:
+          DecorView@1[Main]
+            android.widget.FrameLayout{1 V.E...... ......ID 0,0-1080,2400 #1020002 android:id/content}
+              android.widget.Button{2 VFED..C.. ......ID 100,200-500,300 #7f08 app:id/login}
+        Looper (main, tid 2) {1}
+    """
