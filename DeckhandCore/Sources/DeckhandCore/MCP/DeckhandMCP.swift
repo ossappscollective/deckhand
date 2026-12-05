@@ -8,6 +8,7 @@ public struct DeckhandMCP: Sendable {
     let network: NetworkViewModel
     let camera: VirtualCameraViewModel
     let apkLibrary: ApkLibraryViewModel
+    let inspector: InspectorService
     let runner: any ShellRunner
     let locateSDK: @Sendable () -> AndroidSDK?
     let screen: DeviceScreen
@@ -15,7 +16,7 @@ public struct DeckhandMCP: Sendable {
     let logs: LogSnapshot
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
-                camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel,
+                camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -24,6 +25,7 @@ public struct DeckhandMCP: Sendable {
         self.network = network
         self.camera = camera
         self.apkLibrary = apkLibrary
+        self.inspector = inspector
         self.runner = runner
         self.locateSDK = locateSDK
         screen = DeviceScreen(runner: runner, streamer: streamer, locateBaguette: locateBaguette, locateSDK: locateSDK)
@@ -45,6 +47,7 @@ public struct DeckhandMCP: Sendable {
         var all: [MCPTool] = []
         all += deviceTools()
         all += screenTools()
+        all += viewTools()
         all += appTools()
         all += environmentTools()
         all += logTools()

@@ -10,7 +10,20 @@ public final class ViewInspectorViewModel {
     public private(set) var error: String?
     public private(set) var isLoading = false
     /// The view picked in the list or on the picture, by its place in the tree.
-    public var selectedId: String?
+    public var selectedId: String? {
+        didSet { if selectedId != oldValue { loadProperties() } }
+    }
+    /// What can be changed on the selected view, when an inspector inside the app is connected.
+    public private(set) var properties: [ViewProperty] = []
+    public private(set) var propertiesError: String?
+    /// Whether anything was changed, so that it can be put back.
+    public private(set) var hasChanges = false
+    /// What changes views from inside their app, if the device has it.
+    public var editor: (any ViewEditing)?
+    /// Asked first for the tree, and answers nil when it has none for the device: the library inside the app, which sees more
+    /// than the reader does.
+    public var preferred: (@Sendable (Device) async -> ViewTree?)?
+    private var propertiesRef: String?
     /// The view under the pointer, for a lighter highlight.
     public var hoveredId: String?
     /// Whether a click on the picture picks a view instead of touching the device.
@@ -46,6 +59,7 @@ public final class ViewInspectorViewModel {
             selectedId = nil
             hoveredId = nil
             error = nil
+            hasChanges = false
         }
         self.device = device
         restart()
@@ -78,13 +92,15 @@ public final class ViewInspectorViewModel {
         isLoading = true
         defer { if self.token == token { isLoading = false } }
         do {
-            let fresh = try await read(device)
+            let fresh: ViewTree
+            if let preferred, let inside = await preferred(device) { fresh = inside } else { fresh = try await read(device) }
             // another device was chosen meanwhile, or the panel was closed
             guard self.token == token else { return }
             error = nil
             if fresh != tree {
                 keepSelection(in: fresh)
                 tree = fresh
+                if let selected, selected.ref != propertiesRef, editor != nil { loadProperties() }
             }
         } catch is CancellationError {
             return
@@ -109,6 +125,55 @@ public final class ViewInspectorViewModel {
 
     private func distance(_ first: ViewNode, _ second: ViewNode) -> Int {
         abs(first.x - second.x) + abs(first.y - second.y) + abs(first.width - second.width) + abs(first.height - second.height)
+    }
+
+    /// Whether the selected view can be changed.
+    public var canEdit: Bool { editor != nil && selected?.ref != nil }
+
+    private func loadProperties() {
+        properties = []
+        propertiesError = nil
+        propertiesRef = nil
+        guard let editor, let device, let node = selected, node.ref != nil else { return }
+        let ref = node.ref
+        propertiesRef = ref
+        Task { [weak self] in
+            do {
+                let loaded = try await editor.properties(of: node, on: device)
+                guard let self, self.propertiesRef == ref else { return }
+                self.properties = loaded
+            } catch {
+                guard let self, self.propertiesRef == ref else { return }
+                self.propertiesError = ErrorMessage.friendly(error)
+            }
+        }
+    }
+
+    /// Changes one property of the selected view. The tree is read again, for what the change moved.
+    public func setProperty(_ key: String, to value: JSONValue) async {
+        guard let editor, let device, let node = selected else { return }
+        do {
+            properties = try await editor.set(key, to: value, on: node, device: device)
+            propertiesError = nil
+            hasChanges = true
+            await refresh()
+        } catch {
+            propertiesError = ErrorMessage.friendly(error)
+        }
+    }
+
+    /// Puts back what was changed on the selected view, or on every view.
+    public func reset(all: Bool) async {
+        guard let editor, let device else { return }
+        do {
+            try await editor.reset(all ? nil : selected, on: device)
+            propertiesError = nil
+            if all { hasChanges = false }
+            await refresh()
+            if let node = selected, node.ref != nil { properties = try await editor.properties(of: node, on: device) }
+        } catch {
+            propertiesError = ErrorMessage.friendly(error)
+        }
     }
 
     /// Picks the view at a point of the screen, in screenshot pixels.

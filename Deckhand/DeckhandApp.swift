@@ -19,6 +19,8 @@ struct DeckhandApp: App {
         locateSDK: { Preferences.locateSDK() })
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
+    @State private var inspector = InspectorService(
+        dylib: InspectorDylib(bundled: { Bundle.main.path(forResource: "DeckhandInspector", ofType: "zip") }))
 
     init() {
         Preferences.registerDefaults()
@@ -58,6 +60,7 @@ struct DeckhandApp: App {
                 .environment(hubRouter)
                 .environment(installCenter)
                 .environment(networkModel)
+                .environment(inspector)
         }
         .defaultSize(width: 1180, height: 720)
         .defaultLaunchBehavior(.suppressed)
@@ -74,6 +77,6 @@ struct DeckhandApp: App {
     private func startMCP() {
         AppDelegate.network = networkModel
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
-                                         apkLibrary: apkLibrary, locateSDK: { Preferences.locateSDK() }))
+                                         apkLibrary: apkLibrary, inspector: inspector, locateSDK: { Preferences.locateSDK() }))
     }
 }

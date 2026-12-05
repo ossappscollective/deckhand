@@ -133,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static func cleanUp() {
         VirtualCameraViewModel.disarmForQuit()
+        InspectorService.disarmForQuit()
         // the Mac's proxy settings and the Android devices must not keep pointing at a proxy that is gone
         MainActor.assumeIsolated { network?.restoreAndroidForQuit() }
         NetworkViewModel.restoreSystemProxyForQuit()

@@ -1,0 +1,240 @@
+import Darwin
+import Foundation
+
+/// An app of a simulator that has the inspector library in it, and is connected.
+public struct InspectorApp: Equatable, Sendable {
+    public var pid: Int
+    public var bundleId: String
+    public var name: String
+    public var udid: String
+    public var isActive: Bool
+}
+
+public enum InspectorError: LocalizedError, Equatable, CustomStringConvertible, Sendable {
+    case noApp
+    case disconnected
+    case timeout
+    case app(String)
+    case bind(String)
+
+    public var description: String {
+        switch self {
+        case .noApp: "No app of this simulator has the inspector in it: it is loaded when an app starts"
+        case .disconnected: "The app closed its connection"
+        case .timeout: "The app did not answer"
+        case .app(let message): message
+        case .bind(let reason): reason
+        }
+    }
+
+    public var errorDescription: String? { description }
+}
+
+/// What the inspector libraries inside simulator apps connect to: a unix socket, one connection for each app, and a line of
+/// JSON each way. The apps connect out and never listen, so nothing else on this Mac can reach them.
+public final class InspectorServer: @unchecked Sendable {
+    public static var defaultPath: String { "/tmp/deckhand-inspector-\(getuid()).sock" }
+
+    public let path: String
+    /// Called, off the main thread, when an app connects, goes away or changes between the front and the back.
+    public var onChange: (@Sendable () -> Void)?
+
+    private final class Connection: @unchecked Sendable {
+        let serial: Int
+        let channel: SocketChannel
+        var app: InspectorApp?
+        var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+        init(serial: Int, channel: SocketChannel) {
+            self.serial = serial
+            self.channel = channel
+        }
+    }
+
+    private let lock = NSLock()
+    private var listener: Int32 = -1
+    private var running = false
+    private var connections: [Int: Connection] = [:]
+    private var nextSerial = 0
+    private var nextRequest = 0
+
+    public init(path: String = InspectorServer.defaultPath) {
+        self.path = path
+    }
+
+    public var isRunning: Bool { lock.withLock { running } }
+
+    public func start() throws {
+        guard !isRunning else { return }
+        unlink(path)
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw InspectorError.bind("could not create a socket") }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8CString)
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
+            Darwin.close(descriptor)
+            throw InspectorError.bind("the socket path is too long")
+        }
+        withUnsafeMutablePointer(to: &address.sun_path) {
+            $0.withMemoryRebound(to: CChar.self, capacity: bytes.count) { pointer in
+                for (index, byte) in bytes.enumerated() { pointer[index] = byte }
+            }
+        }
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, listen(descriptor, 16) == 0 else {
+            let reason = String(cString: strerror(errno))
+            Darwin.close(descriptor)
+            throw InspectorError.bind("could not listen on \(path): \(reason)")
+        }
+        // only this user's processes may connect
+        chmod(path, 0o600)
+        lock.withLock {
+            listener = descriptor
+            running = true
+        }
+        let thread = Thread { [weak self] in self?.acceptLoop(descriptor) }
+        thread.name = "deckhand.inspector.accept"
+        thread.start()
+    }
+
+    public func stop() {
+        let (descriptor, open) = lock.withLock { () -> (Int32, [Connection]) in
+            defer {
+                running = false
+                listener = -1
+                connections = [:]
+            }
+            return (listener, Array(connections.values))
+        }
+        if descriptor >= 0 {
+            shutdown(descriptor, SHUT_RDWR)
+            Darwin.close(descriptor)
+            unlink(path)
+        }
+        for connection in open {
+            connection.channel.close()
+            failPending(of: connection, with: InspectorError.disconnected)
+        }
+    }
+
+    /// Every connected app.
+    public func allApps() -> [InspectorApp] { lock.withLock { connections.values.compactMap(\.app) } }
+
+    /// The apps of a simulator that are connected, the one in front first.
+    public func apps(udid: String) -> [InspectorApp] {
+        lock.withLock {
+            connections.values.sorted { $0.serial > $1.serial }.compactMap(\.app).filter { $0.udid == udid }
+                .sorted { $0.isActive && !$1.isActive }
+        }
+    }
+
+    // MARK: Requests
+
+    /// Asks the app that is in front on `udid` (or the one that connected last), and gives its answer.
+    public func request(udid: String, op: String, _ parameters: [String: JSONValue] = [:],
+                        timeout: Duration = .seconds(10)) async throws -> JSONValue {
+        let (connection, id) = try lock.withLock { () -> (Connection, Int) in
+            let candidates = connections.values.filter { $0.app?.udid == udid }
+                .sorted { ($0.app?.isActive == true ? 1 : 0, $0.serial) > ($1.app?.isActive == true ? 1 : 0, $1.serial) }
+            guard let chosen = candidates.first else { throw InspectorError.noApp }
+            nextRequest += 1
+            return (chosen, nextRequest)
+        }
+        var message = parameters
+        message["t"] = "req"
+        message["id"] = .int(id)
+        message["op"] = .string(op)
+        var line = try JSONEncoder.sorted.encode(JSONValue.object(message))
+        line.append(0x0a)
+        let timer = Task { [weak self] in
+            try await Task.sleep(for: timeout)
+            self?.fail(connection, id: id, with: InspectorError.timeout)
+        }
+        defer { timer.cancel() }
+        return try await withCheckedThrowingContinuation { continuation in
+            lock.withLock { connection.pending[id] = continuation }
+            do {
+                try connection.channel.write(line)
+            } catch {
+                fail(connection, id: id, with: InspectorError.disconnected)
+            }
+        }
+    }
+
+    private func fail(_ connection: Connection, id: Int, with error: Error) {
+        let continuation = lock.withLock { connection.pending.removeValue(forKey: id) }
+        continuation?.resume(throwing: error)
+    }
+
+    private func failPending(of connection: Connection, with error: Error) {
+        let pending = lock.withLock { () -> [CheckedContinuation<JSONValue, Error>] in
+            defer { connection.pending = [:] }
+            return Array(connection.pending.values)
+        }
+        for continuation in pending { continuation.resume(throwing: error) }
+    }
+
+    // MARK: Connections
+
+    private func acceptLoop(_ descriptor: Int32) {
+        while lock.withLock({ running && listener == descriptor }) {
+            let client = accept(descriptor, nil, nil)
+            if client < 0 {
+                if errno == EINTR { continue }
+                return
+            }
+            let channel = SocketChannel(descriptor: client)
+            let connection = lock.withLock { () -> Connection in
+                nextSerial += 1
+                let connection = Connection(serial: nextSerial, channel: channel)
+                connections[connection.serial] = connection
+                return connection
+            }
+            let thread = Thread { [weak self] in self?.read(connection) }
+            thread.name = "deckhand.inspector.client"
+            thread.start()
+        }
+    }
+
+    private func read(_ connection: Connection) {
+        let reader = ByteReader(connection.channel)
+        while let line = try? reader.readLine() {
+            guard let message = try? JSONDecoder().decode(JSONValue.self, from: line) else { continue }
+            handle(message, from: connection)
+        }
+        connection.channel.close()
+        lock.withLock { _ = connections.removeValue(forKey: connection.serial) }
+        failPending(of: connection, with: InspectorError.disconnected)
+        onChange?()
+    }
+
+    private func handle(_ message: JSONValue, from connection: Connection) {
+        switch message["t"]?.string {
+        case "hello":
+            lock.withLock {
+                connection.app = InspectorApp(pid: message["pid"]?.int ?? 0, bundleId: message["bundle"]?.string ?? "",
+                                              name: message["name"]?.string ?? "", udid: message["udid"]?.string ?? "",
+                                              isActive: message["active"]?.bool ?? false)
+            }
+            onChange?()
+        case "active":
+            lock.withLock { connection.app?.isActive = message["active"]?.bool ?? false }
+            onChange?()
+        case "res":
+            guard let id = message["id"]?.int else { return }
+            let continuation = lock.withLock { connection.pending.removeValue(forKey: id) }
+            if message["ok"]?.bool == true || message["ok"]?.int == 1 {
+                continuation?.resume(returning: message)
+            } else {
+                continuation?.resume(throwing: InspectorError.app(message["error"]?.string ?? "The app refused"))
+            }
+        default:
+            break
+        }
+    }
+}

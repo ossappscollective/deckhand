@@ -13,12 +13,15 @@ enum ViewsReader {
 struct ViewsPanelView: View {
     let device: Device
     let model: ViewInspectorViewModel
+    let inspector: InspectorService
     let kind: Binding<PanelKind>
     let isFull: Bool
     let onToggleFull: () -> Void
     let onClose: () -> Void
 
     @State private var search = ""
+    @State private var relaunching = false
+    @State private var relaunchError: String?
     /// Views whose children are folded away. Everything starts open.
     @State private var collapsed: Set<String> = []
 
@@ -34,6 +37,7 @@ struct ViewsPanelView: View {
             Divider()
             searchBar
             Divider()
+            inspectorNotice
             content
         }
         .background(.background)
@@ -51,6 +55,11 @@ struct ViewsPanelView: View {
             }
             toggle("dot.radiowaves.left.and.right", model.isLive ? "Following the screen; click to stop" : "Not following; click to follow the screen",
                    isOn: model.isLive) { model.isLive.toggle() }
+            if model.hasChanges {
+                PanelHeaderButton(symbol: "arrow.uturn.backward", help: "Put back everything that was changed", tint: .orange) {
+                    Task { await model.reset(all: true) }
+                }
+            }
             PanelHeaderButton(symbol: "arrow.clockwise", help: "Read the views again") { Task { await model.refresh() } }
             Divider().frame(height: 14)
             PanelHeaderButton(symbol: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -87,13 +96,47 @@ struct ViewsPanelView: View {
                 Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)
             }
-            if model.tree?.source == .accessibility {
-                Text("accessibility elements only: iOS gives no view classes, and few levels")
-                    .font(.system(size: 10)).foregroundStyle(.tertiary)
-            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
+    }
+
+    /// An iOS simulator shows accessibility elements until its app has the inspector library, which an app only loads when it
+    /// starts: this offers to start it again.
+    @ViewBuilder
+    private var inspectorNotice: some View {
+        if device.platform == .ios, !device.isPhysical, model.tree?.source == .accessibility {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                if !inspector.isAvailable {
+                    Text("Accessibility elements only. This build of Deckhand has no view inspector (DeckhandInspector/build.sh makes it).")
+                } else if let message = relaunchError ?? inspector.error {
+                    Text(message).foregroundStyle(.red)
+                } else {
+                    Text("Accessibility elements only: no classes, few levels. Start the app again with the inspector for every view, and to change them.")
+                }
+                Spacer(minLength: 4)
+                if inspector.isAvailable, inspector.isArmed(device) {
+                    Button(relaunching ? "Starting…" : "Relaunch \(model.tree?.app ?? "App")") {
+                        relaunching = true
+                        relaunchError = nil
+                        Task {
+                            do { try await inspector.relaunchForeground(named: model.tree?.app, on: device) } catch {
+                                relaunchError = ErrorMessage.friendly(error)
+                            }
+                            relaunching = false
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(relaunching)
+                }
+            }
+            .font(.system(size: 11))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.blue.opacity(0.10))
+            Divider()
+        }
     }
 
     // MARK: Content
@@ -104,8 +147,8 @@ struct ViewsPanelView: View {
             HStack(spacing: 0) {
                 list(of: tree)
                 Divider()
-                ViewDetail(tree: tree, node: model.selected)
-                    .frame(width: 230)
+                ViewDetail(tree: tree, node: model.selected, model: model)
+                    .frame(width: 280)
             }
         } else if model.isLoading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -188,6 +231,9 @@ private struct ViewRow: View {
             .opacity(canFold ? 1 : 0)
             .disabled(!canFold)
             Text(node.shortName)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(node.isShown ? Color.primary : Color.secondary)
                 .strikethrough(node.visibility == .gone, color: .secondary)
@@ -218,13 +264,14 @@ private struct ViewRow: View {
 private struct ViewDetail: View {
     let tree: ViewTree
     let node: ViewNode?
+    let model: ViewInspectorViewModel
 
     var body: some View {
         ScrollView {
             if let node {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(node.shortName).font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    field("Class", node.className)
+                    field("Class", node.readableClass)
                     field("Id", node.identifier)
                     field("Text", node.label)
                     field("Value", node.value)
@@ -232,13 +279,17 @@ private struct ViewDetail: View {
                     field("State", state(of: node))
                     field("Path", tree.path(to: node.id).map(\.shortName).joined(separator: " › "))
                     Menu("Copy") {
-                        Button("Class") { copy(node.className) }
+                        Button("Class") { copy(node.readableClass) }
                         if let identifier = node.identifier { Button("Id") { copy(identifier) } }
                         Button("Frame") { copy("\(node.x), \(node.y), \(node.width), \(node.height)") }
                         Button("Path") { copy(tree.path(to: node.id).map(\.shortName).joined(separator: " › ")) }
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                     .controlSize(.small)
+                    if model.canEdit {
+                        Divider()
+                        ViewPropertyEditor(model: model)
+                    }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)

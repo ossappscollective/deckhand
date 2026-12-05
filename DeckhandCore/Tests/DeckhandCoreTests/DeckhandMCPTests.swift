@@ -44,7 +44,7 @@ private struct Harness {
         let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
                                           locateSDK: sdk)
         mcp = DeckhandMCP(devices: devices, tools: tools, network: network, camera: camera, apkLibrary: library,
-                          runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
+                          inspector: InspectorService(), runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
         server = mcp.makeServer(version: "test")
         await devices.refresh()
     }
