@@ -194,4 +194,57 @@ struct AppDataTests {
         let left = try await data.query("SELECT count(*) AS n FROM t", database: "Documents/db.sqlite", of: "com.x", on: simulator)
         #expect(left.rows == [["2"]])
     }
+
+    @Test func savesUploadsAndDeletesASimulatorsFiles() async throws {
+        let root = try container()
+        let data = service(container: root)
+        let out = URL(fileURLWithPath: NSTemporaryDirectory() + "dh-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        try await data.pull("Documents/a.txt", of: "com.x", on: simulator, to: out.appendingPathComponent("copy.txt"))
+        #expect(try String(contentsOf: out.appendingPathComponent("copy.txt"), encoding: .utf8) == "hello")
+        await #expect(throws: AppDataError.self) {
+            try await data.pull("Documents/a.txt", of: "com.x", on: simulator, to: out.appendingPathComponent("copy.txt"))
+        }
+        try await data.pull("Documents", of: "com.x", on: simulator, to: out.appendingPathComponent("folder"))
+        #expect(FileManager.default.fileExists(atPath: out.path + "/folder/a.txt"))
+
+        // a folder drags out as a zip, a file as itself
+        let zip = try await data.export("Documents", isDirectory: true, of: "com.x", on: simulator)
+        #expect(zip.lastPathComponent == "Documents.zip")
+        #expect(FileManager.default.fileExists(atPath: zip.path))
+        let plain = try await data.export("Documents/a.txt", isDirectory: false, of: "com.x", on: simulator)
+        #expect(plain.lastPathComponent == "a.txt")
+
+        try "new".write(to: out.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+        try await data.push(out.appendingPathComponent("b.txt"), into: "Documents/sub", of: "com.x", on: simulator)
+        #expect(try String(contentsOfFile: root + "/Documents/sub/b.txt", encoding: .utf8) == "new")
+        try "newer".write(to: out.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+        try await data.push(out.appendingPathComponent("b.txt"), into: "Documents/sub", of: "com.x", on: simulator)
+        #expect(try String(contentsOfFile: root + "/Documents/sub/b.txt", encoding: .utf8) == "newer")
+
+        try await data.delete("Documents/sub", of: "com.x", on: simulator)
+        #expect(!FileManager.default.fileExists(atPath: root + "/Documents/sub"))
+        await #expect(throws: AppDataError.self) { try await data.delete("", of: "com.x", on: simulator) }
+        await #expect(throws: AppDataError.self) { try await data.delete("../x", of: "com.x", on: simulator) }
+    }
+
+    @Test func androidSavesUploadsAndDeletesThroughRunAs() async throws {
+        let runner = MockShellRunner()
+        let data = AppDataService(runner: runner, streamer: FileStreamer(outputs: ["cat 'files/a.bin'": "bytes"]),
+                                  locateSDK: { AndroidSDK(root: "/sdk") })
+        let out = URL(fileURLWithPath: NSTemporaryDirectory() + "dh-android-\(UUID().uuidString).bin")
+        try await data.pull("files/a.bin", of: "com.x", on: phone, to: out)
+        #expect(try String(contentsOf: out, encoding: .utf8) == "bytes")
+
+        let local = URL(fileURLWithPath: NSTemporaryDirectory() + "up-\(UUID().uuidString).txt")
+        try "x".write(to: local, atomically: true, encoding: .utf8)
+        try await data.push(local, into: "files", of: "com.x", on: phone)
+        try await data.delete("files/old dir", of: "com.x", on: phone)
+        let commands = runner.commands
+        #expect(commands.contains { $0.contains("push \(local.path) /data/local/tmp/deckhand-up-") })
+        #expect(commands.contains { $0.contains("run-as com.x sh -c") && $0.contains("cp -R") && $0.contains("'files/\(local.lastPathComponent)'") })
+        #expect(commands.contains("\(adb) -s emulator-5554 shell run-as com.x rm -rf 'files/old dir'"))
+        #expect(commands.contains { $0.contains("shell rm -rf /data/local/tmp/deckhand-up-") })
+    }
 }

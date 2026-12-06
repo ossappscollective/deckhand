@@ -37,6 +37,41 @@ extension DeckhandMCP {
                 let body = text ?? "binary, first bytes in hex:\n" + shown.prefix(256).map { String(format: "%02x", $0) }.joined(separator: " ")
                 return .text(Self.clipped(body + (more ? "\n… more than \(limit) bytes, cut" : "")))
             },
+            MCPTool(name: "app_file_save",
+                    description: "Copies a file or folder of an app's own storage to a path on this Mac, which must not exist yet.",
+                    properties: ["device": Schema.device, "app": app, "path": path,
+                                 "destination": Schema.string("An absolute path on this Mac for the copy (a file's new name, or the new folder).")],
+                    required: ["app", "path", "destination"]) { arguments in
+                let device = try await device(arguments)
+                let name = try arguments.string("app")
+                let file = try arguments.string("path")
+                let destination = try arguments.string("destination")
+                guard destination.hasPrefix("/") else { throw MCPToolError("destination is an absolute path.") }
+                try await run { try await appData.pull(file, of: name, on: device, to: URL(fileURLWithPath: destination)) }
+                return .text("Saved \(file) to \(destination).")
+            },
+            MCPTool(name: "app_file_upload",
+                    description: "Copies a file or folder of this Mac into a folder of an app's own storage, replacing what has the same name. "
+                        + "A running app may have the old one open: stop_app first.",
+                    properties: ["device": Schema.device, "app": app, "source": Schema.string("An absolute path on this Mac."),
+                                 "folder": Schema.string("The folder of the app to put it in. Default: the top of the storage.")],
+                    required: ["app", "source"], destructive: true) { arguments in
+                let device = try await device(arguments)
+                let name = try arguments.string("app")
+                let source = try arguments.string("source")
+                let folder = try arguments.optionalString("folder") ?? ""
+                guard source.hasPrefix("/") else { throw MCPToolError("source is an absolute path.") }
+                try await run { try await appData.push(URL(fileURLWithPath: source), into: folder, of: name, on: device) }
+                return .text("Copied \((source as NSString).lastPathComponent) into \(folder.isEmpty ? "/" : folder).")
+            },
+            MCPTool(name: "app_file_delete", description: "Deletes a file or a folder with everything in it from an app's own storage.",
+                    properties: ["device": Schema.device, "app": app, "path": path], required: ["app", "path"], destructive: true) { arguments in
+                let device = try await device(arguments)
+                let name = try arguments.string("app")
+                let file = try arguments.string("path")
+                try await run { try await appData.delete(file, of: name, on: device) }
+                return .text("Deleted \(file).")
+            },
             MCPTool(name: "app_preferences",
                     description: "Lists the preferences an app keeps: its UserDefaults on an iOS simulator, its SharedPreferences on a debuggable "
                         + "Android app. Each has a key, a type and its value.",

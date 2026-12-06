@@ -1,6 +1,7 @@
 import AppKit
 import DeckhandCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum AppDataReader {
     static let service = AppDataService(locateSDK: { Preferences.locateSDK() })
@@ -105,48 +106,147 @@ struct AppDataPanelView: View {
 
 // MARK: Files
 
+/// What a drag of a file out of the panel carries: the copy is made when it is dropped.
+private struct AppDataFile: Transferable {
+    let fetch: @Sendable () async throws -> URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { item in
+            SentTransferredFile(try await item.fetch(), allowAccessingOriginalFile: false)
+        }
+    }
+}
+
 private struct FilesSection: View {
     let model: AppDataViewModel
+    @State private var pendingDelete: AppDataEntry?
+    @State private var dropTarget: String?
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 breadcrumb
                 Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(model.entries) { entry in
-                            Button { model.open(entry) } label: { row(entry) }.buttonStyle(.plain)
-                                .background(model.preview?.path == entry.path ? Color.accentColor.opacity(0.18) : .clear)
-                        }
-                        if model.entries.isEmpty && !model.isLoading {
-                            Text("Empty").font(.system(size: 11)).foregroundStyle(.secondary).padding(10)
-                        }
+                list
+                if let activity = model.activity {
+                    Divider()
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(activity + "…")
+                        Spacer()
                     }
+                    .font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 3)
                 }
             }
             if let preview = model.preview {
                 Divider()
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(preview.path).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.head)
-                        Spacer()
-                        PanelHeaderButton(symbol: "doc.on.doc", help: "Copy the text") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(preview.text, forType: .string)
-                        }
-                        PanelHeaderButton(symbol: "xmark", help: "Close the file") { model.closePreview() }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    Divider()
-                    ScrollView([.horizontal, .vertical]) {
-                        Text(preview.text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    }
-                }
-                .frame(minWidth: 220)
+                previewPane(preview)
             }
         }
+        .confirmationDialog(pendingDelete.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let entry = pendingDelete { model.delete(entry) } }
+        } message: {
+            Text((pendingDelete?.isDirectory == true ? "The folder and everything in it" : "The file") + " is removed from the app's storage. This cannot be undone.")
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(model.entries) { entry in
+                    row(entry)
+                        .background(rowBackground(entry))
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.open(entry) }
+                        .draggable(dragItem(entry))
+                        .dropDestination(for: URL.self) { urls, _ in
+                            guard entry.isDirectory else { return false }
+                            model.upload(urls.filter(\.isFileURL), into: entry.path)
+                            return true
+                        } isTargeted: { dropTarget = $0 ? entry.path : (dropTarget == entry.path ? nil : dropTarget) }
+                        .contextMenu { menu(entry) }
+                }
+                if model.entries.isEmpty && !model.isLoading {
+                    Text("Empty. Drop files here to copy them in.").font(.system(size: 11)).foregroundStyle(.secondary).padding(10)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // a drop on the list rather than on a folder goes in the folder shown
+        .dropDestination(for: URL.self) { urls, _ in
+            model.upload(urls.filter(\.isFileURL))
+            return true
+        }
+    }
+
+    private func rowBackground(_ entry: AppDataEntry) -> Color {
+        if dropTarget == entry.path { return Color.accentColor.opacity(0.3) }
+        return model.preview?.path == entry.path ? Color.accentColor.opacity(0.18) : .clear
+    }
+
+    private func dragItem(_ entry: AppDataEntry) -> AppDataFile {
+        let fetch = model.exporter(for: entry)
+        return AppDataFile(fetch: fetch ?? { throw AppDataError.failed("Nothing to copy.") })
+    }
+
+    @ViewBuilder
+    private func menu(_ entry: AppDataEntry) -> some View {
+        Button(entry.isDirectory ? "Open" : "Show Content") { model.open(entry) }
+        Button("Save To…") { save(entry) }
+        if model.canWrite {
+            Button("Show in Finder") {
+                Task { if let path = await model.hostPath(of: entry) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
+            }
+        }
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(entry.path, forType: .string)
+        }
+        Divider()
+        Button("Delete…", role: .destructive) { pendingDelete = entry }
+    }
+
+    /// A file asks for a name, a folder for where to put its copy.
+    private func save(_ entry: AppDataEntry) {
+        if entry.isDirectory {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.prompt = "Save Here"
+            if panel.runModal() == .OK, let folder = panel.url { model.save(entry, to: folder.appendingPathComponent(entry.name)) }
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = entry.name
+            if panel.runModal() == .OK, let url = panel.url { model.save(entry, to: url) }
+        }
+    }
+
+    private func previewPane(_ preview: (path: String, text: String)) -> some View {
+        let entry = model.entries.first { $0.path == preview.path }
+        return VStack(spacing: 0) {
+            HStack {
+                Text(preview.path).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.head)
+                Spacer()
+                if let entry {
+                    PanelHeaderButton(symbol: "square.and.arrow.down", help: "Save a copy on this Mac") { save(entry) }
+                    PanelHeaderButton(symbol: "trash", help: "Delete the file", tint: .red) { pendingDelete = entry }
+                }
+                PanelHeaderButton(symbol: "doc.on.doc", help: "Copy the text") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(preview.text, forType: .string)
+                }
+                PanelHeaderButton(symbol: "xmark", help: "Close the file") { model.closePreview() }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            Divider()
+            ScrollView([.horizontal, .vertical]) {
+                Text(preview.text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            }
+        }
+        .frame(minWidth: 220)
     }
 
     private var breadcrumb: some View {
@@ -157,6 +257,15 @@ private struct FilesSection: View {
                 Button(part) { model.go(to: parts[...index].joined(separator: "/")) }.buttonStyle(.plain)
             }
             Spacer()
+            Button {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = true
+                panel.canChooseDirectories = true
+                panel.allowsMultipleSelection = true
+                panel.prompt = "Copy In"
+                if panel.runModal() == .OK { model.upload(panel.urls) }
+            } label: { Image(systemName: "plus") }
+                .buttonStyle(.plain).help("Copy files or folders from this Mac into this folder (or drop them on the list)")
         }
         .font(.system(size: 11))
         .padding(.horizontal, 10).padding(.vertical, 5)
@@ -179,7 +288,6 @@ private struct FilesSection: View {
         }
         .font(.system(size: 11))
         .padding(.horizontal, 10).padding(.vertical, 3)
-        .contentShape(Rectangle())
     }
 }
 

@@ -137,6 +137,125 @@ public struct AppDataService: Sendable {
         return try await bytes(target, "head -c \(limit) \(RemoteShell.quote(relative))")
     }
 
+    // MARK: Copying and deleting
+
+    /// Copies a file or folder of the app to `destination` on this Mac, which must not exist yet.
+    public func pull(_ path: String, of app: String, on device: Device, to destination: URL) async throws {
+        let relative = try Self.relative(path)
+        guard !relative.isEmpty else { throw AppDataError.outside(path) }
+        let manager = FileManager.default
+        guard !manager.fileExists(atPath: destination.path) else { throw AppDataError.failed("\(destination.path) already exists.") }
+        if device.platform == .ios {
+            let source = try await container(of: app, on: device) + "/" + relative
+            guard manager.fileExists(atPath: source) else { throw AppDataError.failed("There is no \(relative).") }
+            try manager.copyItem(atPath: source, toPath: destination.path)
+            return
+        }
+        let target = try android(device, app)
+        _ = try await asApp(target, "id")
+        let quoted = RemoteShell.quote(relative)
+        let isDirectory = (try? await asApp(target, "test -d \(quoted) && echo yes"))?.contains("yes") == true
+        if !isDirectory {
+            try await download(target, "cat \(quoted)", to: destination)
+            return
+        }
+        // a folder comes as a tar, which this Mac unpacks
+        let work = URL(fileURLWithPath: temporaryDirectory + "deckhand-pull-\(UUID().uuidString)")
+        try manager.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: work) }
+        let archive = work.appendingPathComponent("folder.tar")
+        let parent = (relative as NSString).deletingLastPathComponent
+        let name = (relative as NSString).lastPathComponent
+        try await download(target, "tar -cf - -C \(RemoteShell.quote(parent.isEmpty ? "." : parent)) \(RemoteShell.quote(name))", to: archive)
+        let unpacked = work.appendingPathComponent("out")
+        try manager.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        _ = try await runner.run("/usr/bin/tar", ["-xf", archive.path, "-C", unpacked.path])
+        try manager.moveItem(at: unpacked.appendingPathComponent(name), to: destination)
+    }
+
+    private func download(_ target: Android, _ command: String, to file: URL) async throws {
+        let stream = streamer.stream(target.adb, ["-s", target.serial, "exec-out", "run-as \(target.package) \(command)"])
+        do {
+            try await withDeadline(.seconds(900), "adb exec-out") {
+                FileManager.default.createFile(atPath: file.path, contents: nil)
+                let handle = try FileHandle(forWritingTo: file)
+                defer { try? handle.close() }
+                for try await chunk in stream { try handle.write(contentsOf: chunk) }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+    }
+
+    /// A copy the person can drag out: a file as it is, a folder as a zip, in a folder of its own that the caller removes.
+    public func export(_ path: String, isDirectory: Bool, of app: String, on device: Device) async throws -> URL {
+        let name = (try Self.relative(path) as NSString).lastPathComponent
+        removeOldExports()
+        let work = URL(fileURLWithPath: temporaryDirectory + "deckhand-export-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let copy = work.appendingPathComponent(name)
+        try await pull(path, of: app, on: device, to: copy)
+        guard isDirectory else { return copy }
+        let zip = work.appendingPathComponent(name + ".zip")
+        _ = try await runner.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", copy.path, zip.path])
+        try? FileManager.default.removeItem(at: copy)
+        return zip
+    }
+
+    /// The copies made for drags are left to the app that took them; the ones from before the last hour go.
+    private func removeOldExports() {
+        let manager = FileManager.default
+        let cutoff = Date().addingTimeInterval(-3600)
+        for name in (try? manager.contentsOfDirectory(atPath: temporaryDirectory)) ?? [] where name.hasPrefix("deckhand-export-") {
+            let path = temporaryDirectory + name
+            if let created = (try? manager.attributesOfItem(atPath: path))?[.creationDate] as? Date, created < cutoff {
+                try? manager.removeItem(atPath: path)
+            }
+        }
+    }
+
+    /// Puts a file or folder of this Mac in a folder of the app, replacing what has its name.
+    public func push(_ local: URL, into folder: String, of app: String, on device: Device) async throws {
+        let directory = try Self.relative(folder)
+        let name = local.lastPathComponent
+        let relative = directory.isEmpty ? name : directory + "/" + name
+        guard FileManager.default.fileExists(atPath: local.path) else { throw AppDataError.failed("\(local.path) does not exist.") }
+        if device.platform == .ios {
+            let root = try await container(of: app, on: device)
+            let destination = root + "/" + relative
+            try FileManager.default.createDirectory(atPath: (destination as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: destination) { try FileManager.default.removeItem(atPath: destination) }
+            try FileManager.default.copyItem(atPath: local.path, toPath: destination)
+            return
+        }
+        let target = try android(device, app)
+        _ = try await asApp(target, "id")
+        let staged = "/data/local/tmp/deckhand-up-\(UUID().uuidString)"
+        _ = try await runner.run(target.adb, ["-s", target.serial, "shell", "mkdir", "-p", staged])
+        do {
+            _ = try await runner.run(target.adb, ["-s", target.serial, "push", local.path, staged + "/"])
+            // adb makes the folders it pushes unreadable to other users, and the app is one
+            _ = try await runner.run(target.adb, ["-s", target.serial, "shell", "chmod", "-R", "a+rX", staged])
+            let script = "mkdir -p \"$(dirname \"$1\")\"; rm -rf \"$1\"; cp -R \"$2\" \"$1\""
+            _ = try await asApp(target, "sh -c \(RemoteShell.quote(script)) sh \(RemoteShell.quote(relative)) \(RemoteShell.quote(staged + "/" + name))")
+        } catch {
+            _ = try? await runner.run(target.adb, ["-s", target.serial, "shell", "rm", "-rf", staged])
+            throw error
+        }
+        _ = try? await runner.run(target.adb, ["-s", target.serial, "shell", "rm", "-rf", staged])
+    }
+
+    public func delete(_ path: String, of app: String, on device: Device) async throws {
+        let relative = try Self.relative(path)
+        guard !relative.isEmpty else { throw AppDataError.outside(path) }
+        if device.platform == .ios {
+            try FileManager.default.removeItem(atPath: try await container(of: app, on: device) + "/" + relative)
+            return
+        }
+        _ = try await asApp(try android(device, app), "rm -rf \(RemoteShell.quote(relative))")
+    }
+
     // MARK: Preferences
 
     public func preferences(of app: String, on device: Device) async throws -> [AppPreference] {
