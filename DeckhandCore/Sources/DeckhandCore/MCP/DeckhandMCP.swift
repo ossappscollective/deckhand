@@ -15,6 +15,7 @@ public struct DeckhandMCP: Sendable {
     let input: DeviceInput
     let logs: LogSnapshot
     let appData: AppDataService
+    let services: DeviceServices
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
@@ -33,6 +34,7 @@ public struct DeckhandMCP: Sendable {
         input = DeviceInput(runner: runner, screen: screen, locateBaguette: locateBaguette, locateSDK: locateSDK)
         logs = LogSnapshot(runner: runner, locateSDK: locateSDK)
         appData = AppDataService(runner: runner, streamer: streamer, locateSDK: locateSDK)
+        services = DeviceServices(runner: runner, locateSDK: locateSDK)
     }
 
     public static let instructions = """
@@ -53,6 +55,7 @@ public struct DeckhandMCP: Sendable {
         all += viewTools()
         all += appTools()
         all += appDataTools()
+        all += serviceTools()
         all += environmentTools()
         all += logTools()
         all += networkTools()

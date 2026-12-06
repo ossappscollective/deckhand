@@ -56,7 +56,7 @@ struct DeviceManageContent: View {
     @State private var expanded: Set<Section> = []
 
     enum Section: Hashable {
-        case apps, library, install, url, location, display, network, capture, camera, tools, device
+        case apps, library, install, url, location, display, network, capture, camera, notifications, permissions, hardware, tools, device
     }
 
     private var targets: ToolTargets { ToolTargets(devices: group.flatMap { $0.isEmpty ? nil : $0 } ?? [device]) }
@@ -144,6 +144,19 @@ struct DeviceManageContent: View {
             if !targets.isGroup, device.platform == .ios && !device.isPhysical {
                 CardSection(title: "Camera", systemImage: "video", isExpanded: binding(.camera)) {
                     CameraToolsView(device: device)
+                }
+            }
+            if !targets.isGroup, !device.isPhysical || device.platform == .android {
+                CardSection(title: "Notifications", systemImage: "bell", isExpanded: binding(.notifications)) {
+                    NotificationsView(device: device)
+                }
+                CardSection(title: "Permissions & Language", systemImage: "hand.raised", isExpanded: binding(.permissions)) {
+                    PermissionsView(device: device)
+                }
+            }
+            if !targets.isGroup, !device.isPhysical {
+                CardSection(title: device.platform == .ios ? "Face ID & Touch ID" : "Emulator", systemImage: "cpu", isExpanded: binding(.hardware)) {
+                    HardwareView(device: device)
                 }
             }
             if !targets.isGroup, targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) {

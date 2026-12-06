@@ -453,6 +453,27 @@ struct DeckhandMCPTests {
         #expect(closed.text.contains("debuggable"))
     }
 
+    @Test("service tools reach the simulator's and the emulator's own commands")
+    func services() async throws {
+        let harness = await Harness()
+        let push = try await harness.call("send_notification", ["device": "SIM-1", "title": "Hi", "body": "There", "app": "com.x", "badge": 2])
+        #expect(!push.isError, "\(push.text)")
+        #expect(harness.runner.commands.contains { $0.hasPrefix("/usr/bin/xcrun simctl push SIM-1 com.x") })
+        #expect(try await harness.call("send_notification", ["device": "SIM-1", "title": "Hi", "body": "There"]).isError)
+        #expect(try await harness.call("set_app_permission", ["device": "SIM-1", "app": "com.x", "permission": "photos", "action": "grant"]).text == "Granted photos for com.x.")
+        #expect(try await harness.call("set_app_permission", ["device": "SIM-1", "app": "com.x", "permission": "camera", "action": "grant"]).isError)
+        #expect(try await harness.call("app_permissions", ["device": "SIM-1", "app": "com.x"]).text.contains("location-always"))
+        #expect(!(try await harness.call("set_battery", ["device": .string(serial), "level": 10, "charging": false])).isError)
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) emu power capacity 10"))
+        #expect(try await harness.call("set_battery", ["device": .string(serial)]).isError)
+        #expect(try await harness.call("set_battery", ["device": "SIM-1", "level": 10]).isError)
+        #expect(!(try await harness.call("biometric", ["device": "SIM-1", "action": "no_match"])).isError)
+        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl spawn SIM-1 notifyutil -p com.apple.BiometricKit_Sim.pearl.nomatch"))
+        #expect(!(try await harness.call("biometric", ["device": .string(serial), "action": "match"])).isError)
+        #expect(!(try await harness.call("emulator_call", ["device": .string(serial), "from": "5551234", "action": "end"])).isError)
+        #expect(try await harness.call("emulator_sms", ["device": .string(serial), "from": "x;y", "text": "t"]).isError)
+    }
+
     @Test("network_conditions refuses an unknown preset")
     func conditions() async throws {
         let harness = await Harness()
