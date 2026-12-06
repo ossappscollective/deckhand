@@ -45,30 +45,48 @@ private struct StatusLine: View {
     }
 }
 
-/// The installed apps of a device, to choose one from.
+/// The installed apps of a device, to choose one from. It follows the app that is in front, so that what a card does goes to
+/// the app being looked at; choosing or typing an app stops that, and the button turns it back on.
 private struct AppChoice: View {
     let device: Device
     @Binding var app: String
     @State private var apps: [InstalledApp] = []
     @State private var loaded = false
+    @State private var follows = true
 
     var body: some View {
         HStack {
             Menu {
                 ForEach(apps) { item in
-                    Button(item.name == item.id ? item.id : "\(item.name) — \(item.id)") { app = item.id }
+                    Button(item.name == item.id ? item.id : "\(item.name) — \(item.id)") {
+                        follows = false
+                        app = item.id
+                    }
                 }
             } label: {
                 Text(label).lineLimit(1).truncationMode(.middle)
             }
             .controlSize(.small)
             .disabled(apps.isEmpty)
-            TextField("or a bundle id", text: $app).textFieldStyle(.roundedBorder).controlSize(.small)
+            TextField("or a bundle id", text: Binding(get: { app }, set: { follows = false; app = $0 }))
+                .textFieldStyle(.roundedBorder).controlSize(.small)
+            Button { follows.toggle() } label: {
+                Image(systemName: "scope").foregroundStyle(follows ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(follows ? "Following the app in front; choose an app to stop" : "Use the app in front of the device")
         }
         .task(id: device.id) {
             apps = ((try? await AppDataReader.service.installedApps(on: device)) ?? [])
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             loaded = true
+        }
+        .task(id: "\(device.id)|\(follows)") {
+            guard follows else { return }
+            while !Task.isCancelled {
+                if let front = await DeviceServicesReader.service.foregroundApp(on: device), front != app { app = front }
+                try? await Task.sleep(for: .seconds(3))
+            }
         }
     }
 

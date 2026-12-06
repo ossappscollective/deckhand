@@ -456,6 +456,10 @@ struct DeckhandMCPTests {
     @Test("service tools reach the simulator's and the emulator's own commands")
     func services() async throws {
         let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell dumpsys activity activities | grep -m3 -E 'topResumedActivity|ResumedActivity'"] =
+            .success("  topResumedActivity=ActivityRecord{1a2b u0 com.example.app/.MainActivity t12}\n")
+        #expect(try await harness.call("current_app", ["device": .string(serial)]).text == "com.example.app")
+        #expect(try await harness.call("current_app", ["device": "SIM-1"]).text.hasPrefix("No app"))
         let push = try await harness.call("send_notification", ["device": "SIM-1", "title": "Hi", "body": "There", "app": "com.x", "badge": 2])
         #expect(!push.isError, "\(push.text)")
         #expect(harness.runner.commands.contains { $0.hasPrefix("/usr/bin/xcrun simctl push SIM-1 com.x") })

@@ -4,6 +4,14 @@ extension DeckhandMCP {
     func serviceTools() -> [MCPTool] {
         let app = Schema.string("The app: bundle id on iOS (com.example.app), package name on Android.")
         return [
+            MCPTool(name: "current_app",
+                    description: "The id of the app showing on the device (bundle id on iOS, package name on Android), or none when the home "
+                        + "screen is. An iOS simulator needs Baguette to tell.",
+                    properties: ["device": Schema.device], readOnly: true) { arguments in
+                let device = try await device(arguments)
+                let front = await services.foregroundApp(on: device)
+                return .text(front ?? "No app is in front (the home screen, or Deckhand cannot tell on this device).")
+            },
             MCPTool(name: "send_notification",
                     description: "Shows a notification on the device. iOS simulator: a push for `app` (which must have been allowed to show "
                         + "notifications: it asks for that itself, so open it and accept the prompt first), as Apple's servers would send it. Android: a "

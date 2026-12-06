@@ -4,10 +4,10 @@ import Testing
 
 @Suite("Device services")
 struct DeviceServicesTests {
-    private let adb = "/sdk/platform-tools/adb"
-    private let simulator = Device(id: "UDID", name: "iPhone", platform: .ios, osVersion: "27", state: .running)
-    private let emulator = Device(id: "Pixel", name: "Pixel", platform: .android, osVersion: "35", state: .running, serial: "emulator-5554")
-    private let phone = Device(id: "ABC", name: "Phone", platform: .android, osVersion: "35", state: .running, serial: "ABC", isPhysical: true)
+    let adb = "/sdk/platform-tools/adb"
+    let simulator = Device(id: "UDID", name: "iPhone", platform: .ios, osVersion: "27", state: .running)
+    let emulator = Device(id: "Pixel", name: "Pixel", platform: .android, osVersion: "35", state: .running, serial: "emulator-5554")
+    let phone = Device(id: "ABC", name: "Phone", platform: .android, osVersion: "35", state: .running, serial: "ABC", isPhysical: true)
 
     private func services(_ runner: MockShellRunner) -> DeviceServices {
         DeviceServices(runner: runner, locateSDK: { AndroidSDK(root: "/sdk") })
@@ -121,6 +121,29 @@ struct DeviceServicesTests {
             "/usr/bin/xcrun simctl spawn UDID notifyutil -p com.apple.BiometricKit_Sim.pearl.nomatch",
             "/usr/bin/xcrun simctl spawn UDID notifyutil -p com.apple.BiometricKit_Sim.fingerTouch.nomatch"])
         await #expect(throws: DeviceServicesError.self) { try await service.biometric(.match, on: emulator) }
+    }
+}
+
+extension DeviceServicesTests {
+    @Test func findsTheAppInFront() async throws {
+        let runner = MockShellRunner()
+        runner.responses["\(adb) -s emulator-5554 shell dumpsys activity activities | grep -m3 -E 'topResumedActivity|ResumedActivity'"] =
+            .success("  topResumedActivity=ActivityRecord{1a2b u0 com.example.app/.MainActivity t12}\n")
+        let service = DeviceServices(runner: runner, locateBaguette: { "/bin/baguette" }, locateSDK: { AndroidSDK(root: "/sdk") })
+        #expect(await service.foregroundApp(on: emulator) == "com.example.app")
+
+        runner.responses["/bin/baguette describe-ui --udid UDID"] = .success(
+            #"{"screen":{"width":100,"height":200},"role":"AXApplication","label":"Scanner","nodeId":"ax1:udid:4635:1:ab","frame":{"x":0,"y":0,"width":100,"height":200}}"#)
+        runner.responses["/usr/bin/xcrun simctl spawn UDID launchctl list"] = .success(
+            "PID\tStatus\tLabel\n4635\t0\tUIKitApplication:com.akylas.scanner[1a2b][rb-legacy]\n99\t0\tcom.apple.SpringBoard\n")
+        #expect(await service.foregroundApp(on: simulator) == "com.akylas.scanner")
+
+        // the home screen is SpringBoard's, which is not an app of the list
+        runner.responses["/bin/baguette describe-ui --udid UDID"] = .success(
+            #"{"screen":{"width":100,"height":200},"role":"AXApplication","label":"","nodeId":"ax1:udid:99:1:ab","frame":{"x":0,"y":0,"width":100,"height":200}}"#)
+        #expect(await service.foregroundApp(on: simulator) == nil)
+        let blind = DeviceServices(runner: runner, locateBaguette: { nil }, locateSDK: { AndroidSDK(root: "/sdk") })
+        #expect(await blind.foregroundApp(on: simulator) == nil)
     }
 }
 

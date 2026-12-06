@@ -71,10 +71,37 @@ public enum Biometric: String, CaseIterable, Sendable {
 public struct DeviceServices: Sendable {
     private let runner: any ShellRunner
     private let locateSDK: @Sendable () -> AndroidSDK?
+    private let locateBaguette: @Sendable () -> String?
 
-    public init(runner: any ShellRunner = ProcessShellRunner(), locateSDK: @escaping @Sendable () -> AndroidSDK?) {
+    public init(runner: any ShellRunner = ProcessShellRunner(),
+                locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
+                locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
+        self.locateBaguette = locateBaguette
         self.locateSDK = locateSDK
+    }
+
+    /// The id (bundle id, package name) of the app that is showing on the device, or nil when the home screen is, or when it
+    /// cannot be told (an iOS simulator needs Baguette to say what is in front).
+    public func foregroundApp(on device: Device) async -> String? {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            guard let target = try? adb(device),
+                  let output = try? await runner.run(target.path, ["-s", target.serial, "shell",
+                                                                   "dumpsys activity activities | grep -m3 -E 'topResumedActivity|ResumedActivity'"])
+            else { return nil }
+            return LogAppDiscovery.parseForegroundPackage(output)
+        case (.ios, false):
+            // the process that owns the screen, then which app that process is
+            guard let baguette = locateBaguette(),
+                  let json = try? await runner.run(baguette, ["describe-ui", "--udid", device.id]),
+                  let pid = BaguetteTreeParser.parseTree(json)?.processId,
+                  let listing = try? await runner.run("/usr/bin/xcrun", ["simctl", "spawn", device.id, "launchctl", "list"])
+            else { return nil }
+            return SimulatorProcesses.bundleId(ofProcess: pid, in: listing)
+        case (.ios, true):
+            return nil
+        }
     }
 
     private func adb(_ device: Device) throws -> (path: String, serial: String) {

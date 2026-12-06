@@ -172,7 +172,7 @@ The **Views** toolbar button (⌥⌘5, or the Views tab of the bottom panel) sho
 
 ### Notifications, permissions and hardware
 
-Cards of the tools column for one simulator or emulator (not for a group of devices), each a wrapper of a command the simulator or emulator already has.
+Cards of the tools column for one simulator or emulator (not for a group of devices), each a wrapper of a command the simulator or emulator already has. Where a card asks for an app, it follows the app that is in front of the device (every few seconds; an iOS simulator needs Baguette to tell, and the home screen changes nothing): open an app on the device and it is the one selected. Choosing or typing an app stops that, and the scope button beside the field turns it back on.
 
 - **Notifications:** on an iOS simulator, **Send** gives an app a push as Apple's servers would (`simctl push`): choose the app, a title and a text. The app has to have been allowed to show notifications, which it asks for itself, so open it and accept its prompt once; the card says so when it was not. On Android it posts a notification of the system (`cmd notification post`), which is not from any app.
 - **Permissions & Language, simulator:** for the app you choose, **Grant**, **Revoke** or **Reset** each service (`simctl privacy`: calendar, contacts, location, photos, microphone, motion, reminders, Siri…) with no prompt; Reset asks again at the next use, and Reset All does it for every service. A change may quit the app. The simulator cannot say which services an app has, so there is no on or off state.
@@ -217,7 +217,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
 | Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `adb_shell` |
-| Services | `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
+| Services | `current_app`, `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
 | App data | `app_files`, `app_file_read`, `app_file_save`, `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database`, `execute_app_database` |
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
