@@ -138,6 +138,68 @@ public final class AppDataViewModel {
 
     public func closePreview() { preview = nil }
 
+    /// What a drag out of the panel makes: a copy on this Mac, made when the drop needs it.
+    public func exporter(for entry: AppDataEntry) -> (@Sendable () async throws -> URL)? {
+        guard let device, let app else { return nil }
+        let service = service
+        return { try await service.export(entry.path, isDirectory: entry.isDirectory, of: app, on: device) }
+    }
+
+    /// Copies a file or folder of the app to `destination` on this Mac.
+    public func save(_ entry: AppDataEntry, to destination: URL) {
+        guard let device, let app else { return }
+        Task {
+            await work("Saving \(entry.name)") {
+                if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+                try await service.pull(entry.path, of: app, on: device, to: destination)
+            }
+        }
+    }
+
+    public func delete(_ entry: AppDataEntry) {
+        guard let device, let app else { return }
+        Task {
+            await work("Deleting \(entry.name)") {
+                try await service.delete(entry.path, of: app, on: device)
+                if preview?.path == entry.path || preview?.path.hasPrefix(entry.path + "/") == true { preview = nil }
+            }
+            await load()
+        }
+    }
+
+    /// Puts files of this Mac in a folder of the app (the one shown, without `folder`).
+    public func upload(_ urls: [URL], into folder: String? = nil) {
+        guard let device, let app else { return }
+        let target = folder ?? path
+        Task {
+            await work("Copying \(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) items")") {
+                for url in urls { try await service.push(url, into: target, of: app, on: device) }
+            }
+            await load()
+        }
+    }
+
+    /// The folder of a simulator's app on this Mac, for Show in Finder.
+    public func hostPath(of entry: AppDataEntry) async -> String? {
+        guard let device, let app, device.platform == .ios, !device.isPhysical,
+              let root = try? await service.container(of: app, on: device) else { return nil }
+        return root + "/" + entry.path
+    }
+
+    /// What is being done, for a line in the panel.
+    public private(set) var activity: String?
+
+    private func work(_ what: String, _ body: () async throws -> Void) async {
+        activity = what
+        defer { activity = nil }
+        do {
+            try await body()
+            error = nil
+        } catch {
+            self.error = ErrorMessage.friendly(error)
+        }
+    }
+
     // MARK: Preferences
 
     public func set(_ preference: AppPreference, to value: String) {
@@ -167,7 +229,7 @@ public final class AppDataViewModel {
     // MARK: Databases
 
     /// Whether the statements may change the database: only a simulator's, which is opened where it is.
-    public var canWrite: Bool { device?.platform == .ios }
+    public var canWrite: Bool { device?.platform == .ios && device?.isPhysical == false }
 
     public func runQuery(allowWrites: Bool = false) {
         guard let device, let app, let database else { return }
