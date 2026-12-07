@@ -60,8 +60,9 @@ public enum DeviceKey: String, CaseIterable, Sendable {
 
 /// What went through `DeviceInput`, for whoever records it.
 public enum DeviceInputEvent: Sendable {
-    case tap(x: Int, y: Int, hold: Duration)
-    case swipe(from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration)
+    /// `began` is when the gesture started, not when it was told of: a screen read after it is of what it led to.
+    case tap(x: Int, y: Int, hold: Duration, began: Date)
+    case swipe(from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration, began: Date)
     case type(String)
     case key(DeviceKey)
 }
@@ -97,6 +98,7 @@ public final class DeviceInput: @unchecked Sendable {
     }
 
     public func tap(_ device: Device, x: Int, y: Int, hold: Duration = .milliseconds(50)) async throws {
+        let began = Date()
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             if hold > .milliseconds(200) {
@@ -113,10 +115,11 @@ public final class DeviceInput: @unchecked Sendable {
             try await settle(session)
         case (.ios, true): throw Self.noInput
         }
-        noted(device, .tap(x: x, y: y, hold: hold))
+        noted(device, .tap(x: x, y: y, hold: hold, began: began))
     }
 
     public func swipe(_ device: Device, from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration) async throws {
+        let began = Date()
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             try await android(device).swipe(from: from, to: to, duration: duration)
@@ -136,7 +139,7 @@ public final class DeviceInput: @unchecked Sendable {
             try await settle(session)
         case (.ios, true): throw Self.noInput
         }
-        noted(device, .swipe(from: from, to: to, duration: duration))
+        noted(device, .swipe(from: from, to: to, duration: duration, began: began))
     }
 
     public func type(_ device: Device, text: String) async throws {

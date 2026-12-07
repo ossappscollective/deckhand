@@ -159,11 +159,12 @@ public final class FlowRecordingViewModel {
         defer { recorder.notesPauses = true }
         func fraction(_ value: Int, of length: Int) -> Double { length > 0 ? min(max(Double(value) / Double(length), 0), 1) : 0 }
         switch event {
-        case .tap(let x, let y, let hold):
-            recorder.tap(x: fraction(x, of: size.width), y: fraction(y, of: size.height), hold: hold.seconds)
-        case .swipe(let from, let to, let duration):
+        case .tap(let x, let y, let hold, let began):
+            recorder.tap(x: fraction(x, of: size.width), y: fraction(y, of: size.height), hold: hold.seconds, began: began)
+        case .swipe(let from, let to, let duration, let began):
             recorder.swipe(fromX: fraction(from.x, of: size.width), fromY: fraction(from.y, of: size.height),
-                           toX: fraction(to.x, of: size.width), toY: fraction(to.y, of: size.height), duration: duration.seconds)
+                           toX: fraction(to.x, of: size.width), toY: fraction(to.y, of: size.height), duration: duration.seconds,
+                           began: began)
         case .type(let text): recorder.type(text)
         case .key(let key): recorder.key(key)
         }
@@ -203,7 +204,7 @@ public final class FlowRecordingViewModel {
             guard !Task.isCancelled else { return }
             self.isReading = false
             if self.isRecording, let tree {
-                self.recorder.setScreen(tree, startedAt: began)
+                self.recorder.setScreen(tree, startedAt: began, endedAt: Date())
                 self.steps = self.recorder.steps
             }
             if self.readsAgain, self.isRecording {
@@ -214,19 +215,43 @@ public final class FlowRecordingViewModel {
     }
 
     /// With the reader connected the screen is read all the time, each read with the moment it was made: a tap is told what it was
-    /// on by the last read that was made after the step before it and before it.
+    /// on by the last read that was made after the step before it and before it. Only reads of the reader count: a slow read says
+    /// nothing of the moment it began, and a reader that ended is started again, or given up for the slow way.
     private func startPolling() {
         guard polling == nil else { return }
         polling = Task { [weak self] in
+            var failures = 0
             while let self, !Task.isCancelled, self.isRecording, let screen = self.screen, let device = self.device {
+                if let reader = self.reader, !reader.isRunning(device) {
+                    if (try? await reader.start(device)) == nil {
+                        failures += 1
+                        if failures >= 3 {
+                            self.fallBackToSlowReads()
+                            return
+                        }
+                        try? await Task.sleep(for: .seconds(1))
+                        continue
+                    }
+                }
                 let began = Date()
-                if let tree = try? await screen.tree(device), !Task.isCancelled {
-                    self.recorder.setScreen(tree, startedAt: began)
+                if let tree = await screen.fastTree(device), !Task.isCancelled {
+                    failures = 0
+                    self.recorder.setScreen(tree, startedAt: began, endedAt: Date())
                     self.steps = self.recorder.steps
                 }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
+    }
+
+    /// The reader cannot be kept: from here a read costs two seconds, and the margins are the slow way's.
+    private func fallBackToSlowReads() {
+        isFast = false
+        polling = nil
+        recorder.settleAfterStep = 0.3
+        recorder.settleAfterSwipe = 0.8
+        show("The screen reader stopped and could not be started again: reading the slow way, so a tap that follows another within two seconds stays a point.", error: false)
+        refreshScreen()
     }
 
     // MARK: Editing

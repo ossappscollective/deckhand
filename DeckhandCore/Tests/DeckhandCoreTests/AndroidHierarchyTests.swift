@@ -116,14 +116,32 @@ struct AndroidHierarchyTests {
         await #expect(throws: HierarchyError.notBuilt) { try await without.start(phone) }
     }
 
-    @Test("an answer that is an error stops the reader, so that the slow way is used from then on")
+    @Test("a screen that was not there for a moment is asked for again, and a reader that did not answer is given up")
     func errors() async throws {
-        let link = FakeLink(first: "ready", answers: [["error no window is in front"]])
+        let link = FakeLink(first: "ready", answers: [["error no window is in front"], [screenXML]])
         let reader = try makeReader(MockShellRunner(), link: link)
         try await reader.start(phone)
-        await #expect(throws: HierarchyError.failed("no window is in front")) { try await reader.dump(phone) }
+        await #expect(throws: HierarchyError.noScreen("no window is in front")) { try await reader.dump(phone) }
+        #expect(reader.isRunning(phone))
+        #expect(UIAutomatorParser.parse(try await reader.dump(phone))?.elements.first?.label == "Journal")
+        // nothing more comes: the reader has ended
+        await link.close()
+        await #expect(throws: HierarchyError.self) { try await reader.dump(phone) }
         #expect(!reader.isRunning(phone))
         await #expect(throws: HierarchyError.self) { try await reader.dump(phone) }
+    }
+
+    @Test("the fast tree is the reader's and nothing else")
+    func fastTree() async throws {
+        let runner = MockShellRunner()
+        let reader = try makeReader(runner, link: FakeLink(first: "ready", answers: [[screenXML], ["error no window is in front"]]))
+        let screen = DeviceScreen(runner: runner, reader: reader, locateSDK: { AndroidSDK(root: "/sdk") })
+        #expect(await screen.fastTree(phone) == nil)   // no reader runs
+        try await reader.start(phone)
+        #expect(await screen.fastTree(phone)?.elements.first?.label == "Journal")
+        #expect(screen.geometry.size(of: phone) == ScreenSize(width: 1080, height: 2400))
+        #expect(await screen.fastTree(phone) == nil)   // nothing to read for a moment
+        #expect(runner.commands.allSatisfy { !$0.contains("uiautomator dump") })
     }
 
     @Test("a screen is read through the reader when it runs, and not with uiautomator")

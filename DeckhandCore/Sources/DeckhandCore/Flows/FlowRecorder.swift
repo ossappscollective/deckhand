@@ -20,8 +20,12 @@ public struct FlowRecorder {
     private var startedAt: Date
     /// The screen as it was before the finger came, and when it began to be read: what says which element a point is. A read
     /// that began before the step before it ended may be of another screen, so it does not say.
-    public private(set) var screen: ScreenTree?
-    private var screenStartedAt: Date?
+    public var screen: ScreenTree? { reads.last?.tree }
+    /// The reads of the screen made lately, each with when it began and when it was over. A tap is told by the last of them that
+    /// began after the step before it had settled and was over before the tap began (one that was still going when a tap began may
+    /// hold the screen the tap led to). The last of all is often too late for a tap that is told of a moment after it was done.
+    private var reads: [(tree: ScreenTree, began: Date, ended: Date)] = []
+    private static let readsKept = 24
     /// Taps that came before a read of the screen they were on had finished: the read says what they were, when it does.
     private var pending: [(index: Int, x: Double, y: Double, began: Date, after: Date)] = []
     /// How long a screen takes to settle after a step, and after a swipe (a list flings on), before a read of it can be trusted.
@@ -44,15 +48,23 @@ public struct FlowRecorder {
     /// The earliest a read of the screen shows the one the next step will be on: after the last step has settled.
     public var readyAt: Date { (lastEnd ?? startedAt).addingTimeInterval(settle) }
 
-    /// Gives a read of the screen, and when it began (now, when it is not said). Taps that were waiting for one take what it says.
-    public mutating func setScreen(_ tree: ScreenTree?, startedAt began: Date? = nil) {
-        screen = tree
-        screenStartedAt = tree == nil ? nil : (began ?? now())
-        guard let tree, let started = screenStartedAt else { return }
+    /// Gives a read of the screen, and when it began and was over (now, when they are not said). Taps that were waiting for one take
+    /// what it says.
+    public mutating func setScreen(_ tree: ScreenTree?, startedAt began: Date? = nil, endedAt ended: Date? = nil) {
+        guard let tree else {
+            reads = []
+            return
+        }
+        let started = began ?? now()
+        let ended = ended ?? now()
+        reads.append((tree, started, ended))
+        if reads.count > Self.readsKept { reads.removeFirst(reads.count - Self.readsKept) }
         pending.removeAll { entry in
-            // a read that began after the tap says nothing of what it touched; one before the step before it may be another screen
-            if started >= entry.began { return true }
-            guard started >= entry.after, steps.indices.contains(entry.index) else { return started >= entry.after }
+            // a read that was not over before the tap began may be of the screen the tap led to, and so may every read after it
+            if ended > entry.began { return true }
+            // one that began before the step before it had settled may be of another screen: a later one may do
+            guard started >= entry.after else { return false }
+            guard steps.indices.contains(entry.index) else { return true }
             let found = Self.target(of: tree, entry.x, entry.y)
             switch steps[entry.index] {
             case .tap(let target) where !target.hasElement && target.x == entry.x && target.y == entry.y:
@@ -92,14 +104,15 @@ public struct FlowRecorder {
     }
 
     /// A gesture that is already whole: what an AI did, or a script.
-    public mutating func tap(x: Double, y: Double, hold: TimeInterval = 0) {
+    /// `began` is when it was done, which is not when it is told of: a screen that was read after is of what it led to.
+    public mutating func tap(x: Double, y: Double, hold: TimeInterval = 0, began: Date? = nil) {
         let target = FlowTarget(x: x, y: y)
-        add(hold >= Self.longPress ? .longPress(target) : .tap(target), began: now(), at: (x, y))
+        add(hold >= Self.longPress ? .longPress(target) : .tap(target), began: began ?? now(), at: (x, y))
     }
 
-    public mutating func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, duration: TimeInterval) {
+    public mutating func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, duration: TimeInterval, began: Date? = nil) {
         add(.swipe(fromX: fromX, fromY: fromY, toX: toX, toY: toY, durationMs: min(max(Int(duration * 1000), 100), 3000)),
-            began: now())
+            began: began ?? now())
     }
 
     public mutating func type(_ text: String) {
@@ -146,6 +159,7 @@ public struct FlowRecorder {
         lastEnd = nil
         typedAt = nil
         pending = []
+        reads = []
         settle = 0
         startedAt = now()
     }
@@ -172,8 +186,8 @@ public struct FlowRecorder {
         var waiting = false
         if let point {
             // the screen says what was touched only when it was read after the step before, and so shows the screen it was on
-            if let screen, let started = screenStartedAt, started >= previousEnd {
-                let target = Self.target(of: screen, point.x, point.y)
+            if let read = reads.last(where: { $0.began >= previousEnd && $0.ended <= began }) {
+                let target = Self.target(of: read.tree, point.x, point.y)
                 switch step {
                 case .longPress: step = .longPress(target)
                 default: step = .tap(target)

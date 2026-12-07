@@ -146,8 +146,57 @@ struct FlowRecorderTests {
         recorder.tap(x: 0.5, y: 0.44)     // the read began before it, and has not come back
         #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44))])
         clock.advance(1)
-        recorder.setScreen(login, startedAt: began)
+        // the read was over before the tap began: it was told late
+        recorder.setScreen(login, startedAt: began, endedAt: began.addingTimeInterval(0.5))
         #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login"))])
+    }
+
+    @Test("a read that was not over when the tap began may hold the screen the tap led to, and says nothing")
+    func readThatStraddlesTheTap() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        let began = clock.now
+        clock.advance(1)
+        let tapped = clock.now
+        recorder.tap(x: 0.5, y: 0.44)
+        clock.advance(0.2)
+        // began before the tap, over after it: the screen may be the next one
+        recorder.setScreen(login, startedAt: began, endedAt: tapped.addingTimeInterval(0.1))
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44))])
+        // nor is one that is over after, for the step that came after
+        var after = FlowRecorder(now: { clock.now })
+        after.setScreen(login, startedAt: clock.now, endedAt: clock.now.addingTimeInterval(0.3))
+        clock.advance(0.1)
+        after.tap(x: 0.5, y: 0.44)   // the read is not over yet, as the tap is made
+        #expect(after.steps == [.tap(FlowTarget(x: 0.5, y: 0.44))])
+    }
+
+    @Test("a tap is told by the last read that fits it, and not by a newer one that came before it was told of")
+    func olderRead() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        let start = clock.now
+        clock.advance(1)
+        recorder.setScreen(login, startedAt: start.addingTimeInterval(0.2), endedAt: start.addingTimeInterval(0.25))
+        let tapped = clock.now
+        clock.advance(0.5)
+        // the screen the tap led to, read after it began and before it was told of
+        recorder.setScreen(ScreenTree(size: ScreenSize(width: 1000, height: 2000), app: nil, elements: []),
+                           startedAt: tapped.addingTimeInterval(0.1), endedAt: tapped.addingTimeInterval(0.2))
+        recorder.tap(x: 0.5, y: 0.44, began: tapped)
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login"))])
+    }
+
+    @Test("a tap told of late uses the time it was done, so a read made in between is not of what it led to")
+    func toldLate() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        let done = clock.now
+        clock.advance(0.4)
+        // a read made after the tap was done, before it was told of
+        recorder.setScreen(login, startedAt: done.addingTimeInterval(0.1), endedAt: done.addingTimeInterval(0.3))
+        recorder.tap(x: 0.5, y: 0.44, began: done)
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44))])
     }
 
     @Test("a read that began after the tap, or before the step before it, says nothing of what the tap was on")

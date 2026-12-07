@@ -3,11 +3,13 @@ import Foundation
 public enum HierarchyError: Error, Equatable, CustomStringConvertible, Sendable {
     case notBuilt
     case failed(String)
+    /// The reader is there and had nothing to read at that moment (no window is in front while one opens or closes): ask again.
+    case noScreen(String)
 
     public var description: String {
         switch self {
         case .notBuilt: "This build of Deckhand has no screen reader for Android. DeckhandInspectorAndroid/build.sh makes it."
-        case .failed(let reason): reason
+        case .failed(let reason), .noScreen(let reason): reason
         }
     }
 }
@@ -90,8 +92,12 @@ public final class AndroidHierarchy: @unchecked Sendable {
         guard let session = lock.withLock({ sessions[device.id] }) else { throw HierarchyError.failed("no screen reader runs on \(device.name)") }
         do {
             return try await session.dump()
+        } catch let error as HierarchyError {
+            // a screen that was not there for a moment is no reason to give the reader up; one that did not answer is
+            if case .noScreen = error { throw error }
+            stop(device)
+            throw error
         } catch {
-            // a reader that did not answer is not to be asked again
             stop(device)
             throw error
         }
@@ -129,7 +135,7 @@ public final class AndroidHierarchy: @unchecked Sendable {
                 throw HierarchyError.failed("the screen reader ended")
             }
             let text = rows.joined(separator: "\n")
-            if text.hasPrefix("error ") { throw HierarchyError.failed(String(text.dropFirst(6))) }
+            if text.hasPrefix("error ") { throw HierarchyError.noScreen(String(text.dropFirst(6))) }
             return text
         }
     }

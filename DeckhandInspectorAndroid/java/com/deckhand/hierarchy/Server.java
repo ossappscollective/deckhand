@@ -2,7 +2,9 @@ package com.deckhand.hierarchy;
 
 import android.app.UiAutomation;
 import android.graphics.Rect;
+import android.util.SparseArray;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -11,6 +13,7 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
+import java.util.List;
 
 /**
  * Answers `dump` with the accessibility tree of the window in front, as `uiautomator dump` writes it, for as long as it runs.
@@ -31,6 +34,11 @@ public final class Server {
         UiAutomation automation;
         Class<?> wrapperClass;
         Method dump;
+        // all the windows, as `uiautomator dump` does: a popup, a dialog or a menu is a window of its own, and the one in front is
+        // not always the app's. Not there on every version, and then the window in front is what there is.
+        Method dumpWindows = null;
+        Method windowsOnAllDisplays = null;
+        Object displays = null;
         try {
             wrapperClass = Class.forName("com.android.uiautomator.core.UiAutomationShellWrapper");
             wrapper = wrapperClass.getDeclaredConstructor().newInstance();
@@ -40,6 +48,14 @@ public final class Server {
             automation = (UiAutomation) wrapperClass.getMethod("getUiAutomation").invoke(wrapper);
             Class<?> dumper = Class.forName("com.android.uiautomator.core.AccessibilityNodeInfoDumper");
             dump = dumper.getMethod("dumpWindowToFile", AccessibilityNodeInfo.class, File.class, int.class, int.class, int.class);
+            try {
+                Class<?> displaysClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
+                displays = displaysClass.getMethod("getInstance").invoke(null);
+                dumpWindows = dumper.getMethod("dumpWindowsToFile", SparseArray.class, File.class, displaysClass);
+                windowsOnAllDisplays = UiAutomation.class.getMethod("getWindowsOnAllDisplays");
+            } catch (Throwable unavailable) {
+                dumpWindows = null;
+            }
         } catch (Throwable error) {
             out.print("failed " + describe(error) + "\n");
             out.flush();
@@ -55,6 +71,17 @@ public final class Server {
             if (line.equals("quit")) break;
             if (!line.equals("dump")) continue;
             try {
+                if (dumpWindows != null) {
+                    SparseArray<List<AccessibilityWindowInfo>> windows =
+                        (SparseArray<List<AccessibilityWindowInfo>>) windowsOnAllDisplays.invoke(automation);
+                    if (windows != null && windows.size() > 0) {
+                        dumpWindows.invoke(null, windows, file, displays);
+                        out.print(read(file));
+                        out.print("\n" + END + "\n");
+                        out.flush();
+                        continue;
+                    }
+                }
                 AccessibilityNodeInfo root = automation.getRootInActiveWindow();
                 if (root == null) {
                     out.print("error no window is in front\n" + END + "\n");

@@ -156,6 +156,15 @@ public struct DeviceScreen: Sendable {
 
     // MARK: Elements
 
+    /// The screen as the connected reader of an Android device sees it, and nothing when there is none or it had nothing to read: a
+    /// read that would take two seconds is not what a caller that wants the screen at this moment can use.
+    public func fastTree(_ device: Device) async -> ScreenTree? {
+        guard let reader, reader.isRunning(device), let xml = try? await reader.dump(device),
+              let tree = UIAutomatorParser.parse(xml) else { return nil }
+        geometry.remember(tree.size, of: device)
+        return tree
+    }
+
     public func tree(_ device: Device) async throws -> ScreenTree {
         let tree: ScreenTree
         switch (device.platform, device.isPhysical) {
