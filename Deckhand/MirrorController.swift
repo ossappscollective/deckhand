@@ -149,10 +149,13 @@ final class MirrorController {
         Task { @MainActor [weak self] in self?.didReceive(width: frame.width, height: frame.height) }
     }
 
-    private static func qualityKey(_ device: Device) -> String { "mirrorQuality.\(device.serial ?? device.id)" }
+    private static func qualityKey(_ device: Device) -> String { MirrorQuality.storageKey(serial: device.serial ?? device.id) }
 
     private static func storedQuality(for device: Device) -> MirrorQuality {
-        MirrorQuality(rawValue: UserDefaults.standard.string(forKey: qualityKey(device)) ?? "") ?? .automatic
+        let defaults = UserDefaults.standard
+        // the key of the first version had the port in it
+        let stored = defaults.string(forKey: qualityKey(device)) ?? defaults.string(forKey: "mirrorQuality.\(device.serial ?? device.id)")
+        return MirrorQuality(rawValue: stored ?? "") ?? .automatic
     }
 
     /// Remembers the profile of a device and starts its stream again with it.

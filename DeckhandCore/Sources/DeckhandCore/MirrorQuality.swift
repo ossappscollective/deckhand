@@ -27,6 +27,13 @@ public enum MirrorQuality: String, CaseIterable, Sendable {
         serial.contains(":") && !serial.hasPrefix("emulator-")
     }
 
+    /// What a device's choice is kept under. A phone on Wi-Fi gets a new port each time it connects, so it is known by
+    /// its address alone.
+    public static func storageKey(serial: String) -> String {
+        let identity = isWireless(serial: serial) ? String(serial.split(separator: ":").dropLast().joined(separator: ":")) : serial
+        return "mirrorQuality.\(identity)"
+    }
+
     public func profile(serial: String) -> Profile {
         switch self {
         case .automatic: Self.isWireless(serial: serial) ? MirrorQuality.balanced.profile(serial: serial) : MirrorQuality.high.profile(serial: serial)

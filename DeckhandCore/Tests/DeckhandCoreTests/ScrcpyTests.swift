@@ -116,3 +116,12 @@ struct MirrorQualityTests {
         #expect(fast.bitRate < high.bitRate && fast.maxSize < high.maxSize && fast.maxFps < high.maxFps)
     }
 }
+
+@Suite("MirrorQuality storage")
+struct MirrorQualityStorageTests {
+    @Test func aPhoneOnWifiKeepsItsChoiceWhenThePortChanges() {
+        #expect(MirrorQuality.storageKey(serial: "192.168.1.40:5556") == MirrorQuality.storageKey(serial: "192.168.1.40:41233"))
+        #expect(MirrorQuality.storageKey(serial: "192.168.1.40:5556") != MirrorQuality.storageKey(serial: "192.168.1.41:5556"))
+        #expect(MirrorQuality.storageKey(serial: "R5CT123") == "mirrorQuality.R5CT123")
+    }
+}
