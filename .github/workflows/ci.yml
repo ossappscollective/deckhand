@@ -12,6 +12,7 @@ concurrency:
 jobs:
   test:
     runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Swift version
@@ -20,6 +21,8 @@ jobs:
         run: swift test --package-path DeckhandCore
       - name: Build the simulator inspector
         run: DeckhandInspector/build.sh
+      - name: Build the Android inspector
+        run: DeckhandInspectorAndroid/build.sh
       - name: Build app
         run: xcodebuild -project Deckhand.xcodeproj -scheme Deckhand -destination 'platform=macOS,arch=arm64' build
 

@@ -24,6 +24,8 @@ private final class FakeApp: @unchecked Sendable {
             }
         }
         guard status == 0 else { throw InspectorError.bind("fake app could not connect") }
+        var patience = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
         channel = SocketChannel(descriptor: descriptor)
         reader = ByteReader(channel)
         try send(["t": "hello", "version": 1, "pid": 4242, "bundle": "com.example.docs", "name": .string(name),
@@ -36,10 +38,18 @@ private final class FakeApp: @unchecked Sendable {
         try channel.write(data)
     }
 
-    /// The next request the server sent.
-    func nextRequest() throws -> JSONValue {
-        let line = try #require(try reader.readLine())
-        return try JSONDecoder().decode(JSONValue.self, from: line)
+    /// The next request the server sent. The read waits on a thread of its own, not on one of the pool the tests run on:
+    /// a test that blocks there while the task that would send the request waits for a free thread is a deadlock on a runner
+    /// with few cores. A request that never comes is an error after ten seconds.
+    func nextRequest() async throws -> JSONValue {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(with: Result {
+                    guard let line = try self.reader.readLine() else { throw InspectorError.disconnected }
+                    return try JSONDecoder().decode(JSONValue.self, from: line)
+                })
+            }
+        }
     }
 
     func close() { channel.close() }
@@ -88,7 +98,7 @@ struct InspectorServerTests {
         defer { app.close() }
         await waitFor { !server.apps(udid: "SIM-1").isEmpty }
         let answer = Task { try await server.request(udid: "SIM-1", op: "set", ["ref": "0xabc", "key": "hidden", "value": true]) }
-        let received = try app.nextRequest()
+        let received = try await app.nextRequest()
         #expect(received["t"] == "req")
         #expect(received["op"] == "set")
         #expect(received["ref"] == "0xabc")
@@ -107,7 +117,7 @@ struct InspectorServerTests {
         defer { app.close() }
         await waitFor { !server.apps(udid: "SIM-1").isEmpty }
         let answer = Task { try await server.request(udid: "SIM-1", op: "props", ["ref": "0x1"]) }
-        let received = try app.nextRequest()
+        let received = try await app.nextRequest()
         try app.send(["t": "res", "id": received["id"] ?? .null, "ok": false, "error": "That view is gone"])
         await #expect(throws: InspectorError.app("That view is gone")) { try await answer.value }
     }
@@ -124,8 +134,8 @@ struct InspectorServerTests {
             try await server.request(udid: "SIM-1", op: "tree", timeout: .milliseconds(80))
         }
         let pending = Task { try await server.request(udid: "SIM-1", op: "tree") }
-        _ = try app.nextRequest()
-        _ = try app.nextRequest()
+        _ = try await app.nextRequest()
+        _ = try await app.nextRequest()
         app.close()
         await #expect(throws: InspectorError.disconnected) { try await pending.value }
         await waitFor { server.apps(udid: "SIM-1").isEmpty }
@@ -145,7 +155,7 @@ struct InspectorServerTests {
         try background.send(["t": "active", "active": true])
         await waitFor { server.apps(udid: "SIM-1").first?.isActive == true }
         let answer = Task { try await server.request(udid: "SIM-1", op: "tree") }
-        let received = try background.nextRequest()
+        let received = try await background.nextRequest()
         try background.send(["t": "res", "id": received["id"] ?? .null, "ok": true, "windows": []])
         _ = try await answer.value
         // and goes to the back again
@@ -165,7 +175,7 @@ struct InspectorServerTests {
         await waitFor { server.apps(udid: "SIM-1").count == 2 }
         let done = Task { try await server.requestAll(udid: "SIM-1", op: "reset") }
         for app in [first, second] {
-            let received = try app.nextRequest()
+            let received = try await app.nextRequest()
             #expect(received["op"] == "reset")
             try app.send(["t": "res", "id": received["id"] ?? .null, "ok": true])
         }
@@ -188,6 +198,163 @@ struct InspectorServerTests {
         try first.send(["t": "active", "active": false])
         await waitFor { server.apps(udid: "SIM-1").first?.name == "Back" }
         #expect(server.apps(udid: "SIM-1").first?.name == "Back")
+    }
+}
+
+@Suite("Inspector, per device")
+struct InspectorPerDeviceTests {
+    @Test("an app that comes in on a device's socket belongs to that device, whatever it says")
+    func deviceOfASocket() async throws {
+        let server = InspectorServer(path: socketPath())
+        try server.start()
+        let first = socketPath(), second = socketPath()
+        try server.listen(path: first, deviceId: "Pixel_8")
+        try server.listen(path: second, deviceId: "Pixel_9")
+        defer { server.stop() }
+        let a = try FakeApp(path: first, udid: "", name: "Weather")
+        let b = try FakeApp(path: second, udid: "", name: "Maps")
+        defer { a.close(); b.close() }
+        await waitFor { server.apps(udid: "Pixel_8").count == 1 && server.apps(udid: "Pixel_9").count == 1 }
+        #expect(server.apps(udid: "Pixel_8").map(\.name) == ["Weather"])
+        #expect(server.apps(udid: "Pixel_9").map(\.name) == ["Maps"])
+        // the request goes to the device's own app
+        let answer = Task { try await server.request(udid: "Pixel_9", op: "tree") }
+        let received = try await b.nextRequest()
+        try b.send(["t": "res", "id": received["id"] ?? .null, "ok": true, "windows": []])
+        _ = try await answer.value
+    }
+
+    @Test("stopping a device's socket drops its apps and leaves the others")
+    func stopOne() async throws {
+        let server = InspectorServer(path: socketPath())
+        let first = socketPath(), second = socketPath()
+        try server.listen(path: first, deviceId: "A")
+        try server.listen(path: second, deviceId: "B")
+        defer { server.stop() }
+        let a = try FakeApp(path: first, udid: "")
+        let b = try FakeApp(path: second, udid: "")
+        defer { a.close(); b.close() }
+        await waitFor { server.apps(udid: "A").count == 1 && server.apps(udid: "B").count == 1 }
+        server.stopListening(deviceId: "A")
+        #expect(server.apps(udid: "A").isEmpty)
+        #expect(server.apps(udid: "B").count == 1)
+        #expect(!FileManager.default.fileExists(atPath: first))
+    }
+
+    @Test("an Android view says visible, invisible or gone, and what is inside a gone one is not shown")
+    func androidVisibility() throws {
+        let answer: JSONValue = [
+            "screen": ["w": 1080, "h": 2400, "scale": 1],
+            "windows": [["ref": "0x1", "class": "com.android.internal.policy.DecorView", "frame": [0, 0, 1080, 2400],
+                         "visibility": "visible", "alpha": 1, "draws": false, "traits": [], "children": [
+                ["ref": "0x2", "class": "android.widget.TextView", "frame": [10, 10, 200, 50], "visibility": "gone", "alpha": 1,
+                 "draws": true, "id": "app:id/title", "label": "Hello", "traits": ["clickable"], "children": [
+                    ["ref": "0x3", "class": "android.view.View", "frame": [10, 10, 5, 5], "visibility": "visible", "alpha": 1,
+                     "draws": true, "traits": [], "children": []]]]]]]
+        ]
+        let tree = try #require(InspectorTreeParser.parse(answer, app: "app.example"))
+        #expect(tree.size == ScreenSize(width: 1080, height: 2400))
+        let text = try #require(tree.node(id: "0.0"))
+        #expect(text.visibility == .gone)
+        #expect(text.label == "Hello")
+        #expect(text.identifier == "app:id/title")
+        #expect(!text.isShown)
+        #expect(tree.node(id: "0.0.0")?.isShown == false)
+        #expect(tree.node(id: "0")?.draws == false)
+    }
+
+    @Test("a choice property has its options")
+    func choice() {
+        let list = ViewProperty.parse(["props": [["key": "visibility", "title": "Visibility", "group": "Visibility", "type": "choice",
+                                                  "value": "visible", "readonly": false,
+                                                  "options": ["visible", "invisible", "gone"]]]])
+        #expect(list.first?.kind == .choice)
+        #expect(list.first?.options == ["visible", "invisible", "gone"])
+    }
+}
+
+@Suite("Android inspector")
+struct AndroidAttachTests {
+    private let adb = "/sdk/platform-tools/adb"
+    private let phone = Device(id: "Pixel_8", name: "Pixel_8", platform: .android, osVersion: "API 35", state: .running,
+                               serial: "emulator-5554")
+
+    /// A support folder with an archive that has what the installer needs: a dex and a library for arm64.
+    private func archive() throws -> (zip: String, directory: String) {
+        let directory = NSTemporaryDirectory() + "dh-android-inspector-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: directory + "/stage/lib/arm64-v8a", withIntermediateDirectories: true)
+        try Data("dex".utf8).write(to: URL(fileURLWithPath: directory + "/stage/inspector.dex"))
+        try Data("so".utf8).write(to: URL(fileURLWithPath: directory + "/stage/lib/arm64-v8a/libdeckhand_agent.so"))
+        let zip = directory + "/inspector.zip"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-c", "-k", directory + "/stage", zip]
+        try process.run()
+        process.waitUntilExit()
+        return (zip, directory)
+    }
+
+    private func installer(_ runner: MockShellRunner, zip: String, directory: String) -> AndroidInspector {
+        AndroidInspector(runner: runner, supportDirectory: directory + "/support", bundled: { zip },
+                         locateSDK: { AndroidSDK(root: "/sdk") })
+    }
+
+    @Test("it checks the app is debuggable, joins the sockets, puts the files in the app and attaches")
+    func attaches() async throws {
+        let (zip, directory) = try archive()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let runner = MockShellRunner()
+        runner.responses["\(adb) -s emulator-5554 shell dumpsys package app.example"] = .success("  primaryCpuAbi=arm64-v8a\n")
+        runner.responses["\(adb) -s emulator-5554 shell getprop ro.product.cpu.abi"] = .success("arm64-v8a\n")
+        try await installer(runner, zip: zip, directory: directory).attach(package: "app.example", on: phone, socketPath: "/tmp/x.sock")
+        let commands = runner.commands.map { $0.replacingOccurrences(of: directory, with: "DIR") }
+        #expect(commands.first == "\(adb) -s emulator-5554 shell run-as app.example id")
+        #expect(commands.contains("\(adb) -s emulator-5554 reverse localabstract:deckhand-inspector localfilesystem:/tmp/x.sock"))
+        let push = commands.filter { $0.contains(" push ") }
+        #expect(push.count == 2)
+        #expect(push[0].contains("libdeckhand_agent.so /data/local/tmp/deckhand-inspector-"))
+        let copy = try #require(commands.first { $0.contains("run-as app.example sh -c") })
+        #expect(copy.contains("code_cache/deckhand-inspector-") && copy.contains("chmod 444"))
+        // a second attach finds the first one's read-only files
+        #expect(copy.contains("rm -f code_cache/deckhand-inspector-"))
+        let attach = try #require(commands.last { $0.contains("attach-agent") })
+        #expect(attach.contains("attach-agent app.example '/data/data/app.example/code_cache/deckhand-inspector-"))
+        #expect(attach.contains(".dex;socket=deckhand-inspector'"))
+    }
+
+    @Test("an app that is not debuggable is told so, and nothing is put on the device")
+    func notDebuggable() async throws {
+        let (zip, directory) = try archive()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let runner = MockShellRunner()
+        runner.responses["\(adb) -s emulator-5554 shell run-as app.example id"] = .failure(
+            ShellError(command: "adb", exitCode: 1, stderr: "run-as: package not debuggable: app.example"))
+        await #expect(throws: AndroidInspectorError.notDebuggable("app.example")) {
+            try await installer(runner, zip: zip, directory: directory).attach(package: "app.example", on: phone, socketPath: "/tmp/x.sock")
+        }
+        #expect(!runner.commands.contains { $0.contains("push") || $0.contains("reverse") })
+        #expect(AndroidInspectorError.notDebuggable("app.example").description.contains("debug build"))
+    }
+
+    @Test("the library for the app's own processor is the one pushed")
+    func abiOfTheApp() throws {
+        #expect(AndroidInspector.abi(inPackageDump: "    primaryCpuAbi=x86_64\n    secondaryCpuAbi=null") == "x86_64")
+        #expect(AndroidInspector.abi(inPackageDump: "    primaryCpuAbi=null") == nil)
+        #expect(AndroidInspector.abi(inPackageDump: "nothing") == nil)
+    }
+
+    @Test("a build without the inspector, or a stopped device, says so")
+    func unavailable() async throws {
+        let runner = MockShellRunner()
+        let missing = AndroidInspector(runner: runner, bundled: { nil }, locateSDK: { AndroidSDK(root: "/sdk") })
+        #expect(!missing.isAvailable)
+        await #expect(throws: AndroidInspectorError.notBuilt) {
+            try await missing.attach(package: "a.b", on: phone, socketPath: "/tmp/x.sock")
+        }
+        let stopped = Device(id: "Pixel_8", name: "Pixel_8", platform: .android, osVersion: "35", state: .stopped)
+        await #expect(throws: AndroidInspectorError.self) {
+            try await missing.attach(package: "a.b", on: stopped, socketPath: "/tmp/x.sock")
+        }
     }
 }
 

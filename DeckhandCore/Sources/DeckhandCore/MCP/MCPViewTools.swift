@@ -8,7 +8,9 @@ extension DeckhandMCP {
                     description: "The views of the app in front as a tree, indented by depth: each view's class, identifier, text or label "
                         + "where known, position and size in the pixels of the screenshot, and its state (gone, invisible, clickable, "
                         + "focused…). Android: the real views with their classes (androidx.compose.ui.platform.ComposeView, "
-                        + "RecyclerView…); Compose and custom-drawn content are one view. iOS simulator: the first call loads Deckhand's "
+                        + "RecyclerView…) from the device's dump, which has no text; attach_view_inspector gives a debuggable app the "
+                        + "inspector, and then every view has its text and an @address that view_properties and set_view_property take. "
+                        + "Compose and custom-drawn content are one view. iOS simulator: the first call loads Deckhand's "
                         + "inspector into the simulator, and an app has it only after it starts, so relaunch_app the app and ask again "
                         + "for every UIView with its class and an @address that view_properties and set_view_property take; until "
                         + "then you get the accessibility tree, which has few levels and no classes. Use it to learn how a screen is "
@@ -27,6 +29,22 @@ extension DeckhandMCP {
                                         limit: min(max(try arguments.optionalInt("limit") ?? 300, 1), 3000))
                 if let note { text += "\n" + note }
                 return .text(Self.clipped(text))
+            },
+            MCPTool(name: "attach_view_inspector",
+                    description: "Android: gives a debuggable app that is running the view inspector, with no change to the app, so that "
+                        + "view_tree has every view with its text, and view_properties and set_view_property work on its views. Only "
+                        + "a debuggable build can take it (a release build says so). It ends when the app's process does. The "
+                        + "app in front is used unless package is given. iOS simulators get theirs when the app starts: use "
+                        + "relaunch_app.",
+                    properties: ["device": Schema.device,
+                                 "package": Schema.string("The app's package name. Default: the app in front.")]) { arguments in
+                let device = try await device(arguments)
+                guard device.platform == .android else { throw MCPToolError("An iOS simulator's apps load the inspector when they start: relaunch_app the app.") }
+                var package = try arguments.optionalString("package")
+                if package == nil { package = try await screen.viewTree(device).app }
+                guard let package else { throw MCPToolError("No app is in front: give its package name.") }
+                try await inspector.attachAndroid(device, package: package)
+                return .text("\(package) has the inspector now: view_tree shows its views with their text. It ends when the app quits.")
             },
             MCPTool(name: "view_properties",
                     description: "The properties of one view of an iOS simulator's app, from view_tree's @address: hidden, alpha, "
@@ -65,23 +83,26 @@ extension DeckhandMCP {
         ]
     }
 
-    /// The tree to show: from the inspector inside the app when an iOS simulator's app has it, otherwise what the device gives.
+    /// The tree to show: from the inspector inside the app when it has one, otherwise what the device gives.
     @MainActor
     private func viewTree(of device: Device) async throws -> (ViewTree, note: String?) {
-        guard device.platform == .ios, !device.isPhysical else { return (try await screen.viewTree(device), nil) }
         await inspector.enable(device)
         var failure: String?
         do {
             return (try await inspector.tree(for: device), nil)
         } catch InspectorError.noApp {
-            // the app in front was started before the library was loaded
+            // the app in front has not got the inspector
         } catch {
             failure = ErrorMessage.friendly(error)
         }
         let tree = try await screen.viewTree(device)
         if let failure { return (tree, "(The app has the inspector, but it failed: \(failure))") }
-        guard inspector.isArmed(device) else {
+        guard inspector.isArmed(device) || device.platform == .android else {
             return (tree, "(The inspector could not be loaded: \(inspector.error ?? "unknown reason"))")
+        }
+        if device.platform == .android {
+            return (tree, "(The device's own dump: no text. attach_view_inspector gives a debuggable app the inspector, for every view "
+                    + "with its text and to change them.)")
         }
         return (tree, "(Accessibility elements only: this app started before the inspector was loaded. relaunch_app it, then ask again "
                 + "for every view with its class.)")
