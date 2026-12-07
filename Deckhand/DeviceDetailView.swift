@@ -322,7 +322,23 @@ private struct AppRow: View {
 private struct InstallAppView: View {
     let targets: ToolTargets
     @Environment(DeviceToolsViewModel.self) private var tools
+    @Environment(ApkLibraryViewModel.self) private var library
     @State private var source = ""
+
+    /// The builds kept in the APK Library; a simulator or an iPhone in a group skips them like any other .apk.
+    private var libraryMenu: some View {
+        Menu {
+            ForEach(library.entries) { entry in
+                Button([entry.label, entry.versionDescription].compactMap { $0 }.joined(separator: " · ")) {
+                    Task { await tools.perform(.install(library.filePath(of: entry)), on: targets.devices) }
+                }
+            }
+        } label: {
+            Label("From Library", systemImage: "shippingbox")
+        }
+        .controlSize(.small)
+        .fixedSize()
+    }
 
     private var extensions: [String] {
         Array(Set(targets.devices.flatMap { device -> [String] in
@@ -349,6 +365,9 @@ private struct InstallAppView: View {
                     FilePicker.chooseFile(extensions: extensions) { path in
                         Task { await tools.perform(.install(path), on: targets.devices) }
                     }
+                }
+                if targets.includes(.android), !library.entries.isEmpty {
+                    libraryMenu
                 }
             }
             HStack {
