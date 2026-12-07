@@ -57,6 +57,8 @@ public final class DeviceToolsViewModel {
     private let locateSDK: @Sendable () -> AndroidSDK?
     private let captureDirectory: @Sendable () -> String
     private let terminalApp: @Sendable () -> TerminalApp
+    private let recordingFormat: @Sendable () -> RecordingFormat
+    private let converter: VideoConverter
     private let finalizeDelay: Duration
     private var includeSystemApps = false
 
@@ -64,13 +66,21 @@ public final class DeviceToolsViewModel {
                 finalizeDelay: Duration = .seconds(1),
                 captureDirectory: @escaping @Sendable () -> String = { NSHomeDirectory() + "/Desktop" },
                 terminalApp: @escaping @Sendable () -> TerminalApp = { .terminal },
+                recordingFormat: @escaping @Sendable () -> RecordingFormat = { .mp4VeryFast },
+                locateFFmpeg: @escaping @Sendable () -> String? = { VideoConverter.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
+        self.recordingFormat = recordingFormat
+        converter = VideoConverter(runner: runner, locate: locateFFmpeg)
         self.finalizeDelay = finalizeDelay
         self.captureDirectory = captureDirectory
         self.terminalApp = terminalApp
         self.locateSDK = locateSDK
     }
+
+    /// Where the last recording of a device was saved: the MP4 when an Android one was converted, and not the WebM it started as.
+    public func lastRecording(of device: Device) -> String? { savedRecordings[device.id] }
+    private var savedRecordings: [String: String] = [:]
 
     public func isRecording(_ device: Device) -> Bool {
         recordings[device.id] != nil
@@ -309,7 +319,7 @@ public final class DeviceToolsViewModel {
         switch tool {
         case .screenshot: return try await finishCapture(try await tools.screenshot(device, directory: screenshotDirectory()))
         case .startRecording: return try await beginRecording(device, path: try await tools.startRecording(device, directory: captureDirectory()))
-        case .stopRecording: return try await endRecording(device) { try await tools.stopRecording(device) }
+        case .stopRecording: return try await endRecording(device, makeMP4: true) { try await tools.stopRecording(device) }
         case .appearance(let dark): try await tools.setAppearance(device, dark: dark); return dark ? "Dark mode on" : "Light mode on"
         case .toggleAppearance: return try await tools.toggleAppearance(device) ? "Dark mode on" : "Light mode on"
         case .textSize(let larger): try await tools.changeTextSize(device, larger: larger); return larger ? "Larger text" : "Smaller text"
@@ -365,15 +375,55 @@ public final class DeviceToolsViewModel {
         return "Recording…"
     }
 
-    private func endRecording(_ device: Device, stop: () async throws -> Void) async throws -> String {
-        guard let path = recordings[device.id] else {
+    /// Stops a recording. An Android emulator's is a WebM, which is turned into an MP4 (a twentieth of the size) when ffmpeg is there
+    /// and the settings say so; what cannot be converted is kept as it is, and the message says why.
+    private func endRecording(_ device: Device, makeMP4: Bool = false, stop: () async throws -> Void) async throws -> String {
+        guard var path = recordings[device.id] else {
             throw ShellError(command: "record", exitCode: 1, stderr: "\(device.name) is not being recorded")
         }
         try await stop()
         recordings[device.id] = nil
         try? await Task.sleep(for: finalizeDelay)
+        var note = ""
+        let format = recordingFormat()
+        if makeMP4, path.hasSuffix(".webm"), format != .webm {
+            if converter.isAvailable {
+                await waitUntilWritten(path)
+                let before = Self.size(of: path)
+                do {
+                    path = try await converter.convert(path, as: format)
+                    if let before, let after = Self.size(of: path), after < before {
+                        note = " (\(Self.megabytes(after)), was \(Self.megabytes(before)))"
+                    }
+                } catch {
+                    note = ". It could not be made an MP4: \(Self.friendlyMessage(error))"
+                }
+            } else {
+                note = ". \(OptionalTool.ffmpeg.displayName) makes an MP4 of it, a twentieth of the size: \(OptionalTool.ffmpeg.installCommand)"
+            }
+        }
+        savedRecordings[device.id] = path
         try await reveal(path)
-        return "Saved \((path as NSString).lastPathComponent)"
+        return "Saved \((path as NSString).lastPathComponent)\(note)"
+    }
+
+    /// The emulator ends the file a moment after it is told to stop: it is let alone until its size has stopped changing.
+    private func waitUntilWritten(_ path: String) async {
+        var last = Self.size(of: path)
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(250))
+            let now = Self.size(of: path)
+            if now == last { return }
+            last = now
+        }
+    }
+
+    private static func size(of path: String) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? nil
+    }
+
+    private static func megabytes(_ bytes: Int) -> String {
+        bytes >= 10_000_000 ? "\(bytes / 1_000_000) MB" : String(format: "%.1f MB", Double(bytes) / 1_000_000)
     }
 
     private func reveal(_ path: String) async throws {

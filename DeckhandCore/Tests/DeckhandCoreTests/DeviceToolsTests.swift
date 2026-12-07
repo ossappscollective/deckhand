@@ -208,10 +208,22 @@ private let listAppsOutput = """
 }
 
 @MainActor
-private func makeToolsModel(_ runner: MockShellRunner) -> DeviceToolsViewModel {
-    DeviceToolsViewModel(runner: runner, finalizeDelay: .milliseconds(1), captureDirectory: { "/nonexistent-deckhand" }) {
+private func makeToolsModel(_ runner: MockShellRunner, format: RecordingFormat = .mp4VeryFast,
+                            ffmpeg: String? = "/opt/homebrew/bin/ffmpeg") -> DeviceToolsViewModel {
+    DeviceToolsViewModel(runner: runner, finalizeDelay: .milliseconds(1), captureDirectory: { "/nonexistent-deckhand" },
+                         recordingFormat: { format }, locateFFmpeg: { ffmpeg }) {
         AndroidSDK(root: "/sdk")
     }
+}
+
+/// The file the emulator was told to record to.
+private func recordedPath(_ runner: MockShellRunner) -> String {
+    runner.commands.first { $0.contains("emu screenrecord start") }?.split(separator: " ").last.map(String.init) ?? ""
+}
+
+private func ffmpegCommand(_ path: String, preset: String, ffmpeg: String = "/opt/homebrew/bin/ffmpeg") -> String {
+    let mp4 = (path as NSString).deletingPathExtension + ".mp4"
+    return ([ffmpeg] + VideoConverter.arguments(from: path, to: mp4, preset: preset)).joined(separator: " ")
 }
 
 @MainActor
@@ -629,4 +641,88 @@ private func makeBundle(named name: String, files: [String], in directory: Strin
                               temporaryDirectory: directory)
     await #expect(throws: ShellError.self) { try await tools.install(avd, source: bundle) }
     #expect(runner.recorder.commands.isEmpty)
+}
+
+
+@MainActor
+@Test func androidRecordingBecomesAnMP4WhenItStops() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.startRecording, on: avd)
+    let path = recordedPath(runner)
+    #expect(path.hasSuffix(".webm"))
+    await vm.perform(.stopRecording, on: avd)
+    #expect(runner.commands.contains(ffmpegCommand(path, preset: "veryfast")))
+    #expect(vm.message?.isError == false)
+    #expect(vm.message?.text == "Saved \(((path as NSString).deletingPathExtension as NSString).lastPathComponent).mp4")
+}
+
+@MainActor
+@Test func theFormatOfTheSettingsPicksThePreset() async {
+    for (format, preset) in [(RecordingFormat.mp4Fast, "fast"), (.mp4UltraFast, "ultrafast")] {
+        let runner = MockShellRunner()
+        let vm = makeToolsModel(runner, format: format)
+        await vm.perform(.startRecording, on: avd)
+        let path = recordedPath(runner)
+        await vm.perform(.stopRecording, on: avd)
+        #expect(runner.commands.contains(ffmpegCommand(path, preset: preset)), "\(format)")
+    }
+}
+
+@MainActor
+@Test func webmAsRecordedIsLeftAlone() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner, format: .webm)
+    await vm.perform(.startRecording, on: avd)
+    await vm.perform(.stopRecording, on: avd)
+    #expect(runner.commands.allSatisfy { !$0.contains("ffmpeg") })
+    #expect(vm.message?.text.hasSuffix(".webm") == true)
+}
+
+@MainActor
+@Test func withoutFFmpegTheWebmStaysAndTheMessageSaysHowToGetAnMP4() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner, ffmpeg: nil)
+    await vm.perform(.startRecording, on: avd)
+    await vm.perform(.stopRecording, on: avd)
+    #expect(runner.commands.allSatisfy { !$0.contains("ffmpeg") })
+    #expect(vm.message?.isError == false)
+    #expect(vm.message?.text.contains(".webm") == true)
+    #expect(vm.message?.text.contains("brew install ffmpeg") == true)
+}
+
+@MainActor
+@Test func aConversionThatFailsKeepsTheWebmAndSaysWhy() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.perform(.startRecording, on: avd)
+    let path = recordedPath(runner)
+    runner.responses[ffmpegCommand(path, preset: "veryfast")] = .failure(ShellError(command: "ffmpeg", exitCode: 1, stderr: "Invalid data found"))
+    await vm.perform(.stopRecording, on: avd)
+    #expect(vm.message?.isError == false)
+    #expect(vm.message?.text.contains(".webm") == true)
+    #expect(vm.message?.text.contains("could not be made an MP4") == true)
+}
+
+@Test func theVideoConverterWritesNextToTheSourceAndKeepsTheSoundOfAWebm() async throws {
+    let runner = MockShellRunner()
+    let converter = VideoConverter(runner: runner, locate: { "/opt/homebrew/bin/ffmpeg" })
+    let directory = NSTemporaryDirectory() + "dh-video-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    let webm = directory + "/Pixel-1.webm"
+    try Data("video".utf8).write(to: URL(fileURLWithPath: webm))
+    let mp4 = try await converter.convert(webm, as: .mp4VeryFast)
+    #expect(mp4 == directory + "/Pixel-1.mp4")
+    // the source goes when it worked
+    #expect(!FileManager.default.fileExists(atPath: webm))
+    let command = try #require(runner.commands.first)
+    #expect(command.contains("-c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p"))
+    #expect(command.contains("-map 0:a:0?"))
+    #expect(command.contains("-movflags +faststart"))
+    #expect(command.contains("scale=trunc(iw/2)*2:trunc(ih/2)*2"))
+    // and with no ffmpeg it says which tool is missing
+    let missing = VideoConverter(runner: runner, locate: { nil })
+    await #expect(throws: MissingToolError.self) { try await missing.convert(webm, as: .mp4Fast) }
+    // WebM as it is asks for nothing
+    #expect(try await missing.convert(webm, as: .webm) == webm)
 }

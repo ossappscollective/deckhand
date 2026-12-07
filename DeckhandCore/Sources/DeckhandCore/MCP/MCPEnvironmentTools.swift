@@ -79,8 +79,12 @@ extension DeckhandMCP {
                 guard let path = await tools.recordings[device.id] else {
                     throw MCPToolError("\(device.name) is not being recorded.")
                 }
-                _ = try await perform(.stopRecording, on: device, ok: "Stopped.")
-                return .text("Saved \(path)")
+                let result = try await perform(.stopRecording, on: device, ok: "Stopped.")
+                // an Android recording is converted to an MP4 when it stops: the file is the MP4, with what the conversion saved
+                let saved = await tools.lastRecording(of: device) ?? path
+                let said = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+                let message = said.replacingOccurrences(of: (saved as NSString).lastPathComponent, with: saved)
+                return .text(message.hasPrefix("Saved ") ? message : "Saved \(saved)")
             },
             MCPTool(name: "adb_shell",
                     description: "Runs a command in the shell of an Android device (adb shell) and returns what it printed. For what no "
