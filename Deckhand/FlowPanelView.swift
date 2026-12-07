@@ -171,7 +171,7 @@ struct FlowPanelView: View {
             .padding(.horizontal, 4)
             .background(.quaternary, in: Capsule())
             .foregroundStyle(.secondary)
-            .help("No element was found there, so the test taps this point of the screen")
+            .help("Nothing there says what it is, so the test taps this point of the screen. An app that draws its own text (a canvas) has no text or id for any test tool to find; an accessibility label gives it one. The screen may also not have been read in time: a tap right after another has no read of the screen it was on.")
     }
 
     @ViewBuilder

@@ -337,6 +337,15 @@ struct FlowFileTests {
         #expect(MaestroExport.yaml(anonymous) == "appId: 'com.example.app'  # the id of the app\n---\n- pressKey: Back\n")
     }
 
+    @Test("an icon font's character is shown by its code, and other texts as they are")
+    func icons() {
+        #expect(FlowStep.tap(FlowTarget(x: 0, y: 0, text: "\u{F035C}")).summary == "Tap icon U+F035C")
+        #expect(FlowStep.tap(FlowTarget(x: 0, y: 0, text: "\u{E900}\u{E901}")).summary == "Tap icon U+E900 U+E901")
+        #expect(FlowStep.tap(FlowTarget(x: 0, y: 0, text: "Menu")).summary == "Tap “Menu”")
+        #expect(FlowStep.tap(FlowTarget(x: 0, y: 0, text: "Menu \u{F035C}")).summary == "Tap “Menu \u{F035C}”")
+        #expect(FlowStep.type("\u{F035C}").summary == "Type “\u{F035C}”")
+    }
+
     @Test("the keys of the platforms are the device keys")
     func keys() {
         #expect(DeviceKey(androidCode: 4) == .back)

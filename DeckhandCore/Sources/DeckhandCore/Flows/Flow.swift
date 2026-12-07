@@ -31,11 +31,24 @@ public enum FlowStep: Equatable, Sendable {
     case key(DeviceKey)
     case wait(ms: Int)
 
+    /// A text as the list shows it. An icon font (Material Design Icons, in an app that has icons for buttons) puts a character of
+    /// the private use area on the button, which the list cannot draw: it is shown by its code, which is what a test names it by.
+    static func readable(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        let isIcon: (Unicode.Scalar) -> Bool = {
+            (0xE000...0xF8FF).contains($0.value) || (0xF0000...0xFFFFD).contains($0.value) || (0x100000...0x10FFFD).contains($0.value)
+        }
+        if !scalars.isEmpty, scalars.allSatisfy(isIcon) {
+            return "icon " + scalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+        }
+        return "“\(text.prefix(40))”"
+    }
+
     /// A line for the list of steps.
     public var summary: String {
         func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
         func target(_ target: FlowTarget) -> String {
-            if let text = target.text { return "“\(text.prefix(40))”" }
+            if let text = target.text { return FlowStep.readable(text) }
             if let id = target.id { return "#\(id.split(separator: "/").last.map(String.init) ?? id)" }
             return "\(percent(target.x)), \(percent(target.y))"
         }
