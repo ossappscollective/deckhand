@@ -88,6 +88,12 @@ public struct MCPArguments: Sendable {
         return number
     }
 
+    public func optionalBool(_ key: String) throws -> Bool? {
+        guard let value = values[key], value != .null else { return nil }
+        guard let flag = value.bool else { throw MCPToolError("Argument “\(key)” must be true or false") }
+        return flag
+    }
+
     public func bool(_ key: String, default fallback: Bool) throws -> Bool {
         guard let value = values[key], value != .null else { return fallback }
         guard let flag = value.bool else { throw MCPToolError("Argument “\(key)” must be true or false") }
