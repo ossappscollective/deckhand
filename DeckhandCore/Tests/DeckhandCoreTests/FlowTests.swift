@@ -306,6 +306,60 @@ struct FlowRecorderTests {
         #expect(tree.target(atX: 900, y: 2000) == FlowTarget(x: 900.0 / 1080, y: 2000.0 / 2400))
     }
 
+    @Test("what is on top is told by the layer of its window and the drawing order of its views, not by where it is in the list")
+    func stacking() throws {
+        func node(_ text: String, _ bounds: String, order: Int, clickable: Bool = true, close: Bool = true) -> String {
+            "<node text=\"\(text)\" resource-id=\"\" class=\"android.widget.TextView\" package=\"com.app\" content-desc=\"\" "
+                + "clickable=\"\(clickable)\" scrollable=\"false\" drawing-order=\"\(order)\" bounds=\"\(bounds)\"" + (close ? " />" : ">")
+        }
+        let page = "<node text=\"\" resource-id=\"\" class=\"android.widget.FrameLayout\" package=\"com.app\" content-desc=\"\" "
+            + "clickable=\"false\" scrollable=\"false\" drawing-order=\"0\" bounds=\"[0,0][1080,2400]\">"
+        // a menu is a window of its own, over the app's: listed first here, as a device may list it, and on top all the same
+        let windows = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+            <window layer="3">\(node("Préférences", "[600,200][1000,300]", order: 1))</window>
+            <window layer="1">\(page)\(node("Fournisseur Météo Marine", "[0,150][1080,350]", order: 1))</node></window>
+            </hierarchy>
+            """
+        let tree = try #require(UIAutomatorParser.parse(windows))
+        #expect(tree.size == ScreenSize(width: 1080, height: 2400))
+        #expect(tree.target(atX: 800, y: 250).text == "Préférences")
+        #expect(tree.target(atX: 100, y: 250).text == "Fournisseur Météo Marine")
+        // a reader says how big the screen is, because the window at the bottom is not always all of it (a popup is a window)
+        let sized = windows.replacingOccurrences(of: #"<hierarchy rotation="0">"#, with: #"<hierarchy rotation="0" width="1080" height="2400">"#)
+            .replacingOccurrences(of: page, with: "<node text=\"\" class=\"android.widget.FrameLayout\" package=\"com.app\" clickable=\"false\" scrollable=\"false\" drawing-order=\"0\" bounds=\"[0,0][1080,1400]\">")
+        #expect(try #require(UIAutomatorParser.parse(sized)).size == ScreenSize(width: 1080, height: 2400))
+        // a dump with no size of its own: the screen is as big as the biggest window, not the first one listed
+        #expect(tree.size == ScreenSize(width: 1080, height: 2400))
+        // and the other way round in the list
+        let reversed = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+            <window layer="1">\(page)\(node("Fournisseur Météo Marine", "[0,150][1080,350]", order: 1))</node></window>
+            <window layer="3">\(node("Préférences", "[600,200][1000,300]", order: 1))</window>
+            </hierarchy>
+            """
+        #expect(try #require(UIAutomatorParser.parse(reversed)).target(atX: 800, y: 250).text == "Préférences")
+
+        // two views of one parent that overlap: the one drawn last has the greater drawing order, wherever it is in the XML
+        let siblings = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+            <node text="" resource-id="" class="android.widget.FrameLayout" package="com.app" content-desc="" clickable="false" scrollable="false" drawing-order="0" bounds="[0,0][1080,2400]">
+            \(node("Over", "[100,100][500,300]", order: 5))
+            \(node("Under", "[100,100][500,300]", order: 1))
+            </node></hierarchy>
+            """
+        #expect(try #require(UIAutomatorParser.parse(siblings)).target(atX: 300, y: 200).text == "Over")
+        // a view in a view that is drawn over another one is over the other one's views, whatever their own order
+        let nested = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+            <node text="" resource-id="" class="android.widget.FrameLayout" package="com.app" content-desc="" clickable="false" scrollable="false" drawing-order="0" bounds="[0,0][1080,2400]">
+            \(node("", "[0,0][600,600]", order: 1, close: false))\(node("Behind", "[100,100][500,300]", order: 9))</node>
+            \(node("", "[0,0][600,600]", order: 2, close: false))\(node("Front", "[100,100][500,300]", order: 1))</node>
+            </node></hierarchy>
+            """
+        #expect(try #require(UIAutomatorParser.parse(nested)).target(atX: 300, y: 200).text == "Front")
+    }
+
     @Test("a mistake can be taken back, and a new start is empty")
     func removing() {
         let clock = Clock()

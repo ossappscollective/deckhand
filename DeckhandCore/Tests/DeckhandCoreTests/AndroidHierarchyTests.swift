@@ -162,6 +162,27 @@ struct AndroidHierarchyTests {
         #expect(try await screen.tree(phone).elements.first?.label == "Slow")
     }
 
+    @Test("with a menu open the dump may be the menu's alone: the screen is the display, which the device says")
+    func displaySize() async throws {
+        #expect(DeviceScreen.parseWMSize("Physical size: 1080x2400\n") == ScreenSize(width: 1080, height: 2400))
+        #expect(DeviceScreen.parseWMSize("Physical size: 1080x2400\nOverride size: 720x1600\n") == ScreenSize(width: 720, height: 1600))
+        #expect(DeviceScreen.parseWMSize("nothing") == nil)
+        let menu = screenXML.replacingOccurrences(of: "[0,0][1080,2400]", with: "[0,0][1080,1400]")
+            .replacingOccurrences(of: #"<hierarchy rotation="0">"#, with: #"<hierarchy rotation="0">"#)
+        let runner = MockShellRunner()
+        runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(menu)
+        runner.responses["\(adb) -s \(serial) shell wm size"] = .success("Physical size: 1080x2400\n")
+        let screen = DeviceScreen(runner: runner, locateSDK: { AndroidSDK(root: "/sdk") })
+        #expect(try await screen.tree(phone).size == ScreenSize(width: 1080, height: 2400))
+        // turned on its side the display is the other way round
+        let sideways = menu.replacingOccurrences(of: #"rotation="0""#, with: #"rotation="1""#)
+        runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(sideways)
+        #expect(try await screen.tree(phone).size == ScreenSize(width: 2400, height: 1080))
+        // and a reader that says it is believed
+        let sized = menu.replacingOccurrences(of: #"<hierarchy rotation="0">"#, with: #"<hierarchy rotation="0" width="1080" height="2400">"#)
+        #expect(UIAutomatorParser.parse(sized)?.size == ScreenSize(width: 1080, height: 2400))
+    }
+
     @Test("lines are waited for, and a wait that is cancelled ends with nothing")
     func lines() async {
         let queue = LineQueue()

@@ -182,10 +182,10 @@ extension ScreenTree {
 
         var id: String?
         var text: String?
-        if let pressed = under.last(where: { $0.interactive && !$0.scrolls && !isPage($0) }) {
+        if let pressed = Self.topmost(under.filter { $0.interactive && !$0.scrolls && !isPage($0) }) {
             id = pressed.identifier.flatMap { $0.isEmpty ? nil : $0 } ?? wrapperIdentifier(of: pressed)
             text = Self.name(of: pressed) ?? nearestText(inside: pressed, to: (x, y))
-        } else if let words = under.last(where: { Self.name(of: $0) != nil && !isPage($0) }) {
+        } else if let words = Self.topmost(under.filter { Self.name(of: $0) != nil && !isPage($0) }) {
             // nothing here does anything: a text on the screen, which a test may ask for
             text = Self.name(of: words)
             id = words.identifier
@@ -216,6 +216,19 @@ extension ScreenTree {
                 && abs(candidate.x - button.x) <= slack && abs(candidate.y - button.y) <= slack
                 && abs(candidate.width - button.width) <= slack && abs(candidate.height - button.height) <= slack
         }?.identifier
+    }
+
+    /// The one that is on top of the others: by where they are drawn (the layer of the window, then the drawing order of the views
+    /// each is in), and where that is not said or is the same, by their order in the list, which has a view after the one it is in.
+    static func topmost(_ candidates: [ScreenElement]) -> ScreenElement? {
+        func below(_ a: (offset: Int, element: ScreenElement), _ b: (offset: Int, element: ScreenElement)) -> Bool {
+            let (x, y) = (a.element.z, b.element.z)
+            for (left, right) in zip(x, y) where left != right { return left < right }
+            // a view inside the other has the other's path in front of its own, and is drawn over it
+            if x.count != y.count { return x.count < y.count }
+            return a.offset < b.offset
+        }
+        return candidates.enumerated().max(by: below)?.element
     }
 
     private static func name(of element: ScreenElement) -> String? {
