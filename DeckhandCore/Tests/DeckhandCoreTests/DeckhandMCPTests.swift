@@ -669,3 +669,42 @@ func recordingToolsGiveTheMP4() async throws {
     #expect(harness.runner.commands.contains { $0.hasPrefix("/opt/homebrew/bin/ffmpeg ") && $0.contains("-preset veryfast") })
     #expect(try await harness.call("stop_recording", ["device": "emulator-5554"]).isError)
 }
+
+
+@Test("display_info, pick_color and measure give a designer's numbers: the scale, a pixel's colour and the distance between elements")
+@MainActor
+func designTools() async throws {
+    let harness = await Harness(streamer: ChunkStreamer(chunks: [try png(width: 40, height: 80)]))
+    harness.runner.responses["\(adb) -s \(serial) shell wm size"] = .success("Physical size: 1080x2400\n")
+    harness.runner.responses["\(adb) -s \(serial) shell wm density"] = .success("Physical density: 420\n")
+    harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(loginScreen)
+
+    let info = try await harness.call("display_info", ["device": "emulator-5554"])
+    #expect(!info.isError, "\(info.text)")
+    #expect(info.text == "Pixel_8: 1080 x 2400 px, 411 x 914 dp, scale 2.625 (1 dp = 2.625 px)")
+
+    // the colour is the one in the picture, not a JPEG of it; two points say their contrast
+    let colour = try await harness.call("pick_color", ["device": "emulator-5554", "x": 5, "y": 5])
+    #expect(!colour.isError, "\(colour.text)")
+    // the numbers of the file, with nothing converted
+    let expected = try #require(PixelImage(data: try png(width: 40, height: 80))?.color(atX: 5, y: 5))
+    #expect(colour.text == "(5, 5): \(expected.hex)  \(expected.rgb)  \(expected.hsl)")
+    let pair = try await harness.call("pick_color", ["device": "emulator-5554", "x": 5, "y": 5, "x2": 30, "y2": 70])
+    #expect(pair.text.contains("Contrast 1.00 : 1, Fails"))
+    let outside = try await harness.call("pick_color", ["device": "emulator-5554", "x": 500, "y": 5])
+    #expect(outside.isError)
+    #expect(outside.text.contains("outside the screen"))
+
+    // the gap between two elements, in pixels and dp
+    let gap = try await harness.call("measure", ["device": "emulator-5554", "label": "Welcome back", "to_label": "Sign in"])
+    #expect(!gap.isError, "\(gap.text)")
+    #expect(gap.text.contains("Down: 380 px · 144.8 dp"))
+    // the margins of one to the screen
+    let margins = try await harness.call("measure", ["device": "emulator-5554", "label": "Sign in"])
+    #expect(margins.text.contains("Across: 100 px · 38.1 dp"))
+    #expect(margins.text.contains("Down: 800 px · 304.8 dp"))
+    #expect(margins.text.contains("Down: 1440 px · 548.6 dp"))
+    let missing = try await harness.call("measure", ["device": "emulator-5554", "label": "Register"])
+    #expect(missing.isError)
+    #expect(try await harness.call("measure", ["device": "emulator-5554"]).isError)
+}

@@ -56,7 +56,7 @@ struct DeviceManageContent: View {
     @State private var expanded: Set<Section> = []
 
     enum Section: Hashable {
-        case apps, library, install, url, location, display, network, capture, camera, notifications, permissions, hardware, tools, device
+        case apps, library, install, url, location, display, network, capture, design, camera, notifications, permissions, hardware, tools, device
     }
 
     private var targets: ToolTargets { ToolTargets(devices: group.flatMap { $0.isEmpty ? nil : $0 } ?? [device]) }
@@ -139,6 +139,11 @@ struct DeviceManageContent: View {
             if targets.offers(.screenshot) {
                 CardSection(title: "Capture", systemImage: "camera", isExpanded: binding(.capture)) {
                     CaptureToolsView(targets: targets)
+                }
+            }
+            if !targets.isGroup, targets.offers(.screenshot) {
+                CardSection(title: "Design", systemImage: "ruler", isExpanded: binding(.design)) {
+                    DesignToolsView(device: device)
                 }
             }
             if !targets.isGroup, device.platform == .ios && !device.isPhysical {

@@ -217,6 +217,20 @@ The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a dev
 
 MCP: `flow_record_start` (the app is the one in front unless `app` is given), `flow_record_stop`, `flow_steps`, `flow_export` (`maestro` or `json`; with `path` it is also written to a new file), `flow_import` and `flow_replay`. An assistant can do a task, then call `flow_export` for a test of what it did.
 
+### Design tools
+
+The **Design** card of the tools column (for a simulator or an emulator in the window) is for whoever draws the screens. The size of the screen is at the top of it in pixels and in points (iOS) or dp (Android), with the scale between them: every measurement below is given in both.
+
+- **Mock-up over the screen.** **Choose Image…** takes a picture of the design (PNG, JPEG, HEIC, TIFF, WebP) and lays it over the live screen. **Opacity** makes it more or less there; **Fit** puts it on the screen as a whole, as wide as the screen from the top (how a mock-up is usually drawn), or pixel for pixel; the arrows move it a pixel (⇧ ten) and **Scale** stretches it, for a picture that is not exactly the size of the screen. **Show only what differs** subtracts one from the other: what the picture and the screen share is black, and what is not the same shows, which is the quickest way to see a margin that is a few pixels out. The picture does not take clicks: the screen under it can still be used. It is kept for each device.
+- **Grid.** Lines every 4, 8 or any number of points or dp, drawn at the scale of the device, **margin guides** (dashed) at a distance from the left and the right, and **centre lines**.
+- **Ruler.** Drag on the screen: the rectangle says its width and height, as pixels and as points or dp. Up to six stay until **Clear**.
+- **Spacing.** Point at an element and the lines to the edges of the screen say its margins; click it and point at another and they say the gap between the two (or the margins of one inside the other). The elements are the ones of `ui_tree`, taken when the tool was turned on; **Refresh** takes them again.
+- **Colours.** A loupe follows the pointer with the pixels around it magnified and the colour of the one under it. The colour is read off the picture the device made, as it is (the numbers it wrote, with no colour management and no compression), so that it is the colour of the hex in the app. Click to keep it: it is copied as hex, and the last eight are listed with their HSL. The **contrast** of the last two is given with what WCAG says of text in them: AA needs 4.5 to 1, AAA 7, large text 3.
+
+While a tool is on, the screen takes no touches (a drag measures instead of scrolling); **Done** gives them back.
+
+MCP: `display_info` (the size and scale), `pick_color` (the colour of a pixel, or of two with their contrast) and `measure` (between two elements by label or id, or the margins of one to the screen).
+
 ### AI assistants (MCP)
 
 Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
@@ -239,6 +253,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
 | Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
 | Services | `current_app`, `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
+| Design | `display_info`, `pick_color`, `measure` |
 | Flows | `flow_record_start`, `flow_record_stop`, `flow_steps`, `flow_export`, `flow_import`, `flow_replay` |
 | App data | `app_files`, `app_file_read`, `app_file_save`, `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database`, `execute_app_database` |
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
