@@ -58,6 +58,7 @@ public final class DeviceToolsViewModel {
     private let captureDirectory: @Sendable () -> String
     private let terminalApp: @Sendable () -> TerminalApp
     private let recordingFormat: @Sendable () -> RecordingFormat
+    private let makesGIF: @Sendable () -> Bool
     private let converter: VideoConverter
     private let finalizeDelay: Duration
     private var includeSystemApps = false
@@ -67,10 +68,12 @@ public final class DeviceToolsViewModel {
                 captureDirectory: @escaping @Sendable () -> String = { NSHomeDirectory() + "/Desktop" },
                 terminalApp: @escaping @Sendable () -> TerminalApp = { .terminal },
                 recordingFormat: @escaping @Sendable () -> RecordingFormat = { .mp4VeryFast },
+                makesGIF: @escaping @Sendable () -> Bool = { false },
                 locateFFmpeg: @escaping @Sendable () -> String? = { VideoConverter.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.recordingFormat = recordingFormat
+        self.makesGIF = makesGIF
         converter = VideoConverter(runner: runner, locate: locateFFmpeg)
         self.finalizeDelay = finalizeDelay
         self.captureDirectory = captureDirectory
@@ -269,7 +272,7 @@ public final class DeviceToolsViewModel {
         switch tool {
         case .screenshot: return try await finishCapture(try await tools.screenshot(device, directory: screenshotDirectory()))
         case .startRecording: return try await beginRecording(device, path: try await tools.startRecording(device, directory: captureDirectory()))
-        case .stopRecording: return try await endRecording(device) { try await tools.stopRecording(device) }
+        case .stopRecording: return try await endRecording(device) { _ in try await tools.stopRecording(device); return nil }
         case .appearance(let dark): try await tools.setAppearance(device, dark: dark); return dark ? "Dark mode on" : "Light mode on"
         case .toggleAppearance: return try await tools.toggleAppearance(device) ? "Dark mode on" : "Light mode on"
         case .textSize(let larger): try await tools.changeTextSize(device, larger: larger); return larger ? "Larger text" : "Smaller text"
@@ -306,7 +309,7 @@ public final class DeviceToolsViewModel {
         switch tool {
         case .screenshot: return try await finishCapture(try await tools.screenshot(device, directory: screenshotDirectory()))
         case .startRecording: return try await beginRecording(device, path: try await tools.startRecording(device, directory: captureDirectory()))
-        case .stopRecording: return try await endRecording(device) { try await tools.stopRecording(device) }
+        case .stopRecording: return try await endRecording(device) { _ in try await tools.stopRecording(device); return nil }
         case .install(let source): try await tools.install(device, source: source); return "Installed app"
         case .launch(let app): try await tools.launch(device, app: app); return nil
         case .uninstall(let app): try await tools.uninstall(device, app: app); return "Uninstalled \(app)"
@@ -319,7 +322,13 @@ public final class DeviceToolsViewModel {
         switch tool {
         case .screenshot: return try await finishCapture(try await tools.screenshot(device, directory: screenshotDirectory()))
         case .startRecording: return try await beginRecording(device, path: try await tools.startRecording(device, directory: captureDirectory()))
-        case .stopRecording: return try await endRecording(device, makeMP4: true) { try await tools.stopRecording(device) }
+        case .stopRecording:
+            return try await endRecording(device, makeMP4: true) { path in
+                // a phone records files of three minutes that are brought here; an emulator's console writes the one file itself
+                if device.isPhysical { return try await tools.stopPhoneRecording(device, saving: path) }
+                try await tools.stopRecording(device)
+                return nil
+            }
         case .appearance(let dark): try await tools.setAppearance(device, dark: dark); return dark ? "Dark mode on" : "Light mode on"
         case .toggleAppearance: return try await tools.toggleAppearance(device) ? "Dark mode on" : "Light mode on"
         case .textSize(let larger): try await tools.changeTextSize(device, larger: larger); return larger ? "Larger text" : "Smaller text"
@@ -376,15 +385,30 @@ public final class DeviceToolsViewModel {
     }
 
     /// Stops a recording. An Android emulator's is a WebM, which is turned into an MP4 (a twentieth of the size) when ffmpeg is there
-    /// and the settings say so; what cannot be converted is kept as it is, and the message says why.
-    private func endRecording(_ device: Device, makeMP4: Bool = false, stop: () async throws -> Void) async throws -> String {
+    /// and the settings say so; what cannot be converted is kept as it is, and the message says why. A phone's is brought here in
+    /// files of three minutes, which are joined when ffmpeg is there. A GIF is made too when the settings say so.
+    private func endRecording(_ device: Device, makeMP4: Bool = false,
+                              stop: (String) async throws -> [String]?) async throws -> String {
         guard var path = recordings[device.id] else {
             throw ShellError(command: "record", exitCode: 1, stderr: "\(device.name) is not being recorded")
         }
-        try await stop()
+        let parts = try await stop(path)
         recordings[device.id] = nil
         try? await Task.sleep(for: finalizeDelay)
         var note = ""
+        if let parts, parts.count > 1 {
+            if converter.isAvailable {
+                do {
+                    try await converter.join(parts, into: path)
+                } catch {
+                    path = parts[0]
+                    note = ". The \(parts.count) parts of three minutes could not be joined: \(Self.friendlyMessage(error))"
+                }
+            } else {
+                path = parts[0]
+                note = ". It is in \(parts.count) parts of three minutes, and ffmpeg joins them: \(OptionalTool.ffmpeg.installCommand)"
+            }
+        }
         let format = recordingFormat()
         if makeMP4, path.hasSuffix(".webm"), format != .webm {
             if converter.isAvailable {
@@ -402,9 +426,37 @@ public final class DeviceToolsViewModel {
                 note = ". \(OptionalTool.ffmpeg.displayName) makes an MP4 of it, a twentieth of the size: \(OptionalTool.ffmpeg.installCommand)"
             }
         }
+        if makesGIF(), converter.isAvailable {
+            if let gif = try? await converter.gif(from: path) {
+                note += (note.isEmpty ? " " : "; ") + "and \((gif as NSString).lastPathComponent)"
+                    + (Self.size(of: gif).map { " (\(Self.megabytes($0)))" } ?? "")
+            }
+        }
         savedRecordings[device.id] = path
         try await reveal(path)
         return "Saved \((path as NSString).lastPathComponent)\(note)"
+    }
+
+    /// A GIF of a video that is on this Mac, next to it, shown in Finder.
+    public func makeGIF(of video: String, width: Int = 320, fps: Int = 10) async throws -> String {
+        guard converter.isAvailable else { throw MissingToolError(.ffmpeg, for: "Making a GIF") }
+        let gif = try await converter.gif(from: video, width: width, fps: fps)
+        try await reveal(gif)
+        return gif
+    }
+
+    /// The same for the tools column, which says what it did under the device it is on.
+    public func makeGIF(of video: String, on device: Device) async {
+        begin(on: device)
+        defer { end(on: device) }
+        activities[device.id] = Activity(deviceId: device.id, title: "Making a GIF", detail: (video as NSString).lastPathComponent, fraction: nil)
+        do {
+            let gif = try await makeGIF(of: video)
+            say(Message(text: "Saved \((gif as NSString).lastPathComponent)" + (Self.size(of: gif).map { " (\(Self.megabytes($0)))" } ?? ""),
+                        isError: false), on: device)
+        } catch {
+            say(Self.failure(error), on: device)
+        }
     }
 
     /// The emulator ends the file a moment after it is told to stop: it is let alone until its size has stopped changing.
@@ -436,6 +488,7 @@ public final class DeviceToolsViewModel {
         }
         var tools = EmulatorTools(runner: runner, sdk: sdk)
         tools.terminal = terminalApp()
+        tools.phoneRecordingSettle = finalizeDelay * 1.5
         return tools
     }
 

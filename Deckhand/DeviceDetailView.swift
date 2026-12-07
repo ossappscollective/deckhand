@@ -534,6 +534,9 @@ private struct CaptureToolsView: View {
                 if !recording.isEmpty {
                     ToolButton(title: "Stop Recording", systemImage: "stop.circle.fill") { run(.stopRecording, on: recording) }
                 }
+                if let device = targets.devices.first {
+                    ToolButton(title: "Video to GIF…", systemImage: "photo.on.rectangle") { chooseVideo(for: device) }
+                }
             }
             Hint("Saved to \(Preferences.captureDirectory). Change it in Settings.")
         }
@@ -541,6 +544,13 @@ private struct CaptureToolsView: View {
 
     private func run(_ tool: DeviceTool, on devices: [Device]) {
         Task { await tools.perform(tool, on: devices) }
+    }
+
+    /// A GIF of a video that is on this Mac: a recording of Deckhand's or any other.
+    private func chooseVideo(for device: Device) {
+        FilePicker.chooseFile(extensions: ["mp4", "mov", "webm", "m4v"]) { path in
+            Task { await tools.makeGIF(of: path, on: device) }
+        }
     }
 }
 

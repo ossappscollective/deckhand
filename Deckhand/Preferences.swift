@@ -8,6 +8,7 @@ nonisolated enum Preferences {
     static let extraArgumentsKey = "androidExtraArguments"
     static let captureDirectoryKey = "captureDirectory"
     static let recordingFormatKey = "recordingFormat"
+    static let makeGIFKey = "makeGIFWithRecordings"
     static let showPhysicalDevicesKey = "showPhysicalDevices"
     static let syncClipboardKey = "syncClipboard"
     static let keepCameraReadyKey = "keepCameraReady"
@@ -38,6 +39,8 @@ nonisolated enum Preferences {
                                     hostGraphics: defaults.bool(forKey: hostGraphicsKey),
                                     extraArguments: defaults.string(forKey: extraArgumentsKey) ?? "")
     }
+
+    static var makesGIF: Bool { UserDefaults.standard.bool(forKey: makeGIFKey) }
 
     static var recordingFormat: RecordingFormat {
         RecordingFormat(rawValue: UserDefaults.standard.string(forKey: recordingFormatKey) ?? "") ?? .mp4VeryFast

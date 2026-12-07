@@ -726,3 +726,153 @@ private func makeBundle(named name: String, files: [String], in directory: Strin
     // WebM as it is asks for nothing
     #expect(try await missing.convert(webm, as: .webm) == webm)
 }
+
+
+// MARK: A phone's own recorder, and GIFs
+
+private let phone = Device(id: "B651C2B2", name: "HiBreak", platform: .android, osVersion: "Android 16", state: .running,
+                           serial: "B651C2B2", isPhysical: true)
+private let phoneTag = "deckhand-rec-B651C2B2"
+private let phoneAdb = "/sdk/platform-tools/adb -s B651C2B2"
+
+@Test func aPhoneCanBeRecorded() {
+    #expect(DeviceTool.startRecording.isSupported(for: phone))
+    #expect(DeviceTool.stopRecording.isSupported(for: phone))
+}
+
+@Test func aPhoneRecordsWithItsOwnScreenrecordInLoopsOfThreeMinutes() async throws {
+    let runner = MockShellRunner()
+    let tools = emulatorTools(runner)
+    let path = try await tools.startRecording(phone, directory: "/out")
+    #expect(path.hasSuffix(".mp4"))
+    // an earlier recording that was left is cleared, then the loop starts on the phone and stays there
+    #expect(runner.commands.first == "\(phoneAdb) shell rm -f /sdcard/\(phoneTag).run /sdcard/\(phoneTag)-*.mp4; pkill -INT screenrecord")
+    let loop = try #require(runner.commands.last)
+    #expect(loop.hasPrefix("detached \(phoneAdb) shell touch /sdcard/\(phoneTag).run; i=0; while [ -e /sdcard/\(phoneTag).run ]; do "))
+    #expect(loop.contains("screenrecord --bit-rate 8000000 --time-limit 180 /sdcard/\(phoneTag)-$i.mp4 || break; i=$((i+1)); done"))
+    // no console of the emulator
+    #expect(runner.commands.allSatisfy { !$0.contains("emu screenrecord") })
+}
+
+@Test func stoppingAPhoneBringsTheFileHere() async throws {
+    let runner = MockShellRunner()
+    runner.responses["\(phoneAdb) shell ls /sdcard/\(phoneTag)-*.mp4"] = .success("/sdcard/\(phoneTag)-0.mp4\n")
+    var tools = emulatorTools(runner)
+    tools.phoneRecordingSettle = .milliseconds(1)
+    let saved = try await tools.stopPhoneRecording(phone, saving: "/out/HiBreak.mp4")
+    #expect(saved == ["/out/HiBreak.mp4"])
+    #expect(runner.commands.first == "\(phoneAdb) shell rm -f /sdcard/\(phoneTag).run; pkill -INT screenrecord")
+    #expect(runner.commands.contains("\(phoneAdb) pull /sdcard/\(phoneTag)-0.mp4 /out/HiBreak.mp4"))
+    // and the phone is left clean
+    #expect(runner.commands.last == "\(phoneAdb) shell rm -f /sdcard/\(phoneTag)-0.mp4")
+}
+
+@Test func aRecordingOfMoreThanThreeMinutesComesInPartsInOrder() async throws {
+    let runner = MockShellRunner()
+    // ten comes after two, not after one
+    runner.responses["\(phoneAdb) shell ls /sdcard/\(phoneTag)-*.mp4"] = .success(
+        "/sdcard/\(phoneTag)-10.mp4\r\n/sdcard/\(phoneTag)-2.mp4\n/sdcard/\(phoneTag)-0.mp4\n")
+    var tools = emulatorTools(runner)
+    tools.phoneRecordingSettle = .milliseconds(1)
+    let saved = try await tools.stopPhoneRecording(phone, saving: "/out/HiBreak.mp4")
+    #expect(saved == ["/out/HiBreak-1.mp4", "/out/HiBreak-2.mp4", "/out/HiBreak-3.mp4"])
+    let pulls = runner.commands.filter { $0.contains(" pull ") }
+    #expect(pulls == ["\(phoneAdb) pull /sdcard/\(phoneTag)-0.mp4 /out/HiBreak-1.mp4",
+                      "\(phoneAdb) pull /sdcard/\(phoneTag)-2.mp4 /out/HiBreak-2.mp4",
+                      "\(phoneAdb) pull /sdcard/\(phoneTag)-10.mp4 /out/HiBreak-3.mp4"])
+}
+
+@Test func aPhoneThatRecordedNothingSaysWhy() async {
+    let runner = MockShellRunner()
+    runner.responses["\(phoneAdb) shell ls /sdcard/\(phoneTag)-*.mp4"] = .failure(ShellError(command: "ls", exitCode: 1, stderr: "No such file"))
+    var tools = emulatorTools(runner)
+    tools.phoneRecordingSettle = .milliseconds(1)
+    await #expect(throws: ShellError.self) { try await tools.stopPhoneRecording(phone, saving: "/out/x.mp4") }
+}
+
+@MainActor
+@Test func aPhoneRecordingOfSeveralPartsIsJoinedWithoutEncodingAgain() async throws {
+    let runner = MockShellRunner()
+    runner.responses["\(phoneAdb) shell ls /sdcard/\(phoneTag)-*.mp4"] = .success("/sdcard/\(phoneTag)-0.mp4\n/sdcard/\(phoneTag)-1.mp4\n")
+    let vm = makeToolsModel(runner)
+    await vm.perform(.startRecording, on: phone)
+    #expect(vm.isRecording(phone))
+    await vm.perform(.stopRecording, on: phone)
+    let join = try #require(runner.commands.first { $0.hasPrefix("/opt/homebrew/bin/ffmpeg ") })
+    #expect(join.contains("-f concat -safe 0 -i "))
+    #expect(join.contains("-c copy"))
+    #expect(vm.message?.isError == false)
+    #expect(vm.message?.text.hasPrefix("Saved HiBreak-") == true)
+    #expect(vm.message?.text.hasSuffix(".mp4") == true)
+}
+
+@MainActor
+@Test func withoutFFmpegTheThreeMinuteFilesAreKeptApart() async {
+    let runner = MockShellRunner()
+    runner.responses["\(phoneAdb) shell ls /sdcard/\(phoneTag)-*.mp4"] = .success("/sdcard/\(phoneTag)-0.mp4\n/sdcard/\(phoneTag)-1.mp4\n")
+    let vm = makeToolsModel(runner, ffmpeg: nil)
+    await vm.perform(.startRecording, on: phone)
+    await vm.perform(.stopRecording, on: phone)
+    #expect(vm.message?.isError == false)
+    #expect(vm.message?.text.contains("2 parts of three minutes") == true)
+    #expect(vm.message?.text.contains("brew install ffmpeg") == true)
+}
+
+@Test func theConcatListQuotesWhatItNames() {
+    #expect(VideoConverter.concatList(["/out/a.mp4", "/out/it's.mp4"]) == "file '/out/a.mp4'\nfile '/out/it'\\''s.mp4'\n")
+}
+
+@Test func aGIFIsMadeNextToTheVideoWithAPaletteOfItsOwn() async throws {
+    let runner = MockShellRunner()
+    let converter = VideoConverter(runner: runner, locate: { "/opt/homebrew/bin/ffmpeg" })
+    let gif = try await converter.gif(from: "/out/Pixel-1.mp4")
+    #expect(gif == "/out/Pixel-1.gif")
+    let command = try #require(runner.commands.first)
+    #expect(command.contains("fps=10,scale=320:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse"))
+    #expect(command.hasSuffix("-loop 0 /out/Pixel-1.gif"))
+    // sizes that make no sense are held to what does
+    _ = try await converter.gif(from: "/out/x.mov", width: 10, fps: 100)
+    #expect(runner.commands.last?.contains("fps=30,scale=80:-1") == true)
+    await #expect(throws: MissingToolError.self) { try await VideoConverter(runner: runner, locate: { nil }).gif(from: "/out/x.mp4") }
+}
+
+@Test func aGIFOfAVideoInWhichNothingMovedSaysWhy() async {
+    let runner = MockShellRunner()
+    let converter = VideoConverter(runner: runner, locate: { "/opt/homebrew/bin/ffmpeg" })
+    let command = (["/opt/homebrew/bin/ffmpeg"] + VideoConverter.gifArguments(from: "/out/still.mp4", to: "/out/still.gif", width: 320, fps: 10)).joined(separator: " ")
+    runner.responses[command] = .failure(ShellError(command: "ffmpeg", exitCode: 234, stderr: "Error writing trailer: Invalid argument"))
+    do {
+        _ = try await converter.gif(from: "/out/still.mp4")
+        Issue.record("it should have failed")
+    } catch {
+        #expect(ErrorMessage.friendly(error).contains("nothing moved on the screen"))
+    }
+}
+
+@MainActor
+@Test func aRecordingGetsAGIFWhenTheSettingsSay() async {
+    let runner = MockShellRunner()
+    let vm = DeviceToolsViewModel(runner: runner, finalizeDelay: .milliseconds(1), captureDirectory: { "/nonexistent-deckhand" },
+                                  recordingFormat: { .mp4VeryFast }, makesGIF: { true }, locateFFmpeg: { "/opt/homebrew/bin/ffmpeg" }) {
+        AndroidSDK(root: "/sdk")
+    }
+    await vm.perform(.startRecording, on: avd)
+    let path = recordedPath(runner)
+    await vm.perform(.stopRecording, on: avd)
+    let mp4 = (path as NSString).deletingPathExtension + ".mp4"
+    #expect(runner.commands.contains { $0.hasPrefix("/opt/homebrew/bin/ffmpeg ") && $0.hasSuffix("-loop 0 \((mp4 as NSString).deletingPathExtension).gif") })
+    #expect(vm.message?.text.contains(".gif") == true)
+}
+
+@MainActor
+@Test func aVideoYouAlreadyHaveBecomesAGIFFromTheToolsColumn() async {
+    let runner = MockShellRunner()
+    let vm = makeToolsModel(runner)
+    await vm.makeGIF(of: "/videos/demo.mov", on: avd)
+    #expect(vm.message?.isError == false)
+    #expect(vm.message?.text.hasPrefix("Saved demo.gif") == true)
+    let without = makeToolsModel(MockShellRunner(), ffmpeg: nil)
+    await without.makeGIF(of: "/videos/demo.mov", on: avd)
+    #expect(without.message?.isError == true)
+    #expect(without.message?.text.contains("brew install ffmpeg") == true)
+}

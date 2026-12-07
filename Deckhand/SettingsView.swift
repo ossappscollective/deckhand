@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.extraArgumentsKey) private var extraArguments = ""
     @AppStorage(Preferences.captureDirectoryKey) private var captureDirectory = ""
     @AppStorage(Preferences.recordingFormatKey) private var recordingFormat = RecordingFormat.mp4VeryFast.rawValue
+    @AppStorage(Preferences.makeGIFKey) private var makesGIF = false
     @AppStorage(Preferences.terminalAppKey) private var terminalId = "terminal"
     @AppStorage(Preferences.terminalCustomAppKey) private var terminalCustomName = ""
     @AppStorage(Preferences.menuBarIndicatorKey) private var menuBarIndicator = MenuBarIndicator.iconAndCount
@@ -85,6 +86,10 @@ struct SettingsView: View {
                 Text(VideoConverter.locate() == nil
                      ? "An emulator records WebM files that are about twenty times bigger than MP4. Install ffmpeg to get MP4: brew install ffmpeg."
                      : "An emulator records WebM files that are about twenty times bigger than MP4: Deckhand converts one when you stop (about two seconds for a minute) and removes the WebM.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Also save a GIF of each recording", isOn: $makesGIF)
+                Text("A GIF is 320 pixels wide at 10 frames a second, made with ffmpeg next to the video. The tools column has Video to GIF… for a video you already have.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
