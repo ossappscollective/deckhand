@@ -2,6 +2,20 @@ import AVFoundation
 import AppKit
 import SwiftUI
 
+/// A picture laid over the mirror and composited with the difference of what is under it, in the layers of the mirror: a blend is
+/// with what is in the same layers, and the video of the mirror is not a view of SwiftUI to be blended with.
+struct MirrorDifference: Equatable {
+    let id: UUID
+    let image: CGImage
+    /// Where it goes on the view, from its top left, in points.
+    let rect: CGRect
+    let opacity: Float
+
+    static func == (lhs: MirrorDifference, rhs: MirrorDifference) -> Bool {
+        lhs.id == rhs.id && lhs.rect == rhs.rect && lhs.opacity == rhs.opacity
+    }
+}
+
 struct MirrorView: NSViewRepresentable {
     let controller: MirrorController
     /// Whether this is the pane that has the keyboard when several devices share the window.
@@ -30,6 +44,7 @@ struct MirrorView: NSViewRepresentable {
         view.isActivePane = isFocused
         if controller.state == .live, controller.supportsInput, isFocused { view.takeFocusIfUnclaimed() }
         view.show(controller.content)
+        view.setDifference(controller.difference)
     }
 }
 
@@ -52,6 +67,8 @@ final class MirrorHostView: NSView {
 
     private let displayLayer: AVSampleBufferDisplayLayer
     private let imageLayer = CALayer()
+    private let differenceLayer = CALayer()
+    private var difference: MirrorDifference?
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var currentSession: AVCaptureSession?
 
@@ -59,12 +76,31 @@ final class MirrorHostView: NSView {
         self.displayLayer = displayLayer
         super.init(frame: .zero)
         wantsLayer = true
+        // the difference layer takes a Core Image filter, which AppKit lets a layer have only when its view says so
+        layerUsesCoreImageFilters = true
         layer?.backgroundColor = NSColor.black.cgColor
         displayLayer.videoGravity = .resizeAspect
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.isHidden = true
         layer?.addSublayer(displayLayer)
         layer?.addSublayer(imageLayer)
+        differenceLayer.isHidden = true
+        differenceLayer.contentsGravity = .resize
+        differenceLayer.compositingFilter = CIFilter(name: "CIDifferenceBlendMode")
+        differenceLayer.zPosition = 100
+        layer?.addSublayer(differenceLayer)
+    }
+
+    func setDifference(_ new: MirrorDifference?) {
+        guard new != difference else { return }
+        difference = new
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        differenceLayer.contents = new?.image
+        differenceLayer.opacity = new?.opacity ?? 1
+        differenceLayer.isHidden = new == nil
+        CATransaction.commit()
+        needsLayout = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -143,6 +179,12 @@ final class MirrorHostView: NSView {
         }
         imageLayer.frame = bounds
         previewLayer?.frame = bounds
+        differenceLayer.contentsScale = scale
+        if let difference {
+            // the layer's origin is at the bottom left, and the rectangle was worked out from the top
+            differenceLayer.frame = CGRect(x: difference.rect.minX, y: bounds.height - difference.rect.maxY,
+                                           width: difference.rect.width, height: difference.rect.height)
+        }
         CATransaction.commit()
     }
 

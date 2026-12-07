@@ -155,6 +155,21 @@ struct DesignSettingsTests {
         #expect(OverlayLayout.frame(of: overlay, imageWidth: 0, imageHeight: 10, screenWidth: 10, screenHeight: 10).width == 0)
     }
 
+    @Test("settings kept by an earlier version, which had no inset guides, are still read")
+    func olderSettings() throws {
+        let old = Data(#"{"A":{"grid":{"isVisible":true,"spacing":4,"margin":16,"showsCenter":false},"overlay":{"path":"/m.png","opacity":0.5,"fit":"width","offsetX":0,"offsetY":0,"scale":1,"difference":false,"isVisible":true}}}"#.utf8)
+        let decoded = try JSONDecoder().decode([String: DesignSettings].self, from: old)
+        #expect(decoded["A"]?.showsInsets == false)
+        #expect(decoded["A"]?.grid.spacing == 4)
+        #expect(decoded["A"]?.overlay?.path == "/m.png")
+        // and with it on, it is kept
+        var settings = DesignSettings()
+        settings.showsInsets = true
+        let again = try JSONDecoder().decode(DesignSettings.self, from: try JSONEncoder().encode(settings))
+        #expect(again.showsInsets)
+        #expect(!settings.isDefault)
+    }
+
     @Test("the settings of a device are kept, are the defaults for one that has none, and a device back at the defaults is forgotten")
     func store() throws {
         let suite = "dh-design-\(UUID().uuidString)"
@@ -176,5 +191,114 @@ struct DesignSettingsTests {
         #expect(store.settings(for: "B").isDefault)
         store.set(DesignSettings(), for: "A")
         #expect(defaults.data(forKey: "designSettings").flatMap { try? JSONDecoder().decode([String: DesignSettings].self, from: $0) }?.isEmpty == true)
+    }
+}
+
+
+@Suite("Insets")
+struct DeviceInsetsTests {
+    /// Lines of `dumpsys window displays` of an emulator of Android 17 (1080 × 2400): a gesture navigation bar, no cutout.
+    private let emulator = """
+          mDisplayCutout=DisplayCutout{insets=Rect(0, 0 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0} boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]} cutoutPath=null}
+            InsetsSource id=3 type=ime frame=[0,0][0,0] visibleFrame=[0,2274][1080,2400] visible=false flags=INVALID sideHint=NONE
+            InsetsSource id=1a9e0001 type=navigationBars frame=[0,2337][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM
+            InsetsSource id=1a9e0004 type=systemGestures frame=[0,0][78,2400] visible=true flags= sideHint=LEFT
+            InsetsSource id=69080000 type=statusBars frame=[0,0][1080,63] visible=true flags= sideHint=TOP
+            InsetsSource id=69080006 type=tappableElement frame=[0,0][1080,63] visible=true flags= sideHint=TOP
+        """
+
+    /// And of a phone of Android 16 (824 × 1648) with a camera hole at the top, listed after a display that has none.
+    private let phone = """
+          mDisplayCutout=DisplayCutout{insets=Rect(0, 0 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0} boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]} cutoutPath=null}
+          mDisplayCutout=DisplayCutout{insets=Rect(0, 49 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0} boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(375, 0 - 450, 49), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]} cutoutPath=Path}
+            InsetsSource id=3 type=ime frame=[0,0][0,0] visibleFrame=[0,999][824,1648] visible=false flags=INVALID sideHint=NONE boundingRects=null
+            InsetsSource id=27 type=displayCutout frame=[0,0][824,49] visible=true flags= sideHint=TOP boundingRects=null
+            InsetsSource id=36d40000 type=statusBars frame=[0,0][824,53] visible=true flags= sideHint=TOP boundingRects=null
+            InsetsSource id=41000001 type=navigationBars frame=[0,1558][824,1648] visible=true flags= sideHint=BOTTOM boundingRects=null
+        """
+
+    @Test("the bars of an Android device are its status bar and its navigation bar, with their frames, and the safe area is what is left")
+    func androidBars() throws {
+        let insets = try #require(AndroidInsets.parse(emulator, width: 1080, height: 2400))
+        #expect(insets.bars.map(\.name) == ["Navigation bar", "Status bar"])
+        #expect(insets.bars.first { $0.name == "Status bar" }?.rect == Redline.Rect(x: 0, y: 0, width: 1080, height: 63))
+        #expect(insets.bars.first { $0.name == "Navigation bar" }?.rect == Redline.Rect(x: 0, y: 2337, width: 1080, height: 63))
+        #expect(insets.cutouts.isEmpty)
+        // a keyboard that is not up is not there, and the gesture edges are not bars
+        #expect(!insets.bars.contains { $0.name == "Keyboard" })
+        let safe = insets.safe
+        #expect(safe.top == 63 && safe.bottom == 63 && safe.left == 0 && safe.right == 0)
+        #expect(insets.safeArea == Redline.Rect(x: 0, y: 63, width: 1080, height: 2274))
+        #expect(insets.source == "what the device says")
+    }
+
+    @Test("the camera hole of a phone is a cutout, found even when another display lists none, and content stays below it")
+    func androidCutout() throws {
+        let insets = try #require(AndroidInsets.parse(phone, width: 824, height: 1648))
+        #expect(insets.cutouts == [.init(name: "Display cutout", rect: Redline.Rect(x: 375, y: 0, width: 75, height: 49))])
+        // the status bar is taller than the hole: 53 px
+        #expect(insets.safe.top == 53)
+        #expect(insets.safe.bottom == 90)
+    }
+
+    @Test("a keyboard that is up is a bar of the screen, but not part of what is safe")
+    func keyboard() throws {
+        let up = emulator.replacingOccurrences(of: "visibleFrame=[0,2274][1080,2400] visible=false", with: "visibleFrame=[0,1500][1080,2400] visible=true")
+        let insets = try #require(AndroidInsets.parse(up, width: 1080, height: 2400))
+        #expect(insets.bars.first { $0.name == "Keyboard" }?.rect == Redline.Rect(x: 0, y: 1500, width: 1080, height: 900))
+        #expect(insets.safe.bottom == 63)
+    }
+
+    @Test("a navigation bar at the side, as on a phone turned with three buttons, is an inset of that side")
+    func sideBar() throws {
+        let landscape = """
+            InsetsSource id=1 type=navigationBars frame=[2337,0][2400,1080] visible=true flags= sideHint=RIGHT
+            InsetsSource id=2 type=statusBars frame=[0,0][2400,63] visible=true flags= sideHint=TOP
+            """
+        let insets = try #require(AndroidInsets.parse(landscape, width: 2400, height: 1080))
+        let safe = insets.safe
+        #expect(safe.right == 63 && safe.top == 63 && safe.left == 0 && safe.bottom == 0)
+    }
+
+    @Test("an Android that says nothing of insets has none")
+    func nothing() {
+        #expect(AndroidInsets.parse("no insets here", width: 1080, height: 2400) == nil)
+        #expect(AndroidInsets.parse("", width: 1080, height: 2400) == nil)
+    }
+
+    @Test("an iPhone with a Dynamic Island: the status bar, the island and the home indicator upright, and the sides when turned")
+    func iPhone() throws {
+        // an iPhone 17 Pro: 402 × 874 points at three pixels to the point
+        let portrait = try #require(IOSInsets.insets(pointWidth: 402, pointHeight: 874, scale: 3, landscape: false))
+        #expect(portrait.width == 1206 && portrait.height == 2622)
+        #expect(portrait.bars.first { $0.name == "Status bar" }?.rect == Redline.Rect(x: 0, y: 0, width: 1206, height: 186))
+        #expect(portrait.bars.first { $0.name == "Home indicator" }?.rect == Redline.Rect(x: 0, y: 2520, width: 1206, height: 102))
+        let island = try #require(portrait.cutouts.first)
+        #expect(island.name == "Dynamic Island")
+        #expect(island.rect == Redline.Rect(x: 414, y: 42, width: 378, height: 111))
+        #expect(portrait.safe.top == 186 && portrait.safe.bottom == 102)
+        #expect(portrait.source.contains("iPhone"))
+        // on its side: no status bar, the island's side is kept at both ends, the indicator is thinner
+        let landscape = try #require(IOSInsets.insets(pointWidth: 874, pointHeight: 402, scale: 3, landscape: true))
+        #expect(landscape.width == 2622 && landscape.height == 1206)
+        #expect(landscape.bars.filter { $0.name == "Cutout side" }.count == 2)
+        #expect(landscape.safe.left == 186 && landscape.safe.right == 186 && landscape.safe.top == 0 && landscape.safe.bottom == 63)
+        #expect(landscape.cutouts.first?.rect == Redline.Rect(x: 42, y: 414, width: 111, height: 378))
+    }
+
+    @Test("an older iPhone has a status bar of 20 points and no home indicator, a notch is a notch, and a size that is not known has none")
+    func olderPhones() throws {
+        let se = try #require(IOSInsets.insets(pointWidth: 375, pointHeight: 667, scale: 2, landscape: false))
+        #expect(se.bars.map(\.name) == ["Status bar"])
+        #expect(se.safe.top == 40 && se.safe.bottom == 0)
+        #expect(se.cutouts.isEmpty)
+        let x = try #require(IOSInsets.insets(pointWidth: 375, pointHeight: 812, scale: 3, landscape: false))
+        #expect(x.cutouts.first?.name == "Notch")
+        #expect(x.safe.top == 132)
+        #expect(IOSInsets.insets(pointWidth: 123, pointHeight: 456, scale: 2, landscape: false) == nil)
+        // an iPad has the same bars whichever way it is held
+        let ipad = try #require(IOSInsets.insets(pointWidth: 834, pointHeight: 1194, scale: 2, landscape: false))
+        #expect(ipad.bars.map(\.name) == ["Status bar", "Home indicator"])
+        #expect(ipad.safe.top == 48 && ipad.safe.bottom == 40)
     }
 }

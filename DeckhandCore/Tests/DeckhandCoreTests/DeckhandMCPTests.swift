@@ -679,9 +679,19 @@ func designTools() async throws {
     harness.runner.responses["\(adb) -s \(serial) shell wm density"] = .success("Physical density: 420\n")
     harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(loginScreen)
 
+    // a device that says nothing of its insets has no safe area to give
     let info = try await harness.call("display_info", ["device": "emulator-5554"])
     #expect(!info.isError, "\(info.text)")
     #expect(info.text == "Pixel_8: 1080 x 2400 px, 411 x 914 dp, scale 2.625 (1 dp = 2.625 px)")
+    // and one that does: the status bar and the navigation bar, and what is left
+    harness.runner.responses["\(adb) -s \(serial) shell dumpsys window displays | grep -E 'InsetsSource id|mDisplayCutout='"] = .success("""
+        InsetsSource id=1 type=navigationBars frame=[0,2337][1080,2400] visible=true flags= sideHint=BOTTOM
+        InsetsSource id=2 type=statusBars frame=[0,0][1080,63] visible=true flags= sideHint=TOP
+        """)
+    let withInsets = try await harness.call("display_info", ["device": "emulator-5554"])
+    #expect(withInsets.text.contains("Safe area (what the device says): top 63 px · 24 dp, bottom 63 px · 24 dp, left 0 px · 0 dp, right 0 px · 0 dp."))
+    #expect(withInsets.text.contains("Status bar: 1080 px · 411.4 dp x 63 px · 24 dp at (0, 0) px"))
+    #expect(withInsets.text.contains("Navigation bar: 1080 px · 411.4 dp x 63 px · 24 dp at (0, 2337) px"))
 
     // the colour is the one in the picture, not a JPEG of it; two points say their contrast
     let colour = try await harness.call("pick_color", ["device": "emulator-5554", "x": 5, "y": 5])

@@ -7,7 +7,9 @@ extension DeckhandMCP {
         return [
             MCPTool(name: "display_info",
                     description: "How big the screen is, in pixels and in the points (iOS) or dp (Android) a design is drawn in, and the scale "
-                        + "between them. Use it to turn a measurement in pixels into the unit of the design.",
+                        + "between them, and the safe area: how far content has to stay from each edge (the status bar, the navigation bar or "
+                        + "home indicator, a notch or camera hole), with the position of each bar and cutout, for the screen as it is turned now. "
+                        + "Use it to turn a measurement in pixels into the unit of the design.",
                     properties: ["device": Schema.device], readOnly: true) { arguments in
                 let device = try await device(arguments)
                 let metrics = try await screen.metrics(device)
@@ -17,6 +19,18 @@ extension DeckhandMCP {
                     text += ", \(Int((Double(metrics.size.width) / metrics.scale).rounded())) x "
                         + "\(Int((Double(metrics.size.height) / metrics.scale).rounded())) \(unit), scale \(metrics.scaleText) (1 \(unit) = "
                         + "\(metrics.scaleText) px)"
+                }
+                // what the system keeps: where an app's content has to stay out of
+                if let insets = try? await screen.insets(device, landscape: ((try? await screen.size(of: device)).map { $0.width > $0.height }) ?? false) {
+                    let safe = insets.safe
+                    func say(_ pixels: Double) -> String { metrics.describe(pixels: Int(pixels.rounded())) }
+                    text += "\nSafe area (\(insets.source)): top \(say(safe.top)), bottom \(say(safe.bottom)), left \(say(safe.left)), right \(say(safe.right))."
+                    for bar in insets.bars {
+                        text += "\n\(bar.name): \(say(bar.rect.width)) x \(say(bar.rect.height)) at (\(Int(bar.rect.x)), \(Int(bar.rect.y))) px"
+                    }
+                    for hole in insets.cutouts {
+                        text += "\n\(hole.name): \(say(hole.rect.width)) x \(say(hole.rect.height)) at (\(Int(hole.rect.x)), \(Int(hole.rect.y))) px"
+                    }
                 }
                 return .text(text)
             },

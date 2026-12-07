@@ -58,6 +58,8 @@ final class DesignToolsViewModel {
     private(set) var tool: Tool?
     private(set) var toolDeviceId: String?
     private(set) var metrics: [String: DisplayMetrics] = [:]
+    private(set) var insets: [String: DeviceInsets] = [:]
+    private var insetsKeys: [String: String] = [:]
     private(set) var isLoading = false
     private(set) var message: String?
 
@@ -134,6 +136,17 @@ final class DesignToolsViewModel {
     func loadMetrics(for device: Device) async {
         guard metrics[device.id] == nil, device.state == .running else { return }
         if let loaded = try? await screen.metrics(device) { metrics[device.id] = loaded }
+    }
+
+    func insets(for device: Device) -> DeviceInsets? { insets[device.id] }
+
+    /// The bars and cutouts as the device is turned now, read again when it turns (or when asked).
+    func loadInsets(for device: Device, landscape: Bool, force: Bool = false) async {
+        guard device.state == .running else { return }
+        let key = landscape ? "landscape" : "portrait"
+        guard force || insetsKeys[device.id] != key || insets[device.id] == nil else { return }
+        insetsKeys[device.id] = key
+        insets[device.id] = try? await screen.insets(device, landscape: landscape)
     }
 
     // MARK: Tools
@@ -250,7 +263,11 @@ struct DesignOverlay: View {
 
     var body: some View {
         let settings = design.settings(for: device)
-        let wantsAnything = settings.overlay != nil || settings.grid.isVisible || design.isActive(on: device)
+        let wantsAnything = settings.overlay != nil || settings.grid.isVisible || settings.showsInsets || design.isActive(on: device)
+        let blends = settings.overlay.map { $0.difference && $0.isVisible } ?? false
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: blends, initial: true) { _, on in if !on { controller.difference = nil } }
         if wantsAnything, let picture = controller.displaySize, picture.width > 0, picture.height > 0 {
             GeometryReader { geometry in
                 let layout = Layout(picture: picture, area: geometry.size, metrics: design.metrics(for: device), tree: design.tree)
@@ -259,6 +276,7 @@ struct DesignOverlay: View {
                         overlayImage(overlay, image: image, layout: layout)
                     }
                     if settings.grid.isVisible { gridLines(settings.grid, layout: layout) }
+                    if settings.showsInsets, let insets = design.insets(for: device) { insetGuides(insets, layout: layout) }
                     if design.isActive(on: device) { toolLayer(layout: layout) }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
@@ -266,6 +284,10 @@ struct DesignOverlay: View {
             }
             .allowsHitTesting(design.isActive(on: device))
             .task(id: device.id) { await design.loadMetrics(for: device) }
+            // the insets of the device as it is turned: read again when the picture turns
+            .task(id: "\(device.id)|\(picture.width > picture.height)|\(settings.showsInsets)") {
+                if settings.showsInsets { await design.loadInsets(for: device, landscape: picture.width > picture.height) }
+            }
         }
     }
 
@@ -307,18 +329,41 @@ struct DesignOverlay: View {
 
     // MARK: Overlay image and grid
 
+    @ViewBuilder
     private func overlayImage(_ overlay: DesignSettings.Overlay, image: NSImage, layout: Layout) -> some View {
         let frame = OverlayLayout.frame(of: overlay, imageWidth: image.size.width, imageHeight: image.size.height,
                                         screenWidth: layout.screen.width, screenHeight: layout.screen.height)
         let rect = layout.rect(frame.x, frame.y, frame.width, frame.height)
-        return Image(nsImage: image)
-            .resizable()
-            .interpolation(.high)
-            .frame(width: rect.width, height: rect.height)
-            .opacity(overlay.opacity)
-            .blendMode(overlay.difference ? .difference : .normal)
-            .offset(x: rect.minX, y: rect.minY)
-            .allowsHitTesting(false)
+        // in the difference mode the picture is a layer of the mirror, which is where it can be blended with the video: this only says
+        // where it goes
+        if overlay.difference {
+            Color.clear
+                .onChange(of: DifferenceKey(path: overlay.path, rect: rect, opacity: overlay.opacity), initial: true) { _, key in
+                    controller.difference = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                        .map { MirrorDifference(id: differenceId(for: key.path), image: $0, rect: key.rect, opacity: Float(key.opacity)) }
+                }
+        } else {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: rect.width, height: rect.height)
+                .opacity(overlay.opacity)
+                .offset(x: rect.minX, y: rect.minY)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private struct DifferenceKey: Equatable {
+        let path: String
+        let rect: CGRect
+        let opacity: Double
+    }
+
+    /// The same picture keeps its identity while it is moved, so the layer is not given its contents again.
+    private func differenceId(for path: String) -> UUID {
+        if let current = controller.difference, controller.differencePath == path { return current.id }
+        controller.differencePath = path
+        return UUID()
     }
 
     private func gridLines(_ grid: DesignSettings.Grid, layout: Layout) -> some View {
@@ -356,6 +401,53 @@ struct DesignOverlay: View {
                 guides.addLine(to: CGPoint(x: layout.fit.maxX, y: layout.fit.midY))
             }
             context.stroke(guides, with: .color(.pink.opacity(0.75)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Insets
+
+    /// The bars the system draws, the holes in the screen, and the safe area that is left, over the screen.
+    private func insetGuides(_ insets: DeviceInsets, layout: Layout) -> some View {
+        let safe = insets.safeArea
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(insets.bars.enumerated()), id: \.offset) { _, bar in
+                let rect = layout.rect(bar.rect.x, bar.rect.y, bar.rect.width, bar.rect.height)
+                let isKeyboard = bar.name == "Keyboard"
+                Rectangle()
+                    .fill((isKeyboard ? Color.purple : Color.orange).opacity(0.22))
+                    .overlay(Rectangle().strokeBorder((isKeyboard ? Color.purple : Color.orange).opacity(0.8), lineWidth: 0.5))
+                    .frame(width: rect.width, height: rect.height)
+                    .overlay {
+                        if min(rect.width, rect.height) >= 14 {
+                            Text(rect.width >= rect.height ? "\(bar.name) · \(layout.describe(bar.rect.height))"
+                                                           : "\(bar.name) · \(layout.describe(bar.rect.width))")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black, radius: 1)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                                .rotationEffect(rect.width >= rect.height ? .zero : .degrees(-90))
+                                .fixedSize()
+                        }
+                    }
+                    .offset(x: rect.minX, y: rect.minY)
+            }
+            ForEach(Array(insets.cutouts.enumerated()), id: \.offset) { _, hole in
+                let rect = layout.rect(hole.rect.x, hole.rect.y, hole.rect.width, hole.rect.height)
+                RoundedRectangle(cornerRadius: min(rect.width, rect.height) / 2)
+                    .strokeBorder(Color.pink, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                    .frame(width: rect.width, height: rect.height)
+                    .offset(x: rect.minX, y: rect.minY)
+            }
+            // what is left: where content can go
+            let area = layout.rect(safe.x, safe.y, safe.width, safe.height)
+            Rectangle()
+                .strokeBorder(Color.green, style: StrokeStyle(lineWidth: 1.5, dash: [6, 3]))
+                .frame(width: area.width, height: area.height)
+                .offset(x: area.minX, y: area.minY)
+            label("Safe area \(layout.describe(safe.width)) × \(layout.describe(safe.height))",
+                  at: CGPoint(x: area.midX, y: area.minY + 12), tint: .green)
         }
         .allowsHitTesting(false)
     }
@@ -579,6 +671,8 @@ struct DesignToolsView: View {
             }
             overlaySection(settings)
             Divider()
+            insetsSection(settings)
+            Divider()
             gridSection(settings.grid)
             Divider()
             toolsSection
@@ -651,6 +745,32 @@ struct DesignToolsView: View {
     }
 
     private var stride: Double { NSEvent.modifierFlags.contains(.shift) ? 10 : 1 }
+
+    // insets
+
+    private func insetsSection(_ settings: DesignSettings) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("System bars and safe area", isOn: Binding(get: { settings.showsInsets }, set: { value in design.update(device) { $0.showsInsets = value } }))
+                .font(.system(size: 12, weight: .semibold))
+                .help("The status bar, the navigation bar or home indicator, a notch or camera hole and the keyboard, with the area that is left")
+            if settings.showsInsets {
+                if let insets = design.insets(for: device) {
+                    let safe = insets.safe
+                    Hint("Safe area: top \(describe(safe.top)), bottom \(describe(safe.bottom))"
+                         + (safe.left > 0 || safe.right > 0 ? ", left \(describe(safe.left)), right \(describe(safe.right))" : "")
+                         + ". From \(insets.source), for the screen as it is turned now.")
+                } else {
+                    Hint("This device does not say what the system keeps, and its size is not one that is known.")
+                }
+            } else {
+                Hint("Drawn from what the device says (Android) or from the model (iPhone), and turned with the device.")
+            }
+        }
+    }
+
+    private func describe(_ pixels: Double) -> String {
+        design.metrics(for: device)?.describe(pixels: Int(pixels.rounded())) ?? "\(Int(pixels.rounded())) px"
+    }
 
     // grid
 

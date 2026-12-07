@@ -52,8 +52,20 @@ public struct DesignSettings: Codable, Equatable, Sendable {
 
     public var overlay: Overlay?
     public var grid = Grid()
+    /// The bars, cutouts and safe area of the device drawn over its screen, as the device is turned now.
+    public var showsInsets = false
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case overlay, grid, showsInsets }
+
+    /// Settings kept by an earlier version have no `showsInsets`.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        overlay = try values.decodeIfPresent(Overlay.self, forKey: .overlay)
+        grid = try values.decodeIfPresent(Grid.self, forKey: .grid) ?? Grid()
+        showsInsets = try values.decodeIfPresent(Bool.self, forKey: .showsInsets) ?? false
+    }
 
     public var isDefault: Bool { self == DesignSettings() }
 }

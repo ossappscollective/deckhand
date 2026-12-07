@@ -128,6 +128,33 @@ public struct DeviceScreen: Sendable {
         return image
     }
 
+    /// The bars, cutouts and keyboard that the system keeps on the screen, as the device is turned now: read from an Android device
+    /// (`dumpsys window`), and from the known sizes of the iPhone model for an iOS simulator, which does not say. Nil for a device
+    /// that tells nothing and is not known.
+    public func insets(_ device: Device, landscape: Bool) async throws -> DeviceInsets? {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            guard let sdk = locateSDK() else {
+                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            }
+            guard let serial = device.serial else {
+                throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+            }
+            let dump = try await runner.run(sdk.adbPath, ["-s", serial, "shell",
+                                                         "dumpsys window displays | grep -E 'InsetsSource id|mDisplayCutout='"])
+            // the frames are of the screen as it is turned; `wm size` is upright
+            let upright = try await metrics(device).size
+            let turned = (upright.width > upright.height) == landscape ? upright : ScreenSize(width: upright.height, height: upright.width)
+            return AndroidInsets.parse(dump, width: turned.width, height: turned.height)
+        case (.ios, false):
+            let metrics = try await metrics(device)
+            return IOSInsets.insets(pointWidth: Double(metrics.size.width) / metrics.scale, pointHeight: Double(metrics.size.height) / metrics.scale,
+                                    scale: metrics.scale, landscape: landscape)
+        case (.ios, true):
+            return nil
+        }
+    }
+
     /// The size of the screen in pixels and what a point or a dp is: `wm size` and `wm density` of an Android device, what the
     /// accessibility tree of an iOS simulator says. A device that does not say has a scale of 1, and its sizes are in pixels.
     public func metrics(_ device: Device) async throws -> DisplayMetrics {
