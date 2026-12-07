@@ -86,6 +86,23 @@ extension DeckhandMCP {
                 let message = said.replacingOccurrences(of: (saved as NSString).lastPathComponent, with: saved)
                 return .text(message.hasPrefix("Saved ") ? message : "Saved \(saved)")
             },
+            MCPTool(name: "make_gif",
+                    description: "Makes a GIF of a video file on this Mac, such as a recording from stop_recording, and puts it next to the video. "
+                        + "A GIF is 256 colours and big, so it is narrower and slower than the video: 320 pixels wide and 10 frames a second by "
+                        + "default. Needs ffmpeg (brew install ffmpeg).",
+                    properties: ["path": Schema.string("The absolute path of the video."),
+                                 "width": Schema.integer("Pixels across. Default 320."),
+                                 "fps": Schema.integer("Frames a second. Default 10.")],
+                    required: ["path"]) { arguments in
+                let path = try arguments.string("path")
+                guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else {
+                    throw MCPToolError("path is the absolute path of a video that exists.")
+                }
+                let gif = try await tools.makeGIF(of: path, width: try arguments.optionalInt("width") ?? 320,
+                                                  fps: try arguments.optionalInt("fps") ?? 10)
+                let size = (try? FileManager.default.attributesOfItem(atPath: gif)[.size] as? Int) ?? nil
+                return .text("Saved \(gif)" + (size.map { String(format: " (%.1f MB)", Double($0) / 1_000_000) } ?? ""))
+            },
             MCPTool(name: "adb_shell",
                     description: "Runs a command in the shell of an Android device (adb shell) and returns what it printed. For what no "
                         + "other tool does: dumpsys, settings, am, pm, content, input. It can change or delete anything the shell "

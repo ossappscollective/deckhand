@@ -9,6 +9,7 @@ struct DeckhandApp: App {
         captureDirectory: { Preferences.captureDirectory },
         terminalApp: { Preferences.terminalApp },
         recordingFormat: { Preferences.recordingFormat },
+        makesGIF: { Preferences.makesGIF },
         locateSDK: { Preferences.locateSDK() })
     @State private var managementModel = DeviceManagementViewModel { Preferences.locateSDK() }
     @State private var cameraModel = VirtualCameraViewModel()

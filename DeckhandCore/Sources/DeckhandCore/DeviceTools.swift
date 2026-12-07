@@ -82,8 +82,7 @@ public enum DeviceTool: Sendable, Equatable {
         case (.ios, .screenshot), (.ios, .startRecording), (.ios, .stopRecording), (.ios, .install),
              (.ios, .launch), (.ios, .uninstall): return true
         case (.ios, _): return false
-        case (.android, .location), (.android, .revealStorage),
-             (.android, .startRecording), (.android, .stopRecording): return false
+        case (.android, .location), (.android, .revealStorage): return false
         case (.android, _): return isSupported(on: .android)
         }
     }
@@ -422,6 +421,8 @@ public struct EmulatorTools: Sendable {
     private let namer: CaptureNamer
     private let temporaryDirectory: String
     private let locateBundletool: @Sendable () -> String?
+    /// How long a phone's recorder is given to finish its file when it is stopped.
+    var phoneRecordingSettle: Duration = .seconds(1.5)
 
     public init(runner: any ShellRunner, sdk: AndroidSDK, avdHome: String = NSHomeDirectory() + "/.android/avd") {
         self.init(runner: runner, sdk: sdk, avdHome: avdHome, namer: .live, temporaryDirectory: NSTemporaryDirectory())
@@ -453,6 +454,7 @@ public struct EmulatorTools: Sendable {
     }
 
     public func startRecording(_ device: Device, directory: String) async throws -> String {
+        if device.isPhysical { return try await startPhoneRecording(device, directory: directory) }
         let path = namer.path(in: directory, device: device, fileExtension: "webm")
         try await adb(device, ["emu", "screenrecord", "start", "--time-limit", "600", path])
         return path
@@ -460,6 +462,59 @@ public struct EmulatorTools: Sendable {
 
     public func stopRecording(_ device: Device) async throws {
         try await adb(device, ["emu", "screenrecord", "stop"])
+    }
+
+    // MARK: A phone's own recorder
+
+    /// `screenrecord` runs on the phone and writes an H.264 MP4 there, small and with nothing to convert, but it stops after three
+    /// minutes. A loop on the phone starts the next file when one is full, until the flag file that keeps it going is removed.
+    static func recordingTag(for device: Device) -> String {
+        "deckhand-rec-" + (device.serial ?? device.id).map { $0.isLetter || $0.isNumber ? String($0) : "_" }.joined()
+    }
+
+    static let phoneBitRate = 8_000_000
+
+    private func startPhoneRecording(_ device: Device, directory: String) async throws -> String {
+        let path = namer.path(in: directory, device: device, fileExtension: "mp4")
+        let tag = Self.recordingTag(for: device)
+        // an earlier recording that was never stopped: its files and its loop are gone before this one starts
+        _ = try? await adb(device, ["shell", "rm -f /sdcard/\(tag).run /sdcard/\(tag)-*.mp4; pkill -INT screenrecord"])
+        // `$i` is for the phone's shell; a file that cannot be written (a screen that cannot be recorded) ends the loop
+        let loop = "touch /sdcard/\(tag).run; i=0; while [ -e /sdcard/\(tag).run ]; do "
+            + "screenrecord --bit-rate \(Self.phoneBitRate) --time-limit 180 /sdcard/\(tag)-$i.mp4 || break; i=$((i+1)); done"
+        try await runner.launchDetached(sdk.adbPath, ["-s", try serial(of: device), "shell", loop], failureWindow: .seconds(2))
+        return path
+    }
+
+    /// Ends the recording of a phone and brings the files to the Mac: the one file at `path`, or `path` with `-1`, `-2` for what is
+    /// longer than three minutes. Says which files there are.
+    public func stopPhoneRecording(_ device: Device, saving path: String) async throws -> [String] {
+        let tag = Self.recordingTag(for: device)
+        // the flag first, so that the loop does not start another file when this one ends; then the file being written is ended
+        // properly (SIGINT), which writes its index
+        _ = try await adb(device, ["shell", "rm -f /sdcard/\(tag).run; pkill -INT screenrecord"])
+        try await Task.sleep(for: phoneRecordingSettle)
+        let listing = (try? await adb(device, ["shell", "ls /sdcard/\(tag)-*.mp4"])) ?? ""
+        let remote = listing.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("/sdcard/\(tag)-") && $0.hasSuffix(".mp4") }
+            .sorted { Self.index(of: $0) < Self.index(of: $1) }
+        guard !remote.isEmpty else {
+            throw ShellError(command: "screenrecord", exitCode: 1, stderr: "The phone recorded nothing. A screen that apps protect (a banking app, a video with DRM) cannot be recorded.")
+        }
+        var saved: [String] = []
+        let base = (path as NSString).deletingPathExtension
+        for (offset, file) in remote.enumerated() {
+            let destination = remote.count == 1 ? path : "\(base)-\(offset + 1).mp4"
+            try await adb(device, ["pull", file, destination])
+            saved.append(destination)
+        }
+        _ = try? await adb(device, ["shell", "rm -f " + remote.joined(separator: " ")])
+        return saved
+    }
+
+    static func index(of remoteFile: String) -> Int {
+        guard let match = remoteFile.firstMatch(of: /-(\d+)\.mp4$/) else { return 0 }
+        return Int(match.1) ?? 0
     }
 
     public func setAppearance(_ device: Device, dark: Bool) async throws {

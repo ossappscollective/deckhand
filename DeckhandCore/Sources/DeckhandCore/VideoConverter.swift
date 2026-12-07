@@ -72,4 +72,56 @@ public struct VideoConverter: Sendable {
         try? FileManager.default.removeItem(atPath: source)
         return destination
     }
+
+    // MARK: Joining
+
+    /// The pieces of a recording that was longer than a phone's recorder takes at once, as one file: the streams are copied, not
+    /// encoded again, so it takes no time. The pieces go when it worked.
+    public func join(_ parts: [String], into destination: String) async throws {
+        guard let ffmpeg = locate() else { throw MissingToolError(.ffmpeg, for: "Joining the parts of a recording") }
+        let list = NSTemporaryDirectory() + "deckhand-concat-\(UUID().uuidString).txt"
+        defer { try? FileManager.default.removeItem(atPath: list) }
+        try Self.concatList(parts).write(toFile: list, atomically: true, encoding: .utf8)
+        try await withDeadline(.seconds(600), "ffmpeg") {
+            try await runner.run(ffmpeg, ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy",
+                                          "-movflags", "+faststart", destination])
+        }
+        for part in parts where part != destination { try? FileManager.default.removeItem(atPath: part) }
+    }
+
+    static func concatList(_ parts: [String]) -> String {
+        parts.map { "file '" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: "\n") + "\n"
+    }
+
+    // MARK: GIF
+
+    /// A GIF is 256 colours a frame, so each gets the palette that suits the whole video, and the picture is narrower and slower
+    /// than the video: 320 pixels and 10 frames a second. What makes it big is how much of the screen changes (a map that scrolls is
+    /// 7 MB for ten seconds, a screen that is mostly still a few hundred KB), not how it is encoded.
+    static func gifArguments(from video: String, to destination: String, width: Int, fps: Int) -> [String] {
+        ["-v", "error", "-y", "-i", video,
+         "-vf", "fps=\(fps),scale=\(width):-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+         "-loop", "0", destination]
+    }
+
+    /// A GIF of a video, next to it. The video stays.
+    public func gif(from video: String, width: Int = 320, fps: Int = 10) async throws -> String {
+        guard let ffmpeg = locate() else { throw MissingToolError(.ffmpeg, for: "Making a GIF") }
+        let destination = (video as NSString).deletingPathExtension + ".gif"
+        do {
+            try await withDeadline(.seconds(1800), "ffmpeg") {
+                try await runner.run(ffmpeg, Self.gifArguments(from: video, to: destination, width: min(max(width, 80), 1080),
+                                                               fps: min(max(fps, 1), 30)))
+            }
+        } catch {
+            try? FileManager.default.removeItem(atPath: destination)
+            if let failure = error as? ShellError, failure.exitCode != 124 {
+                // a phone records a frame when the screen changes: one that did not change has a picture and no length
+                throw ShellError(command: "ffmpeg", exitCode: failure.exitCode,
+                                 stderr: "A GIF could not be made of this video. A recording in which nothing moved on the screen is a single picture, which cannot be one.")
+            }
+            throw error
+        }
+        return destination
+    }
 }
