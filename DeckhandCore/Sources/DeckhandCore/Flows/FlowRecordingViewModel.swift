@@ -26,6 +26,8 @@ public final class FlowRecordingViewModel {
     private var launch: (@Sendable (String, Device) async throws -> Void)?
     private var foreground: (@Sendable (Device) async -> String?)?
     private var refreshing: Task<Void, Never>?
+    private var isReading = false
+    private var readsAgain = false
     private var playTask: Task<Void, Never>?
 
     public init() {}
@@ -77,6 +79,8 @@ public final class FlowRecordingViewModel {
         isRecording = false
         refreshing?.cancel()
         refreshing = nil
+        isReading = false
+        readsAgain = false
     }
 
     public func clear() {
@@ -137,15 +141,30 @@ public final class FlowRecordingViewModel {
         if grew { refreshScreen(after: .milliseconds(900)) }
     }
 
-    /// Looks at the screen a moment after each step, so that the next tap says what it was on.
+    /// Looks at the screen a moment after each step, so that the next tap says what it was on. A read takes a second or two on
+    /// Android, and taps come faster: a read in the middle is let finish, not thrown away, and one more follows when it has.
     private func refreshScreen(after delay: Duration) {
-        guard let screen, let device else { return }
-        refreshing?.cancel()
+        guard screen != nil, device != nil else { return }
+        guard !isReading else {
+            readsAgain = true
+            return
+        }
+        isReading = true
         refreshing = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let tree = try? await screen.tree(device) else { return }
+            guard let self, !Task.isCancelled, let screen = self.screen, let device = self.device else { return }
+            let began = Date()
+            let tree = try? await screen.tree(device)
             guard !Task.isCancelled else { return }
-            self?.recorder.screen = tree
+            self.isReading = false
+            if self.isRecording, let tree {
+                self.recorder.setScreen(tree, startedAt: began)
+                self.steps = self.recorder.steps
+            }
+            if self.readsAgain, self.isRecording {
+                self.readsAgain = false
+                self.refreshScreen(after: .milliseconds(900))
+            }
         }
     }
 

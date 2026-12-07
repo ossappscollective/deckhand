@@ -166,8 +166,10 @@ extension ScreenTree {
         }
         func area(_ element: ScreenElement) -> Int { element.width * element.height }
         let named = under.filter { name($0) != nil || $0.identifier?.isEmpty == false }
-        guard let element = named.filter(\.interactive).min(by: { area($0) < area($1) })
-            ?? named.min(by: { area($0) < area($1) }) else { return fraction }
+        let element = named.filter(\.interactive).min(by: { area($0) < area($1) })
+            ?? named.min(by: { area($0) < area($1) })
+            ?? nearestInside(under, name: name)
+        guard let element else { return fraction }
         var target = fraction
         if let identifier = element.identifier, !identifier.isEmpty,
            elements.filter({ $0.identifier == identifier }).count == 1 {
@@ -177,5 +179,23 @@ extension ScreenTree {
             target.text = text
         }
         return target
+    }
+
+    /// A button with nothing on it that says what it is, and a text inside it that does: a tap on the button is a tap on that text.
+    /// Only for a thing that does something and is not the screen, or the page of a list.
+    private func nearestInside(_ under: [ScreenElement], name: (ScreenElement) -> String?) -> ScreenElement? {
+        let screenArea = size.width * size.height
+        guard let button = under.filter({ $0.interactive && $0.width * $0.height * 2 < screenArea })
+            .min(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
+        let inside = elements.filter { candidate in
+            candidate != button && name(candidate) != nil
+                && candidate.x >= button.x && candidate.y >= button.y
+                && candidate.x + candidate.width <= button.x + button.width
+                && candidate.y + candidate.height <= button.y + button.height
+        }
+        func distance(_ element: ScreenElement) -> Int {
+            abs(element.centerX - button.centerX) + abs(element.centerY - button.centerY)
+        }
+        return inside.min(by: { distance($0) < distance($1) })
     }
 }

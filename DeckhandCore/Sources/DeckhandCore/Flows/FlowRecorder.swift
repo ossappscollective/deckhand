@@ -16,8 +16,14 @@ public struct FlowRecorder {
     public static let typingGap: TimeInterval = 3
 
     private let now: () -> Date
-    /// The screen as it was before the finger came: what says which element a point is.
-    public var screen: ScreenTree?
+    /// When the recording began: the first step has no step before it, and the screen to say what it touched is one read after this.
+    private var startedAt: Date
+    /// The screen as it was before the finger came, and when it began to be read: what says which element a point is. A read
+    /// that began before the step before it ended may be of another screen, so it does not say.
+    public private(set) var screen: ScreenTree?
+    private var screenStartedAt: Date?
+    /// Taps that came before a read of the screen they were on had finished: the read says what they were, when it does.
+    private var pending: [(index: Int, x: Double, y: Double, began: Date, after: Date)] = []
     /// Whether a pause between steps is written down. A person's pauses are the time a screen took; an AI's are its thinking.
     public var notesPauses = true
     private var finger: (x: Double, y: Double, at: Date)?
@@ -26,6 +32,28 @@ public struct FlowRecorder {
 
     public init(now: @escaping () -> Date = Date.init) {
         self.now = now
+        startedAt = now()
+    }
+
+    /// Gives a read of the screen, and when it began (now, when it is not said). Taps that were waiting for one take what it says.
+    public mutating func setScreen(_ tree: ScreenTree?, startedAt began: Date? = nil) {
+        screen = tree
+        screenStartedAt = tree == nil ? nil : (began ?? now())
+        guard let tree, let started = screenStartedAt else { return }
+        pending.removeAll { entry in
+            // a read that began after the tap says nothing of what it touched; one before the step before it may be another screen
+            if started >= entry.began { return true }
+            guard started >= entry.after, steps.indices.contains(entry.index) else { return started >= entry.after }
+            let found = Self.target(of: tree, entry.x, entry.y)
+            switch steps[entry.index] {
+            case .tap(let target) where !target.hasElement && target.x == entry.x && target.y == entry.y:
+                steps[entry.index] = .tap(found)
+            case .longPress(let target) where !target.hasElement && target.x == entry.x && target.y == entry.y:
+                steps[entry.index] = .longPress(found)
+            default: break
+            }
+            return true
+        }
     }
 
     public enum Phase: Sendable { case down, move, up }
@@ -47,17 +75,17 @@ public struct FlowRecorder {
                 add(.swipe(fromX: start.x, fromY: start.y, toX: end.x, toY: end.y,
                            durationMs: min(max(Int(held * 1000), 100), 3000)), began: start.at)
             } else if held >= Self.longPress {
-                add(.longPress(target(start.x, start.y)), began: start.at)
+                add(.longPress(FlowTarget(x: start.x, y: start.y)), began: start.at, at: (start.x, start.y))
             } else {
-                add(.tap(target(start.x, start.y)), began: start.at)
+                add(.tap(FlowTarget(x: start.x, y: start.y)), began: start.at, at: (start.x, start.y))
             }
         }
     }
 
     /// A gesture that is already whole: what an AI did, or a script.
     public mutating func tap(x: Double, y: Double, hold: TimeInterval = 0) {
-        let began = now()
-        add(hold >= Self.longPress ? .longPress(target(x, y)) : .tap(target(x, y)), began: began)
+        let target = FlowTarget(x: x, y: y)
+        add(hold >= Self.longPress ? .longPress(target) : .tap(target), began: now(), at: (x, y))
     }
 
     public mutating func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, duration: TimeInterval) {
@@ -97,6 +125,7 @@ public struct FlowRecorder {
     /// Takes a step back out: the last one was a mistake.
     public mutating func removeLast() {
         if !steps.isEmpty { steps.removeLast() }
+        pending.removeAll { $0.index >= steps.count }
         typedAt = nil
     }
 
@@ -105,24 +134,42 @@ public struct FlowRecorder {
         finger = nil
         lastEnd = nil
         typedAt = nil
+        pending = []
+        startedAt = now()
     }
 
     /// Replaces the steps with those of a flow that was edited, and goes on from there.
     public mutating func replace(_ steps: [FlowStep]) {
         self.steps = steps
+        pending = []
         typedAt = nil
     }
 
-    private func target(_ x: Double, _ y: Double) -> FlowTarget {
-        guard let screen, screen.size.width > 0, screen.size.height > 0 else { return FlowTarget(x: x, y: y) }
+    /// What is at a point of a screen, with the point kept where the finger was: only what it said is added.
+    static func target(of screen: ScreenTree, _ x: Double, _ y: Double) -> FlowTarget {
+        guard screen.size.width > 0, screen.size.height > 0 else { return FlowTarget(x: x, y: y) }
         var found = screen.target(atX: Int(x * Double(screen.size.width)), y: Int(y * Double(screen.size.height)))
-        // the point stays where the finger was: only what it said is added
         found.x = x
         found.y = y
         return found
     }
 
-    private mutating func add(_ step: FlowStep, began: Date) {
+    private mutating func add(_ step: FlowStep, began: Date, at point: (x: Double, y: Double)? = nil) {
+        let previousEnd = lastEnd ?? startedAt
+        var step = step
+        var waiting = false
+        if let point {
+            // the screen says what was touched only when it was read after the step before, and so shows the screen it was on
+            if let screen, let started = screenStartedAt, started >= previousEnd {
+                let target = Self.target(of: screen, point.x, point.y)
+                switch step {
+                case .longPress: step = .longPress(target)
+                default: step = .tap(target)
+                }
+            } else {
+                waiting = true
+            }
+        }
         if notesPauses, let lastEnd {
             let gap = began.timeIntervalSince(lastEnd)
             if gap >= Self.waitAfter, !steps.isEmpty {
@@ -132,6 +179,7 @@ public struct FlowRecorder {
             }
         }
         steps.append(step)
+        if waiting, let point { pending.append((steps.count - 1, point.x, point.y, began, previousEnd)) }
         typedAt = nil
         if case .type = step { typedAt = began }
         lastEnd = now()

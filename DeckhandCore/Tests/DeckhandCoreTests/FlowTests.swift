@@ -11,7 +11,7 @@ private final class Clock: @unchecked Sendable {
 
 private func recorder(_ clock: Clock, screen: ScreenTree? = nil) -> FlowRecorder {
     var recorder = FlowRecorder(now: { clock.now })
-    recorder.screen = screen
+    recorder.setScreen(screen)
     return recorder
 }
 
@@ -132,6 +132,53 @@ struct FlowRecorderTests {
         var recorder = recorder(clock, screen: login)
         recorder.tap(x: 0.3, y: 0.525, hold: 0.8)   // Forgot, held
         #expect(recorder.steps == [.longPress(FlowTarget(x: 0.3, y: 0.525, text: "Forgot"))])
+    }
+
+    @Test("a tap that comes before the screen has been read is told what it was on when the read comes")
+    func lateRead() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        let began = clock.now
+        clock.advance(1)
+        recorder.tap(x: 0.5, y: 0.44)     // the read began before it, and has not come back
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44))])
+        clock.advance(1)
+        recorder.setScreen(login, startedAt: began)
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login"))])
+    }
+
+    @Test("a read that began after the tap, or before the step before it, says nothing of what the tap was on")
+    func wrongScreen() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        clock.advance(1)
+        recorder.tap(x: 0.5, y: 0.44)
+        let afterFirst = clock.now
+        clock.advance(2)
+        recorder.tap(x: 0.3, y: 0.54)
+        // a read that began between the two taps is of the screen the second was on, not the first
+        recorder.setScreen(login, startedAt: afterFirst.addingTimeInterval(0.9))
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44)), .wait(ms: 2000), .tap(FlowTarget(x: 0.3, y: 0.54, text: "Forgot"))])
+        // and one that began after the second tap is of the screen it led to
+        var later = recorder
+        clock.advance(1)
+        later.setScreen(login, startedAt: clock.now)
+        #expect(later.steps == recorder.steps)
+    }
+
+    @Test("a tap on a button that says nothing is told by the text inside it, unless the button is the page")
+    func buttonWithText() {
+        let clock = Clock()
+        let screen = ScreenTree(size: ScreenSize(width: 1000, height: 2000), app: nil, elements: [
+            ScreenElement(role: "ViewGroup", x: 100, y: 800, width: 800, height: 160, interactive: true),
+            ScreenElement(role: "TextView", label: "Continue", x: 400, y: 850, width: 200, height: 60),
+            ScreenElement(role: "ScrollView", x: 0, y: 0, width: 1000, height: 2000, interactive: true),
+            ScreenElement(role: "TextView", label: "Far", x: 20, y: 1900, width: 100, height: 50)
+        ])
+        var recorder = recorder(clock, screen: screen)
+        recorder.tap(x: 0.15, y: 0.41)    // the button's padding: (150, 820)
+        recorder.tap(x: 0.5, y: 0.9)      // the page: nothing in it is a button
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.15, y: 0.41, text: "Continue")), .tap(FlowTarget(x: 0.5, y: 0.9))])
     }
 
     @Test("a mistake can be taken back, and a new start is empty")
