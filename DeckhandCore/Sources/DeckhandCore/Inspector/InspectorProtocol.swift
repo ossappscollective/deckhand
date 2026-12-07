@@ -66,6 +66,8 @@ enum InspectorTreeParser {
         guard let windows = answer["windows"]?.array, let screen = answer["screen"],
               let width = screen["w"]?.double, let height = screen["h"]?.double, width > 0 else { return nil }
         let scale = screen["scale"]?.double ?? 1
+        // Android frames are in pixels already (a scale of one) and a dp is a density's worth of them; iOS gives its scale
+        let density = screen["density"]?.double ?? scale
         func pixels(_ value: Double) -> Int { Int(pixels: value * scale) }
         func build(_ node: JSONValue, id: String, parentShown: Bool) -> ViewNode? {
             guard let frame = node["frame"]?.array, frame.count == 4, let className = node["class"]?.string,
@@ -87,6 +89,7 @@ enum InspectorTreeParser {
         }
         let roots = windows.enumerated().compactMap { build($0.element, id: String($0.offset), parentShown: true) }
         guard !roots.isEmpty else { return nil }
-        return ViewTree(size: ScreenSize(width: pixels(width), height: pixels(height)), app: app, source: .viewHierarchy, roots: roots)
+        return ViewTree(size: ScreenSize(width: pixels(width), height: pixels(height)), app: app, source: .viewHierarchy, roots: roots,
+                        scale: density)
     }
 }
