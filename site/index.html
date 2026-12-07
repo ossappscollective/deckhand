@@ -56,6 +56,8 @@
       <a href="#split">Split view</a>
       <a href="#mirror">Mirror</a>
       <a href="#network">Network</a>
+      <a href="#design">Design</a>
+      <a href="#automate">Automate</a>
       <a href="#more">Features</a>
       <a href="#compare">Compare</a>
       <a href="#install">Install</a>
@@ -72,7 +74,7 @@
   <div class="wrap">
     <span class="eyebrow"><i></i><b>Open source</b> · MIT · for macOS 26</span>
     <h1>Every simulator, emulator and test phone <em>on one deck.</em></h1>
-    <p class="lead">Start them, mirror them, put up to four side by side, read their network traffic and logs, and drive them with the keys you already know. One native app instead of Xcode, Android Studio and a pile of terminals.</p>
+    <p class="lead">Start them, mirror them, put up to four side by side, read and bend their network traffic, hold your designs up to them, record what you do as a test, and let an AI assistant drive them under your eye. One native app instead of Xcode, Android Studio and a pile of terminals.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/ossappscollective/deckhand/releases/latest" data-download><svg><use href="#i-dl"/></svg><span data-download-label>Download for macOS</span></a>
       <a class="btn" href="https://github.com/ossappscollective/deckhand"><svg><use href="#i-github"/></svg>View on GitHub</a>
@@ -247,6 +249,7 @@
         <li><span><b>An Android helper that sets itself up.</b> A tiny VPN app points the device at the proxy while you capture, and lets go when you stop.</span></li>
         <li><span><b>Search, filter, copy as cURL.</b> Headers, bodies, JSON, images, timing, and a per-device filter it remembers.</span></li>
         <li><span><b>Slow networks.</b> Wi-Fi, LTE, 3G, Edge, a very bad network or none at all.</span></li>
+        <li><span><b>Mock, delay, block, repeat.</b> Answer a request with a response of your own or a file on your Mac, hold it back, make it fail like a dropped connection, or send it again, edited. Only for the devices you capture.</span></li>
         <li><span><b>Several devices, one list.</b> Every request carries its device, and a chip for each device shows it alone or hides it.</span></li>
       </ul>
     </div>
@@ -273,6 +276,86 @@
           <div><span>Upload</span><i style="--w:8%"></i>330 kbps</div>
           <div><span>Latency</span><i style="--w:12%"></i>100 ms</div>
         </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Design ================= -->
+<section id="design">
+  <div class="wrap spot">
+    <div class="copy">
+      <div class="kicker">Design</div>
+      <h2>Hold the design up to the real thing.</h2>
+      <p class="sub">Put the mock-up over the live screen, see what the system keeps for itself, and measure in the unit the design is drawn in.</p>
+      <ul class="checks">
+        <li><span><b>A mock-up over the screen.</b> Opacity, fit, a nudge of one pixel, and a difference mode in which what matches goes black and what is off shows.</span></li>
+        <li><span><b>Safe area, by itself.</b> The status bar, the navigation bar or home indicator, the camera hole, notch or island and the keyboard: read from an Android device, known for an iPhone model, and turned with the device.</span></li>
+        <li><span><b>A grid at the scale of the device.</b> Lines every 4 or 8 points or dp, margin guides and centre lines.</span></li>
+        <li><span><b>Ruler, spacing, colours.</b> Drag to measure, point at an element for its margins and the gaps between two, read the exact colour of a pixel and the WCAG contrast of two. Always in pixels and in points or dp.</span></li>
+      </ul>
+    </div>
+    <div class="shot" role="img" aria-label="A phone with the status bar and navigation bar tinted, the safe area outlined, a grid and a mock-up over it, beside the Design tool">
+      <div class="titlebar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="title">Pixel 9 Pro · Design</span></div>
+      <div class="design">
+        <div class="dphone">
+          <div class="dband dtop"><span>Status bar · 24 dp</span></div>
+          <div class="dcard1"></div><div class="dcard2"></div><div class="dbtn"></div>
+          <div class="dmock"></div>
+          <div class="dsafe"><span>Safe area 411 × 866 dp</span></div>
+          <div class="dband dbot"><span>Navigation bar · 24 dp</span></div>
+          <div class="dgrid"></div>
+        </div>
+        <div class="dtool">
+          <div class="drow"><b>Mock-up</b><span class="dslider"><i></i></span></div>
+          <div class="drow"><b>System bars and safe area</b><span class="dsw on"></span></div>
+          <div class="drow"><b>Grid</b><span class="dsw on"></span><small>8 dp</small></div>
+          <div class="drow tools"><span>Ruler</span><span class="on">Spacing</span><span>Colours</span></div>
+          <div class="dread"><span>48 dp</span> button · <span>16 dp</span> from the edge</div>
+          <div class="dcontrast"><i style="background:#767676"></i><i style="background:#fff"></i><b>4.54 : 1</b><small>AA</small></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Automate ================= -->
+<section id="automate" style="background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--accent) 5%,transparent),transparent)">
+  <div class="wrap spot flip">
+    <div class="copy">
+      <div class="kicker">Automate</div>
+      <h2>Do it once. Get the test.</h2>
+      <p class="sub">Record what you do in the mirror, or what an AI assistant does, play it again, and take it out as a Maestro test.</p>
+      <ul class="checks">
+        <li><span><b>Elements, not points.</b> A tap is kept as the text or the id of the button that was under the finger, so the test survives another screen size. Android is read through a reader that answers in milliseconds, so it keeps up with a fast hand.</span></li>
+        <li><span><b>Maestro, ready to run.</b> Copy or save a YAML for <code>maestro test</code> on iOS and Android, or Deckhand's own file, and play it again on the device from any step.</span></li>
+        <li><span><b>An AI that you can watch.</b> The AI tab lists every call as it happens, with a Pause, a read-only mode and a switch that refuses erasing, uninstalling and the shell.</span></li>
+        <li><span><b>Flows that do not flake.</b> Assistants can wait for an element to appear or go, for the screen to be still, and ask for the crashes of an app.</span></li>
+        <li><span><b>An accessibility audit.</b> Controls with no label for VoiceOver or TalkBack, and touch targets under 44 pt or 48 dp, each outlined on the mirror.</span></li>
+      </ul>
+    </div>
+    <div style="display:grid;gap:18px">
+      <div class="shot">
+        <div class="titlebar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="title">Flow · Sign in · 6 steps</span></div>
+        <div class="flow">
+          <div><i>1</i>Tap <b>“Sign in”</b></div>
+          <div><i>2</i>Type <b>“marie@example.com”</b></div>
+          <div><i>3</i>Tap <b>#password</b></div>
+          <div><i>4</i>Type <b>“••••••••”</b></div>
+          <div><i>5</i>Press <b>enter</b></div>
+          <div class="wait"><i>6</i>Wait <b>2.0 s</b></div>
+        </div>
+      </div>
+      <div class="shot">
+        <pre class="yaml"><span># Sign in</span>
+appId: <b>'com.example.shop'</b>
+---
+- launchApp
+- tapOn: <b>'Sign in'</b>
+- inputText: <b>'marie@example.com'</b>
+- tapOn:
+    id: <b>'password'</b>
+- pressKey: <b>Enter</b></pre>
       </div>
     </div>
   </div>
@@ -325,10 +408,13 @@
       <div class="tile"><div class="ic"><svg><use href="#i-link"/></svg></div><h3>Install links</h3><p><code>expo-orbit://</code> and <code>deckhand://</code> links download a build and install it on the device you pick.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-box"/></svg></div><h3>Virtual devices</h3><p>Create, rename, clone and delete simulators and AVDs, with the advanced hardware options, without opening Xcode or Android Studio.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-cam"/></svg></div><h3>Virtual camera</h3><p>Give a simulator a camera: your webcam, a still or a looping video, for scanners and photo capture.</p></div>
-      <div class="tile"><div class="ic"><svg><use href="#i-keys"/></svg></div><h3>AI assistants</h3><p>An MCP server lets Claude Code, Cursor and other agents boot devices, read the screen, tap and type, install apps and read logs and network traffic.</p></div>
+      <div class="tile"><div class="ic"><svg><use href="#i-keys"/></svg></div><h3>AI assistants</h3><p>An MCP server lets Claude Code, Cursor and other agents boot devices, read the screen, tap and type, install apps and read logs and network traffic. An AI tab lists every call, with a pause and limits.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-box"/></svg></div><h3>App data</h3><p>Browse an app's files, edit its preferences in place and query its SQLite databases, in a simulator or a debuggable Android app.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-phone"/></svg></div><h3>Flows</h3><p>Record what you tap, swipe and type, or what an AI assistant does, play it again, and export it as a Maestro test for iOS and Android.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-box"/></svg></div><h3>Design tools</h3><p>A mock-up over the live screen, a grid, a ruler, the margins and gaps between elements, and a colour picker with contrast, in pixels and in points or dp.</p></div>
+      <div class="tile"><div class="ic"><svg><use href="#i-box"/></svg></div><h3>Accessibility audit</h3><p>Controls with no label for a screen reader and touch targets that are too small, listed and outlined on the mirror.</p></div>
+      <div class="tile"><div class="ic"><svg><use href="#i-phone"/></svg></div><h3>Recordings and GIFs</h3><p>Emulators, simulators and Android phones record small MP4 files (an emulator's WebM is converted), and any video becomes a GIF in a click.</p></div>
+      <div class="tile"><div class="ic"><svg><use href="#i-box"/></svg></div><h3>A grid of tools</h3><p>Every tool is a tile, the one you chose is open under the grid, and the grid gives way to icons in a short window.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-phone"/></svg></div><h3>Test conditions</h3><p>Push notifications, permissions with no prompt, another language, Face ID, battery level, a text or a call, for one app on a simulator or emulator.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-moon"/></svg></div><h3>Appearance and text</h3><p>Dark mode, text size, clean 9:41 status bar, animations, show taps and location in a click.</p></div>
       <div class="tile"><div class="ic"><svg><use href="#i-phone"/></svg></div><h3>Physical devices</h3><p>Android phones over adb and iPhones over devicectl, next to your simulators: install, apps, screenshots, mirror.</p></div>
