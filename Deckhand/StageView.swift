@@ -436,6 +436,13 @@ struct MirrorPane: View {
                 }
                 Button("Volume Down") { controller.press(AndroidInput.Key.volumeDown) }
                 Button("Volume Up") { controller.press(AndroidInput.Key.volumeUp) }
+                if controller.engine == "scrcpy" {
+                    Divider()
+                    Picker("Stream quality", selection: Binding(get: { controller.quality }, set: { controller.setQuality($0) })) {
+                        ForEach(MirrorQuality.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                }
             } else {
                 Button("Open Simulator") { openSimulatorApp() }
                 if let notice = controller.inputNotice { Text(notice) }

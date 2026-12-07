@@ -102,3 +102,17 @@ private func packet(_ payload: [UInt8], flags: UInt8 = 0) -> Data {
     _ = policy.delayAfterFailure(at: start + .seconds(1))
     #expect(policy.delayAfterFailure(at: start + .seconds(120)) == .milliseconds(250))
 }
+
+@Suite("MirrorQuality")
+struct MirrorQualityTests {
+    @Test func automaticIsLighterOnWifi() {
+        #expect(MirrorQuality.automatic.profile(serial: "192.168.1.40:5556") == MirrorQuality.balanced.profile(serial: ""))
+        #expect(MirrorQuality.automatic.profile(serial: "R5CT123") == MirrorQuality.high.profile(serial: ""))
+        #expect(MirrorQuality.automatic.profile(serial: "emulator-5554") == MirrorQuality.high.profile(serial: ""))
+    }
+
+    @Test func fastIsTheLightest() {
+        let fast = MirrorQuality.fast.profile(serial: "x"), high = MirrorQuality.high.profile(serial: "x")
+        #expect(fast.bitRate < high.bitRate && fast.maxSize < high.maxSize && fast.maxFps < high.maxFps)
+    }
+}

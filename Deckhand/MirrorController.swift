@@ -85,6 +85,8 @@ final class MirrorController {
     private var generation = 0
     /// What is feeding the Android picture: "emulator" (its own gRPC server), "scrcpy" or "adb".
     private(set) var engine: String?
+    /// The stream profile of an Android device, kept for each device; changing it starts the stream again.
+    private(set) var quality = MirrorQuality.automatic
     private static var cachedScrcpy: ScrcpyInstall??
     private var pollTask: Task<Void, Never>?
     private var captureSession: AVCaptureSession?
@@ -101,6 +103,7 @@ final class MirrorController {
         stop()
         if self.device?.id != device.id { frameState.reset() }
         self.device = device
+        quality = Self.storedQuality(for: device)
         simOrientation = device.platform == .ios && !device.isPhysical ? orientationProvider?(device) ?? .portrait : .portrait
         state = .starting
         switch (device.platform, device.isPhysical) {
@@ -144,6 +147,20 @@ final class MirrorController {
             layer.enqueue(frame.sampleBuffer)
         }
         Task { @MainActor [weak self] in self?.didReceive(width: frame.width, height: frame.height) }
+    }
+
+    private static func qualityKey(_ device: Device) -> String { "mirrorQuality.\(device.serial ?? device.id)" }
+
+    private static func storedQuality(for device: Device) -> MirrorQuality {
+        MirrorQuality(rawValue: UserDefaults.standard.string(forKey: qualityKey(device)) ?? "") ?? .automatic
+    }
+
+    /// Remembers the profile of a device and starts its stream again with it.
+    func setQuality(_ quality: MirrorQuality) {
+        guard let device, quality != self.quality else { return }
+        UserDefaults.standard.set(quality.rawValue, forKey: Self.qualityKey(device))
+        self.quality = quality
+        start(device)
     }
 
     func stop() {
@@ -288,7 +305,9 @@ final class MirrorController {
     }
 
     private func startScrcpy(sdk: AndroidSDK, serial: String, install: ScrcpyInstall, token: Int) {
-        let session = ScrcpySession(sdk: sdk, serial: serial, install: install)
+        let profile = quality.profile(serial: serial)
+        let session = ScrcpySession(sdk: sdk, serial: serial, install: install, maxSize: profile.maxSize,
+                                    bitRate: profile.bitRate, maxFps: profile.maxFps)
         scrcpy = session
         engine = "scrcpy"
         let layer = displayLayer
