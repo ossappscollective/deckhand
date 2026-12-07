@@ -208,7 +208,7 @@ struct FlowRecorderTests {
         var recorder = recorder(clock)
         recorder.swipe(fromX: 0.5, fromY: 0.8, toX: 0.5, toY: 0.2, duration: 0.3)
         let swiped = clock.now
-        #expect(recorder.readyAt == swiped.addingTimeInterval(FlowRecorder.flingSettle))
+        #expect(recorder.readyAt == swiped.addingTimeInterval(recorder.settleAfterSwipe))
         clock.advance(3)
         recorder.tap(x: 0.5, y: 0.44)
         // read 0.2 s after the swipe: the list was still moving
@@ -216,8 +216,45 @@ struct FlowRecorderTests {
         #expect(recorder.steps.last == .tap(FlowTarget(x: 0.5, y: 0.44)))
         // read after the screen settled
         var settled = recorder
-        settled.setScreen(login, startedAt: swiped.addingTimeInterval(FlowRecorder.flingSettle))
+        settled.setScreen(login, startedAt: swiped.addingTimeInterval(recorder.settleAfterSwipe))
         #expect(settled.steps.last == .tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login")))
+    }
+
+    @Test("a React Native screen: a test id on a view inside the button, a button described as the text on it, a list that scrolls")
+    func reactNative() throws {
+        // nodes of a real dump of a React Native app, cut down
+        let xml = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+            <hierarchy rotation="0">
+              <node text="" resource-id="" class="android.widget.FrameLayout" package="com.app" content-desc="" clickable="false" scrollable="false" bounds="[0,0][1080,2400]">
+                <node text="" resource-id="" class="android.widget.ScrollView" package="com.app" content-desc="" clickable="false" scrollable="true" bounds="[0,520][1080,1500]">
+                  <node text="" resource-id="" class="android.view.ViewGroup" package="com.app" content-desc="" clickable="false" scrollable="false" bounds="[0,520][1080,900]">
+                    <node text="Semaine" resource-id="" class="android.widget.TextView" package="com.app" content-desc="" clickable="false" scrollable="false" bounds="[179,580][308,628]" />
+                  </node>
+                </node>
+                <node NAF="true" text="" resource-id="" class="android.view.ViewGroup" package="com.app" content-desc="" clickable="true" scrollable="false" bounds="[42,95][116,200]">
+                  <node text="" resource-id="back" class="android.view.ViewGroup" package="com.app" content-desc="" clickable="false" scrollable="false" bounds="[42,95][116,200]" />
+                </node>
+                <node text="" resource-id="" class="android.view.View" package="com.app" content-desc="Mois" clickable="true" scrollable="false" bounds="[392,247][689,362]">
+                  <node text="Mois" resource-id="" class="android.widget.TextView" package="com.app" content-desc="" clickable="false" scrollable="false" bounds="[504,280][576,328]" />
+                </node>
+                <node text="Cette année" resource-id="" class="android.widget.TextView" package="com.app" content-desc="" clickable="false" scrollable="false" bounds="[435,425][644,477]" />
+              </node>
+            </hierarchy>
+            """
+        let tree = try #require(UIAutomatorParser.parse(xml))
+        // the test id is on a view that is not in the list of elements, and still names the button that has none
+        #expect(!tree.elements.contains { $0.identifier == "back" })
+        #expect(tree.markers.map(\.identifier) == ["back"])
+        #expect(tree.target(atX: 79, y: 147).id == "back")
+        // a tab described “Mois” with the text “Mois” on it is one “Mois”
+        #expect(tree.target(atX: 540, y: 304).text == "Mois")
+        // a list that scrolls is not what is pressed, so its text is a text on the screen
+        #expect(tree.target(atX: 240, y: 604).text == "Semaine")
+        // a text with nothing to press under it
+        #expect(tree.target(atX: 540, y: 451).text == "Cette année")
+        // and nothing at all is a point
+        #expect(tree.target(atX: 900, y: 2000) == FlowTarget(x: 900.0 / 1080, y: 2000.0 / 2400))
     }
 
     @Test("a mistake can be taken back, and a new start is empty")

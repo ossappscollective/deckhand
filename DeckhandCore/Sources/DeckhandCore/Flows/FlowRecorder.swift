@@ -12,9 +12,6 @@ public struct FlowRecorder {
     /// How long a finger stays for a press and hold, and how far it may move and still be a tap (a fraction of the screen).
     public static let longPress: TimeInterval = 0.6
     public static let slop = 0.025
-    /// How long a screen takes to settle after a step, and after a swipe (a list flings on).
-    public static let settle: TimeInterval = 0.8
-    public static let flingSettle: TimeInterval = 1.6
     /// Typing that goes on after this many seconds is a new text.
     public static let typingGap: TimeInterval = 3
 
@@ -27,6 +24,10 @@ public struct FlowRecorder {
     private var screenStartedAt: Date?
     /// Taps that came before a read of the screen they were on had finished: the read says what they were, when it does.
     private var pending: [(index: Int, x: Double, y: Double, began: Date, after: Date)] = []
+    /// How long a screen takes to settle after a step, and after a swipe (a list flings on), before a read of it can be trusted.
+    /// A read of an Android screen waits for it to be still by itself, and takes a second or two, so it needs little.
+    public var settleAfterStep: TimeInterval = 0.8
+    public var settleAfterSwipe: TimeInterval = 1.6
     /// Whether a pause between steps is written down. A person's pauses are the time a screen took; an AI's are its thinking.
     public var notesPauses = true
     private var finger: (x: Double, y: Double, at: Date)?
@@ -111,7 +112,7 @@ public struct FlowRecorder {
         }
         typedAt = time
         lastEnd = time
-        settle = Self.settle
+        settle = settleAfterStep
     }
 
     public mutating func key(_ key: DeviceKey) {
@@ -122,7 +123,7 @@ public struct FlowRecorder {
             if shorter.isEmpty { steps.removeLast() } else { steps[steps.count - 1] = .type(shorter) }
             self.typedAt = time
             lastEnd = time
-            settle = Self.settle
+            settle = settleAfterStep
             return
         }
         add(.key(key), began: time)
@@ -194,6 +195,6 @@ public struct FlowRecorder {
         typedAt = nil
         if case .type = step { typedAt = began }
         lastEnd = now()
-        if case .swipe = step { settle = Self.flingSettle } else { settle = Self.settle }
+        if case .swipe = step { settle = settleAfterSwipe } else { settle = settleAfterStep }
     }
 }

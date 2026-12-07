@@ -59,6 +59,9 @@ public final class FlowRecordingViewModel {
     public func start(on device: Device, app: String? = nil) {
         stop()
         recorder.reset()
+        // an Android read waits for the screen to be still by itself; Baguette's takes it as it is
+        recorder.settleAfterStep = device.platform == .android ? 0.3 : 0.8
+        recorder.settleAfterSwipe = device.platform == .android ? 0.8 : 1.6
         steps = []
         self.device = device
         platform = device.platform.rawValue

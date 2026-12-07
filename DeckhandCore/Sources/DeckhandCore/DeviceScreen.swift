@@ -32,6 +32,8 @@ public struct ScreenElement: Equatable, Sendable {
     public var enabled = true
     /// Something a finger does something to: a button, a field, a switch, a row that takes a tap.
     public var interactive = false
+    /// It scrolls and does nothing else when touched: what a finger lands on in a list, not what it presses.
+    public var scrolls = false
     public var traits: [String] = []
 
     public var centerX: Int { x + width / 2 }
@@ -43,6 +45,9 @@ public struct ScreenTree: Equatable, Sendable {
     /// The app in the foreground, when the device says which.
     public var app: String?
     public var elements: [ScreenElement]
+    /// Views that have an identifier and nothing else to show for it: not listed as elements, but they say what a button of their
+    /// size is called (React Native puts a test id on a view inside the one that is pressed).
+    public var markers: [ScreenElement] = []
 }
 
 /// Remembers how big each device's screen was last seen, so a touch can be given in pixels without looking again.
@@ -313,6 +318,7 @@ enum BaguetteTreeParser {
 /// `uiautomator dump`: the view hierarchy of the app in front, with bounds in pixels.
 final class UIAutomatorParser: NSObject, XMLParserDelegate {
     private var elements: [ScreenElement] = []
+    private var markers: [ScreenElement] = []
     private var size: ScreenSize?
     private var app: String?
 
@@ -324,7 +330,7 @@ final class UIAutomatorParser: NSObject, XMLParserDelegate {
         let delegate = UIAutomatorParser()
         parser.delegate = delegate
         guard parser.parse(), let size = delegate.size else { return nil }
-        return ScreenTree(size: size, app: delegate.app, elements: delegate.elements)
+        return ScreenTree(size: size, app: delegate.app, elements: delegate.elements, markers: delegate.markers)
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName: String?,
@@ -342,14 +348,23 @@ final class UIAutomatorParser: NSObject, XMLParserDelegate {
         let label = text("text") ?? text("content-desc")
         let interactive = flag("clickable") || flag("long-clickable") || flag("checkable") || flag("scrollable")
             || className.hasSuffix("EditText")
-        guard bounds.width > 0, bounds.height > 0, label != nil || interactive else { return }
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard label != nil || interactive else {
+            if let identifier = text("resource-id") {
+                markers.append(ScreenElement(role: role, identifier: identifier, x: bounds.x, y: bounds.y,
+                                             width: bounds.width, height: bounds.height))
+            }
+            return
+        }
+        let presses = flag("clickable") || flag("long-clickable") || flag("checkable") || className.hasSuffix("EditText")
         var traits: [String] = []
         for (key, name) in [("checked", "checked"), ("selected", "selected"), ("focused", "focused"),
                             ("scrollable", "scrollable"), ("password", "password")] where flag(key) { traits.append(name) }
         elements.append(ScreenElement(role: role, label: label,
                                       value: nil, identifier: text("resource-id"),
                                       x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
-                                      enabled: attributes["enabled"] != "false", interactive: interactive, traits: traits))
+                                      enabled: attributes["enabled"] != "false", interactive: interactive,
+                                      scrolls: interactive && !presses, traits: traits))
     }
 
     /// `[0,63][1080,210]`

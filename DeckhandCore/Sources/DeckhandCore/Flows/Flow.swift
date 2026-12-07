@@ -169,8 +169,8 @@ extension ScreenTree {
 
         var id: String?
         var text: String?
-        if let pressed = under.last(where: { $0.interactive && !isPage($0) }) {
-            id = pressed.identifier
+        if let pressed = under.last(where: { $0.interactive && !$0.scrolls && !isPage($0) }) {
+            id = pressed.identifier.flatMap { $0.isEmpty ? nil : $0 } ?? wrapperIdentifier(of: pressed)
             text = Self.name(of: pressed) ?? nearestText(inside: pressed, to: (x, y))
         } else if let words = under.last(where: { Self.name(of: $0) != nil && !isPage($0) }) {
             // nothing here does anything: a text on the screen, which a test may ask for
@@ -178,9 +178,31 @@ extension ScreenTree {
             id = words.identifier
         }
         var target = fraction
-        if let id, !id.isEmpty, elements.filter({ $0.identifier == id }).count == 1 { target.id = id }
-        if let text, elements.filter({ Self.name(of: $0) == text }).count == 1 { target.text = text }
+        if let id, !id.isEmpty, distinct((elements + markers).filter { $0.identifier == id }) == 1 { target.id = id }
+        if let text, distinct(elements.filter { Self.name(of: $0) == text }) == 1 { target.text = text }
         return target
+    }
+
+    /// How many things, when one that lies inside another and says the same is the same thing: a button that is described as
+    /// “Week” and has the text “Week” on it is one “Week”, not two.
+    private func distinct(_ matches: [ScreenElement]) -> Int {
+        matches.filter { inner in
+            !matches.contains { outer in
+                outer != inner && outer.x <= inner.x && outer.y <= inner.y
+                    && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height
+            }
+        }.count
+    }
+
+    /// Apps that draw their own views (React Native) put a view's identifier on a view of the same size inside the one that takes
+    /// the tap, and not on the one that does. It counts only for a view that fills the button: a text in it is not the button.
+    private func wrapperIdentifier(of button: ScreenElement) -> String? {
+        let slack = 4
+        return (elements + markers).first { candidate in
+            candidate != button && candidate.identifier?.isEmpty == false
+                && abs(candidate.x - button.x) <= slack && abs(candidate.y - button.y) <= slack
+                && abs(candidate.width - button.width) <= slack && abs(candidate.height - button.height) <= slack
+        }?.identifier
     }
 
     private static func name(of element: ScreenElement) -> String? {
