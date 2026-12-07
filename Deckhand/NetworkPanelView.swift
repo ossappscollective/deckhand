@@ -20,6 +20,9 @@ struct NetworkPanelView: View {
     @State private var showSetup = false
     @State private var dismissedTrust: Set<String> = []
     @State private var showCustomConditions = false
+    @State private var showRules = false
+    @State private var ruleDraft: NetworkRule?
+    @State private var repeatDraft: HTTPFlow?
     @State private var isAtBottom = true
     @State private var scrollRequest = 0
 
@@ -48,6 +51,17 @@ struct NetworkPanelView: View {
             }
         }
         .background(.background)
+        .environment(\.ruleActions, ruleActions)
+        .sheet(item: $ruleDraft) { rule in
+            RuleEditor(initial: rule) { saved in
+                if model.rules.contains(where: { $0.id == saved.id }) { model.updateRule(saved) } else { model.addRule(saved) }
+            }
+        }
+        .sheet(item: $repeatDraft) { flow in
+            RepeatEditor(flow: flow) { method, url, headers, body in
+                Task { model.selectedFlowId = await model.repeatRequest(flow, method: method, url: url, headers: headers, body: body).id }
+            }
+        }
         .onAppear { isAtBottom = true }
         .task(id: StageKey(devices: stage.map(\.device), focus: device.id)) {
             await model.setStage(stage.map(\.device), focus: device)
@@ -112,10 +126,11 @@ struct NetworkPanelView: View {
             if !showsDevices { captureToggle }
             statusText
             Spacer()
+            rulesButton
             conditionsMenu
             Button { showSetup.toggle() } label: {
                 Label("Set Up", systemImage: "checklist")
-                    .labelStyle(.titleAndIcon).font(.system(size: 11))
+                    .labelStyle(.titleAndIcon).font(.system(size: 11)).fixedSize()
             }
             .buttonStyle(.plain)
             .popover(isPresented: $showSetup, arrowEdge: .bottom) {
@@ -134,6 +149,47 @@ struct NetworkPanelView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    // MARK: Rules
+
+    private var rulesButton: some View {
+        Button { showRules.toggle() } label: {
+            // an icon and a count: the header has no room for a word
+            HStack(spacing: 2) {
+                Image(systemName: "wand.and.stars")
+                if !model.rules.isEmpty { Text("\(model.rules.count)").font(.system(size: 10, weight: .semibold)) }
+            }
+            .foregroundStyle(model.rules.contains { $0.isEnabled } ? Color.orange : Color.secondary)
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .help(model.rules.isEmpty ? "Rules: answer, block or slow down requests of your own choosing"
+                                  : "Rules: \(model.rules.count) (\(model.rules.filter(\.isEnabled).count) on)")
+        .popover(isPresented: $showRules, arrowEdge: .bottom) {
+            RulesPopover(model: model, onEdit: { ruleDraft = $0 },
+                         onNew: { ruleDraft = NetworkRule(pattern: "", action: .respond(MockResponse())) })
+        }
+    }
+
+    /// The rule a request leads to, for the editor to start from.
+    private func draft(for flow: HTTPFlow, action: NetworkRule.Action) -> NetworkRule {
+        NetworkRule(method: nil, pattern: rulePattern(for: flow), action: action)
+    }
+
+    private var ruleActions: RuleActions {
+        RuleActions(
+            mock: { flow in
+                let response = MockResponse(status: flow.status ?? 200,
+                                            headers: flow.responseContentType.map { [HTTPHeader("Content-Type", $0)] } ?? [],
+                                            body: flow.isResponseBodyTruncated ? Data() : FlowFormatter.responseBody(of: flow))
+                ruleDraft = draft(for: flow, action: .respond(response))
+            },
+            block: { flow in model.addRule(draft(for: flow, action: .block)) },
+            delay: { flow in ruleDraft = draft(for: flow, action: .delay(milliseconds: 3000)) },
+            mapToFile: { flow in ruleDraft = draft(for: flow, action: .mapLocal(path: "", status: flow.status ?? 200)) },
+            repeatFlow: { flow in Task { model.selectedFlowId = await model.repeatRequest(flow).id } },
+            editAndRepeat: { flow in repeatDraft = flow })
     }
 
     // MARK: Network conditions
@@ -189,7 +245,7 @@ struct NetworkPanelView: View {
         switch model.state {
         case .running(let port) where model.isCapturing(device) || showsDevices && !model.captured.isEmpty:
             Text("port \(String(port))")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1)
         case .running, .stopped:
@@ -394,9 +450,14 @@ private struct FlowRow: View {
         case .method: Text(flow.method).fontWeight(.semibold).frame(width: width, alignment: .leading)
         case .host: Text(flow.host).lineLimit(1).truncationMode(.middle).frame(width: width, alignment: .leading)
         case .path:
-            Text(flow.isTunnel && flow.path.isEmpty ? "" : flow.path).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(flow.isHTTPS ? Color.primary : Color.orange)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 4) {
+                if flow.ruleName != nil {
+                    Image(systemName: "wand.and.stars").foregroundStyle(.orange).font(.system(size: 10)).help("Answered by the rule “\(flow.ruleName ?? "")”")
+                }
+                Text(flow.isTunnel && flow.path.isEmpty ? "" : flow.path).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(flow.isHTTPS ? Color.primary : Color.orange)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .app: Text(flow.appName).foregroundStyle(.secondary).lineLimit(1).frame(width: width, alignment: .leading)
         case .type: Text(flow.kind).foregroundStyle(.secondary).lineLimit(1).frame(width: width, alignment: .leading)
         case .size:
@@ -422,6 +483,7 @@ private struct FlowRow: View {
 struct FlowActions: View {
     let flow: HTTPFlow
     let model: NetworkViewModel
+    @Environment(\.ruleActions) private var actions
 
     var body: some View {
         Button("Copy URL") { copy(flow.urlString) }
@@ -436,6 +498,16 @@ struct FlowActions: View {
         .disabled(flow.isTunnel)
         Button("Save Response…") { save(FlowFormatter.responseBody(of: flow)) }
             .disabled(flow.responseBody.isEmpty)
+        Divider()
+        Button("Repeat") { actions.repeatFlow(flow) }.disabled(flow.isTunnel)
+        Button("Edit and Repeat…") { actions.editAndRepeat(flow) }.disabled(flow.isTunnel)
+        Menu("Rule from This Request") {
+            Button("Mock Response…") { actions.mock(flow) }
+            Button("Respond with a File…") { actions.mapToFile(flow) }
+            Button("Delay…") { actions.delay(flow) }
+            Button("Block") { actions.block(flow) }
+        }
+        .disabled(flow.isTunnel)
         Divider()
         Button("Show Only \(flow.appName)") { model.filter.apps = [flow.appName] }
         Button("Search for \(flow.host)") { model.filter.query = flow.host }

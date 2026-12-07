@@ -382,6 +382,39 @@ struct DeckhandMCPTests {
         #expect(missing.isError)
     }
 
+    @Test("rules are added, listed, switched and removed, and a mock says what it will do")
+    func networkRules() async throws {
+        let harness = await Harness()
+        #expect(try await harness.call("network_rules").text.contains("No rules"))
+        let mock = try await harness.call("network_mock", ["url_pattern": "https://api.example.com/v1/*", "method": "get", "status": 503,
+                                                          "body": "{\"error\":\"down\"}", "headers": ["X-Test": "1"], "name": "outage"])
+        #expect(!mock.isError, "\(mock.text)")
+        #expect(mock.text.contains("outage  →  Respond 503 with 16 bytes"))
+        #expect(mock.text.contains("network_start"))
+        _ = try await harness.call("network_block", ["url_pattern": "*/tracking"])
+        _ = try await harness.call("network_delay", ["url_pattern": "*/slow", "milliseconds": 900])
+        let list = try await harness.call("network_rules")
+        let lines = list.text.split(separator: "\n").map(String.init)
+        #expect(lines.count == 3)
+        #expect(lines[0].contains("on   GET https://api.example.com/v1/*  →  Respond 503 with 16 bytes  (0 used)"))
+        #expect(lines[1].contains("*/tracking  →  Block"))
+        #expect(lines[2].contains("Delay 900 ms"))
+        let id = String(lines[1].prefix(8))
+        #expect(try await harness.call("network_set_rule", ["id": .string(id), "enabled": false]).text.contains("is off"))
+        #expect(try await harness.call("network_rules").text.contains("off  */tracking"))
+        #expect(try await harness.call("network_remove_rule", ["id": .string(id)]).text.contains("Removed"))
+        #expect(try await harness.call("network_rules").text.split(separator: "\n").count == 2)
+        let unknown = try await harness.call("network_remove_rule", ["id": "zzzz"])
+        #expect(unknown.isError)
+        #expect(try await harness.call("network_remove_rule").text == "Removed every rule.")
+        let missing = try await harness.call("network_map_local", ["url_pattern": "*/a", "path": "/no/such/file.json"])
+        #expect(missing.isError)
+        let badStatus = try await harness.call("network_mock", ["url_pattern": "*/a", "status": 99])
+        #expect(badStatus.isError)
+        let repeated = try await harness.call("network_repeat", ["id": 4])
+        #expect(repeated.isError)
+    }
+
     @Test("network_conditions refuses an unknown preset")
     func conditions() async throws {
         let harness = await Harness()
