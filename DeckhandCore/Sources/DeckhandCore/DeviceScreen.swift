@@ -32,6 +32,12 @@ public struct ScreenElement: Equatable, Sendable {
     public var enabled = true
     /// Something a finger does something to: a button, a field, a switch, a row that takes a tap.
     public var interactive = false
+    /// It scrolls and does nothing else when touched: what a finger lands on in a list, not what it presses.
+    public var scrolls = false
+    /// What it is drawn over: the layer of its window and the drawing order of it and of each view it is in, from the outside in.
+    /// Of two elements that overlap, the one with the greater path is on top (one that has the other's path in front of its own is a
+    /// view inside it). Empty where the device does not say.
+    public var z: [Int] = []
     public var traits: [String] = []
 
     public var centerX: Int { x + width / 2 }
@@ -43,6 +49,11 @@ public struct ScreenTree: Equatable, Sendable {
     /// The app in the foreground, when the device says which.
     public var app: String?
     public var elements: [ScreenElement]
+    /// Views that have an identifier and nothing else to show for it: not listed as elements, but they say what a button of their
+    /// size is called (React Native puts a test id on a view inside the one that is pressed).
+    public var markers: [ScreenElement] = []
+    /// How the screen is turned, in quarter turns (0 upright), where the device says.
+    public var rotation = 0
 }
 
 /// Remembers how big each device's screen was last seen, so a touch can be given in pixels without looking again.
@@ -50,7 +61,13 @@ public final class ScreenGeometry: @unchecked Sendable {
     private let lock = NSLock()
     private var sizes: [String: ScreenSize] = [:]
 
+    private var physical: [String: ScreenSize] = [:]
+
     public init() {}
+
+    /// What the device says its display is, upright (`wm size`): the screen of a device does not change with what is on it.
+    func physicalSize(of device: Device) -> ScreenSize? { lock.withLock { physical[device.id] } }
+    func rememberPhysical(_ size: ScreenSize, of device: Device) { lock.withLock { physical[device.id] = size } }
 
     public func size(of device: Device) -> ScreenSize? { lock.withLock { sizes[device.id] } }
 
@@ -67,13 +84,16 @@ public struct DeviceScreen: Sendable {
     private let locateBaguette: @Sendable () -> String?
     private let temporaryDirectory: String
     public let geometry: ScreenGeometry
+    /// A reader that stays connected to an Android device while it is wanted: reads that take milliseconds, not two seconds.
+    private let reader: AndroidHierarchy?
 
     public init(runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 geometry: ScreenGeometry = ScreenGeometry(), temporaryDirectory: String = NSTemporaryDirectory(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
-                locateSDK: @escaping @Sendable () -> AndroidSDK?) {
+                reader: AndroidHierarchy? = nil, locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.streamer = streamer
+        self.reader = reader
         self.geometry = geometry
         self.temporaryDirectory = temporaryDirectory
         self.locateBaguette = locateBaguette
@@ -148,6 +168,15 @@ public struct DeviceScreen: Sendable {
 
     // MARK: Elements
 
+    /// The screen as the connected reader of an Android device sees it, and nothing when there is none or it had nothing to read: a
+    /// read that would take two seconds is not what a caller that wants the screen at this moment can use.
+    public func fastTree(_ device: Device) async -> ScreenTree? {
+        guard let reader, reader.isRunning(device), let xml = try? await reader.dump(device),
+              let tree = UIAutomatorParser.parse(xml) else { return nil }
+        geometry.remember(tree.size, of: device)
+        return tree
+    }
+
     public func tree(_ device: Device) async throws -> ScreenTree {
         let tree: ScreenTree
         switch (device.platform, device.isPhysical) {
@@ -168,13 +197,21 @@ public struct DeviceScreen: Sendable {
         guard let serial = device.serial else {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
         }
+        // a reader that is connected answers at once; one that does not leaves it to `uiautomator dump`
+        if let reader, reader.isRunning(device), let xml = try? await reader.dump(device), let tree = UIAutomatorParser.parse(xml) {
+            return tree
+        }
         var lastFailure = "the screen could not be read"
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .milliseconds(600)) }
             let output = try await withDeadline(.seconds(25), "uiautomator dump") {
                 try await runner.run(sdk.adbPath, ["-s", serial, "shell", Self.androidDumpCommand])
             }
-            if let tree = UIAutomatorParser.parse(output) { return tree }
+            if var tree = UIAutomatorParser.parse(output) {
+                // with a popup open the dump may be the popup's alone, whose size is not the screen's
+                if let display = await displaySize(of: device, serial: serial, sdk: sdk, rotation: tree.rotation) { tree.size = display }
+                return tree
+            }
             // only one program can use UI automation at a time: a test run or Appium holding it makes the dump fail
             // (the failure itself goes to logcat; what the shell prints is the word "Killed")
             if output.contains("already registered") || output.trimmingCharacters(in: .whitespacesAndNewlines) == "Killed" {
@@ -186,6 +223,29 @@ public struct DeviceScreen: Sendable {
             lastFailure = output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200).description
         }
         throw ShellError(command: "uiautomator dump", exitCode: 1, stderr: lastFailure)
+    }
+
+    /// The display of an Android device as it is turned (`wm size` says it upright, once for each device).
+    private func displaySize(of device: Device, serial: String, sdk: AndroidSDK, rotation: Int) async -> ScreenSize? {
+        var upright = geometry.physicalSize(of: device)
+        if upright == nil {
+            let output = (try? await runner.run(sdk.adbPath, ["-s", serial, "shell", "wm", "size"])) ?? ""
+            upright = Self.parseWMSize(output)
+            if let upright { geometry.rememberPhysical(upright, of: device) }
+        }
+        guard let upright else { return nil }
+        return rotation % 2 == 1 ? ScreenSize(width: upright.height, height: upright.width) : upright
+    }
+
+    /// `Physical size: 1080x2400`, and `Override size: …` after it when the user has set one: that is the one in use.
+    static func parseWMSize(_ output: String) -> ScreenSize? {
+        var found: ScreenSize?
+        for line in output.split(separator: "\n") {
+            guard let match = line.firstMatch(of: /(Physical|Override) size:\s*(\d+)x(\d+)/),
+                  let width = Int(match.2), let height = Int(match.3) else { continue }
+            if found == nil || match.1 == "Override" { found = ScreenSize(width: width, height: height) }
+        }
+        return found
     }
 
     /// The dump goes to a file and is read back: `/dev/stdout` gives no XML on some versions, and `exec-out` with
@@ -313,7 +373,15 @@ enum BaguetteTreeParser {
 /// `uiautomator dump`: the view hierarchy of the app in front, with bounds in pixels.
 final class UIAutomatorParser: NSObject, XMLParserDelegate {
     private var elements: [ScreenElement] = []
+    private var markers: [ScreenElement] = []
+    /// The window layer and drawing order of the nodes the parser is in.
+    private var orders: [Int] = []
     private var size: ScreenSize?
+    /// The screen is as big as the biggest window: a popup or a dialog is a window of its own, and the first one listed may be it.
+    /// A reader says the size itself.
+    private var isSizeFixed = false
+    private var rotation = 0
+    private var depth = 0
     private var app: String?
 
     static func parse(_ output: String) -> ScreenTree? {
@@ -324,13 +392,33 @@ final class UIAutomatorParser: NSObject, XMLParserDelegate {
         let delegate = UIAutomatorParser()
         parser.delegate = delegate
         guard parser.parse(), let size = delegate.size else { return nil }
-        return ScreenTree(size: size, app: delegate.app, elements: delegate.elements)
+        return ScreenTree(size: size, app: delegate.app, elements: delegate.elements, markers: delegate.markers,
+                          rotation: delegate.rotation)
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName: String?,
                 attributes: [String: String]) {
-        guard elementName == "node", let bounds = Self.bounds(attributes["bounds"]) else { return }
-        if size == nil { size = ScreenSize(width: bounds.x + bounds.width, height: bounds.y + bounds.height) }
+        if elementName == "hierarchy" {
+            rotation = Int(attributes["rotation"] ?? "") ?? 0
+            // the reader says how big the screen is: the window at the bottom is not always all of it
+            if let width = Int(attributes["width"] ?? ""), let height = Int(attributes["height"] ?? ""), width > 0, height > 0 {
+                size = ScreenSize(width: width, height: height)
+                isSizeFixed = true
+            }
+            return
+        }
+        if elementName == "window" {
+            orders.append(Int(attributes["layer"] ?? "") ?? 0)
+            return
+        }
+        guard elementName == "node" else { return }
+        orders.append(Int(attributes["drawing-order"] ?? "") ?? 0)
+        depth += 1
+        guard let bounds = Self.bounds(attributes["bounds"]) else { return }
+        if !isSizeFixed, depth == 1 {
+            let extent = ScreenSize(width: bounds.x + bounds.width, height: bounds.y + bounds.height)
+            size = ScreenSize(width: max(size?.width ?? 0, extent.width), height: max(size?.height ?? 0, extent.height))
+        }
         if app == nil, let package = attributes["package"], !package.isEmpty, package != "com.android.systemui" { app = package }
         func text(_ key: String) -> String? {
             guard let value = attributes[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
@@ -342,14 +430,28 @@ final class UIAutomatorParser: NSObject, XMLParserDelegate {
         let label = text("text") ?? text("content-desc")
         let interactive = flag("clickable") || flag("long-clickable") || flag("checkable") || flag("scrollable")
             || className.hasSuffix("EditText")
-        guard bounds.width > 0, bounds.height > 0, label != nil || interactive else { return }
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard label != nil || interactive else {
+            if let identifier = text("resource-id") {
+                markers.append(ScreenElement(role: role, identifier: identifier, x: bounds.x, y: bounds.y,
+                                             width: bounds.width, height: bounds.height))
+            }
+            return
+        }
+        let presses = flag("clickable") || flag("long-clickable") || flag("checkable") || className.hasSuffix("EditText")
         var traits: [String] = []
         for (key, name) in [("checked", "checked"), ("selected", "selected"), ("focused", "focused"),
                             ("scrollable", "scrollable"), ("password", "password")] where flag(key) { traits.append(name) }
         elements.append(ScreenElement(role: role, label: label,
                                       value: nil, identifier: text("resource-id"),
                                       x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
-                                      enabled: attributes["enabled"] != "false", interactive: interactive, traits: traits))
+                                      enabled: attributes["enabled"] != "false", interactive: interactive,
+                                      scrolls: interactive && !presses, z: orders, traits: traits))
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
+        if (elementName == "node" || elementName == "window"), !orders.isEmpty { orders.removeLast() }
+        if elementName == "node", depth > 0 { depth -= 1 }
     }
 
     /// `[0,63][1080,210]`

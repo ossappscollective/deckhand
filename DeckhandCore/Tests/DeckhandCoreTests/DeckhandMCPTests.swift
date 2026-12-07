@@ -44,7 +44,7 @@ private struct Harness {
         let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
                                           locateSDK: sdk)
         mcp = DeckhandMCP(devices: devices, tools: tools, network: network, camera: camera, apkLibrary: library,
-                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
+                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), flows: FlowRecordingViewModel(), runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
         server = mcp.makeServer(version: "test")
         await devices.refresh()
     }
@@ -593,4 +593,64 @@ struct ScreenReaderTests {
         #expect(try DeviceScreen.compress(image.data).data == image.data)
         #expect(throws: ShellError.self) { try DeviceScreen.compress(Data("not a picture".utf8)) }
     }
+}
+
+@Test("what an AI does is recorded as a flow, which exports to Maestro and plays again")
+@MainActor
+func flowTools() async throws {
+    let harness = await Harness()
+    harness.runner.responses["\(adb) -s \(serial) shell \(DeviceScreen.androidDumpCommand)"] = .success(loginScreen)
+    let nothing = try await harness.call("flow_export")
+    #expect(nothing.isError)
+    #expect(nothing.text.contains("nothing to export"))
+
+    let started = try await harness.call("flow_record_start", ["device": "emulator-5554", "app": "com.example"])
+    #expect(!started.isError, "\(started.text)")
+    // the screen is read a moment after the start: the first tap says what was under it
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(!(try await harness.call("tap_element", ["device": "emulator-5554", "label": "sign in"])).isError)
+    #expect(!(try await harness.call("type_text", ["device": "emulator-5554", "text": "hello"])).isError)
+    #expect(!(try await harness.call("press_key", ["device": "emulator-5554", "key": "enter"])).isError)
+    #expect(!(try await harness.call("swipe", ["device": "emulator-5554", "from_x": 540, "from_y": 1800, "to_x": 540, "to_y": 600])).isError)
+
+    let stopped = try await harness.call("flow_record_stop")
+    #expect(stopped.text.hasPrefix("Recorded 4 steps."), "\(stopped.text)")
+    let steps = try await harness.call("flow_steps")
+    #expect(steps.text.contains("1. Tap “Sign in”"))
+    #expect(steps.text.contains("2. Type “hello”"))
+    #expect(steps.text.contains("3. Press enter"))
+    #expect(steps.text.contains("4. Swipe 50%, 75% to 50%, 25%"))
+
+    let maestro = try await harness.call("flow_export")
+    #expect(maestro.text.contains("appId: 'com.example'"))
+    #expect(maestro.text.contains("- tapOn:\n    id: 'login'"))
+    #expect(maestro.text.contains("- inputText: 'hello'"))
+    #expect(maestro.text.contains("- pressKey: Enter"))
+
+    // written to a file, once
+    let path = NSTemporaryDirectory() + "flow-\(UUID().uuidString).yaml"
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    let written = try await harness.call("flow_export", ["path": .string(path)])
+    #expect(!written.isError, "\(written.text)")
+    #expect(try String(contentsOfFile: path, encoding: .utf8).contains("- launchApp"))
+    #expect(try await harness.call("flow_export", ["path": .string(path)]).isError)
+    #expect(try await harness.call("flow_export", ["path": "relative.yaml"]).isError)
+
+    // played again: the button is found where it is now, and nothing is recorded twice
+    let tapCommand = "\(adb) -s \(serial) shell input tap 540 880"
+    let tapsBefore = harness.runner.commands.filter { $0 == tapCommand }.count
+    let played = try await harness.call("flow_replay", ["device": "emulator-5554"])
+    #expect(!played.isError, "\(played.text)")
+    #expect(played.text.contains("Played 4 steps"))
+    // the app of the flow is started first, as the exported test does
+    #expect(harness.runner.commands.contains { $0.contains("com.example") && $0.contains("\(serial) shell") && !$0.contains("uiautomator") })
+    #expect(harness.runner.commands.filter { $0 == tapCommand }.count == tapsBefore + 1)
+    #expect(try await harness.call("flow_steps").text.contains("4. Swipe"))
+    #expect(try await harness.call("flow_steps").text.components(separatedBy: "\n").count == 4)
+
+    // a flow can be put back from its JSON
+    let json = try await harness.call("flow_export", ["format": "json"])
+    let loaded = try await harness.call("flow_import", ["json": .string(json.text)])
+    #expect(loaded.text.hasPrefix("Loaded 4 steps."))
+    #expect(try await harness.call("flow_import", ["json": "{}"]).isError)
 }

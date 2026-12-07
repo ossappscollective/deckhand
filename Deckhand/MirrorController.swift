@@ -460,6 +460,7 @@ final class MirrorController {
     }
 
     func press(_ button: SimulatorInputSession.Button) {
+        if let known = DeviceKey(button: button) { onInput?(.key(known)) }
         simInput?.press(button)
     }
 
@@ -519,6 +520,7 @@ final class MirrorController {
     // MARK: Input (Android)
 
     func press(_ key: AndroidInput.Key) {
+        if let known = DeviceKey(androidCode: key.rawValue) { onInput?(.key(known)) }
         if let scrcpy {
             scrcpy.press(key)
         } else if let input {
@@ -560,6 +562,7 @@ final class MirrorController {
             case "v":
                 guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return false }
                 clipboard.noteSent(text)
+                onInput?(.text(text))
                 input.paste(text)
             case "c":
                 input.copy()
@@ -570,12 +573,14 @@ final class MirrorController {
             return true
         }
         if let code = SimulatorKeyMap.special[event.keyCode] {
+            if let known = DeviceKey(simulatorCode: code) { onInput?(.key(known)) }
             input.key(code: code)
             return true
         }
         guard !flags.contains(.control), let characters = event.characters, !characters.isEmpty,
               characters.unicodeScalars.allSatisfy({ $0.value >= 32 && !(0xF700...0xF8FF).contains($0.value) && $0.value != 127 })
         else { return false }
+        onInput?(.text(characters))
         if SimulatorKeyMap.isTypable(characters) {
             input.type(characters)
         } else {
@@ -586,6 +591,7 @@ final class MirrorController {
     }
 
     private func press(keyCode: Int, meta: Int = 0) {
+        if meta == 0, let known = DeviceKey(androidCode: keyCode) { onInput?(.key(known)) }
         if let scrcpy {
             scrcpy.press(keyCode: keyCode, meta: meta)
         } else if let input {
@@ -594,6 +600,7 @@ final class MirrorController {
     }
 
     private func type(_ text: String) {
+        onInput?(.text(text))
         if let scrcpy {
             scrcpy.type(text)
         } else if let input {
@@ -605,14 +612,25 @@ final class MirrorController {
     private func pasteFromMac() -> Bool {
         guard let scrcpy, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return false }
         clipboard.noteSent(text)
+        onInput?(.text(text))
         scrcpy.setClipboard(text, paste: true)
         return true
     }
 
     enum PointerPhase { case down, move, up }
 
+    /// What the person does at the mirror, told to whoever records it: the finger in fractions of the picture, text, and keys.
+    enum Input {
+        case pointer(PointerPhase, CGPoint)
+        case text(String)
+        case key(DeviceKey)
+    }
+
+    var onInput: ((Input) -> Void)?
+
     /// Points are normalised to the picture: (0, 0) top left, (1, 1) bottom right.
     func pointer(_ phase: PointerPhase, at point: CGPoint) {
+        onInput?(.pointer(phase, point))
         if let simInput, let size = frameSize {
             let mapped: SimulatorInputSession.Phase = switch phase {
             case .down: .down

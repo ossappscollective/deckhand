@@ -8,7 +8,7 @@ enum HubCommand {
     case rotateLeft, rotateRight
     case toggleDarkMode, largerText, smallerText
     case start, startHeadless, stop
-    case showMirror, showLogs, showNetwork, showViews, showData, showAI, showTools
+    case showMirror, showLogs, showNetwork, showViews, showData, showFlow, showAI, showTools
 }
 
 /// The window's answer to the Device menu: the device it shows, and how to carry a command out on it.
@@ -32,7 +32,7 @@ struct HubActions {
         case .largerText, .smallerText: return running && DeviceTool.textSize(larger: true).isSupported(for: device)
         case .start, .startHeadless: return device.state == .stopped && !device.isPhysical
         case .stop: return running && !device.isPhysical
-        case .showMirror, .showLogs, .showNetwork, .showViews, .showData, .showAI, .showTools: return true
+        case .showMirror, .showLogs, .showNetwork, .showViews, .showData, .showFlow, .showAI, .showTools: return true
         }
     }
 }
@@ -84,6 +84,7 @@ struct DeviceCommands: Commands {
             item("Views", .showViews, "5", [.command, .option])
             item("App Data", .showData, "6", [.command, .option])
             item("AI Activity", .showAI, "7", [.command, .option])
+            item("Flow", .showFlow, "8", [.command, .option])
         }
     }
 

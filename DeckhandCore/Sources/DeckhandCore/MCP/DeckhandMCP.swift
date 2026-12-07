@@ -16,9 +16,12 @@ public struct DeckhandMCP: Sendable {
     let logs: LogSnapshot
     let appData: AppDataService
     let services: DeviceServices
+    let flows: FlowRecordingViewModel
+    let hierarchy: AndroidHierarchy?
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
+                flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil,
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -30,11 +33,20 @@ public struct DeckhandMCP: Sendable {
         self.inspector = inspector
         self.runner = runner
         self.locateSDK = locateSDK
-        screen = DeviceScreen(runner: runner, streamer: streamer, locateBaguette: locateBaguette, locateSDK: locateSDK)
+        screen = DeviceScreen(runner: runner, streamer: streamer, locateBaguette: locateBaguette, reader: hierarchy, locateSDK: locateSDK)
         input = DeviceInput(runner: runner, screen: screen, locateBaguette: locateBaguette, locateSDK: locateSDK)
         logs = LogSnapshot(runner: runner, locateSDK: locateSDK)
         appData = AppDataService(runner: runner, streamer: streamer, locateSDK: locateSDK)
         services = DeviceServices(runner: runner, locateSDK: locateSDK)
+        self.flows = flows
+        self.hierarchy = hierarchy
+        let (screen, input, services) = (screen, input, services)
+        Task { @MainActor in
+            flows.attach(screen: screen, input: input, reader: hierarchy, launch: { app, device in
+                await tools.perform(.launch(app: app), on: device)
+                if let message = await tools.message(for: device), message.isError { throw MCPToolError(message.text) }
+            }, foreground: { await services.foregroundApp(on: $0) })
+        }
     }
 
     public static let instructions = """
@@ -56,6 +68,7 @@ public struct DeckhandMCP: Sendable {
         all += appTools()
         all += appDataTools()
         all += serviceTools()
+        all += flowTools()
         all += environmentTools()
         all += logTools()
         all += networkTools()
@@ -65,7 +78,10 @@ public struct DeckhandMCP: Sendable {
     }
 
     /// Ends what the tools keep open between calls.
-    public func shutdown() { input.stop() }
+    public func shutdown() {
+        input.stop()
+        hierarchy?.stopAll()
+    }
 
     // MARK: Resolving a device
 

@@ -7,11 +7,27 @@ import SwiftUI
 @MainActor
 final class MirrorStage {
     private var controllers: [String: MirrorController] = [:]
+    /// Told what the person does at a mirror while a flow is being recorded.
+    var flows: FlowRecordingViewModel?
 
     func controller(for device: Device, tools: DeviceToolsViewModel) -> MirrorController {
         if let controller = controllers[device.id] { return controller }
         let controller = MirrorController()
         controller.orientationProvider = { [weak tools] in tools?.orientation(of: $0) ?? .portrait }
+        controller.onInput = { [weak self] input in
+            guard let flows = self?.flows else { return }
+            switch input {
+            case .pointer(let phase, let point):
+                let mapped: FlowRecorder.Phase = switch phase {
+                case .down: .down
+                case .move: .move
+                case .up: .up
+                }
+                flows.pointer(mapped, x: point.x, y: point.y, on: device)
+            case .text(let text): flows.typed(text, on: device)
+            case .key(let key): flows.pressed(key, on: device)
+            }
+        }
         controllers[device.id] = controller
         return controller
     }

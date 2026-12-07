@@ -18,6 +18,7 @@ struct HubView: View {
     @State private var logs = LogViewModel(defaults: .standard) { Preferences.locateSDK() }
     @State private var views = ViewInspectorViewModel(read: ViewsReader.read)
     @State private var appData = AppDataViewModel(service: AppDataReader.service)
+    @Environment(FlowRecordingViewModel.self) private var flows
     @Environment(InspectorService.self) private var inspector
     @Environment(MCPController.self) private var mcp
     @Environment(NetworkViewModel.self) private var network
@@ -179,6 +180,7 @@ struct HubView: View {
             windowFit.barHeight = selected.map { $0.platform == .android || !$0.isPhysical } == true ? Self.barHeight : 0
         }
         .onAppear {
+            mirrors.flows = flows
             tools.didRotate = { [mirrors] device, clockwise in mirrors.existing(device.id)?.rotated(device, clockwise: clockwise) }
             tools.onScreenshotCaptured = { ScreenshotThumbnail.shared.show(path: $0) }
         }
@@ -387,6 +389,10 @@ struct HubView: View {
                                         AIPanelView(controller: mcp, kind: kindBinding, isFull: logMode == .full,
                                                     onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
                                                     onClose: { setLogMode(.hidden) })
+                                    } else if panelKind == .flow {
+                                        FlowPanelView(device: device, model: flows, kind: kindBinding, isFull: logMode == .full,
+                                                      onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
+                                                      onClose: { setLogMode(.hidden) })
                                     } else if panelKind == .data {
                                         AppDataPanelView(device: device, model: appData, kind: kindBinding, isFull: logMode == .full,
                                                          onToggleFull: { setLogMode(logMode == .full ? .split : .full) },
@@ -709,6 +715,7 @@ struct HubView: View {
         case .showNetwork: panel(.network)
         case .showViews: panel(.views)
         case .showData: panel(.data)
+        case .showFlow: panel(.flow)
         case .showAI: panel(.ai)
         case .showTools: changePanels { showInspector.toggle() }
         }

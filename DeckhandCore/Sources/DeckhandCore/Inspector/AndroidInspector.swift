@@ -121,8 +121,8 @@ public struct AndroidInspector: Sendable {
         let libraries: [String: String]
     }
 
-    /// The zip the app carries, unpacked once for each version into the support folder.
-    func unpack() throws -> Files {
+    /// The zip the app carries, unpacked once for each version into the support folder: the version and the folder.
+    func extract() throws -> (version: String, directory: String) {
         guard let archive = bundled(), FileManager.default.isReadableFile(atPath: archive) else { throw AndroidInspectorError.notBuilt }
         do {
             let version = SHA256.hash(data: try Data(contentsOf: URL(fileURLWithPath: archive))).prefix(5)
@@ -137,6 +137,17 @@ public struct AndroidInspector: Sendable {
                 process.waitUntilExit()
                 guard process.terminationStatus == 0 else { throw AndroidInspectorError.failed("the inspector could not be unpacked") }
             }
+            return (version, directory)
+        } catch let error as AndroidInspectorError {
+            throw error
+        } catch {
+            throw AndroidInspectorError.failed(error.localizedDescription)
+        }
+    }
+
+    func unpack() throws -> Files {
+        let (version, directory) = try extract()
+        do {
             var libraries: [String: String] = [:]
             for abi in (try? FileManager.default.contentsOfDirectory(atPath: directory + "/lib")) ?? [] {
                 let path = "\(directory)/lib/\(abi)/libdeckhand_agent.so"
