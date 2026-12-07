@@ -72,13 +72,16 @@ public struct DeviceScreen: Sendable {
     private let locateBaguette: @Sendable () -> String?
     private let temporaryDirectory: String
     public let geometry: ScreenGeometry
+    /// A reader that stays connected to an Android device while it is wanted: reads that take milliseconds, not two seconds.
+    private let reader: AndroidHierarchy?
 
     public init(runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 geometry: ScreenGeometry = ScreenGeometry(), temporaryDirectory: String = NSTemporaryDirectory(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
-                locateSDK: @escaping @Sendable () -> AndroidSDK?) {
+                reader: AndroidHierarchy? = nil, locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.streamer = streamer
+        self.reader = reader
         self.geometry = geometry
         self.temporaryDirectory = temporaryDirectory
         self.locateBaguette = locateBaguette
@@ -172,6 +175,10 @@ public struct DeviceScreen: Sendable {
         }
         guard let serial = device.serial else {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+        }
+        // a reader that is connected answers at once; one that does not leaves it to `uiautomator dump`
+        if let reader, reader.isRunning(device), let xml = try? await reader.dump(device), let tree = UIAutomatorParser.parse(xml) {
+            return tree
         }
         var lastFailure = "the screen could not be read"
         for attempt in 0..<3 {

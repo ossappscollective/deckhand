@@ -20,6 +20,11 @@ struct DeckhandApp: App {
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
     @State private var flows = FlowRecordingViewModel()
+    /// The reader of Android screens that a recording keeps connected.
+    private let hierarchy = AndroidHierarchy(
+        archive: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
+                                  locateSDK: { Preferences.locateSDK() }),
+        locateSDK: { Preferences.locateSDK() })
     @State private var inspector = InspectorService(
         dylib: InspectorDylib(bundled: { Bundle.main.path(forResource: "DeckhandInspector", ofType: "zip") }),
         android: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
@@ -82,6 +87,6 @@ struct DeckhandApp: App {
     private func startMCP() {
         AppDelegate.network = networkModel
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
-                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, locateSDK: { Preferences.locateSDK() }))
+                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, hierarchy: hierarchy, locateSDK: { Preferences.locateSDK() }))
     }
 }

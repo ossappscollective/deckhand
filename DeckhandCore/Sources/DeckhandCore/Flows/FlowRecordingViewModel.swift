@@ -25,6 +25,10 @@ public final class FlowRecordingViewModel {
     private var input: DeviceInput?
     private var launch: (@Sendable (String, Device) async throws -> Void)?
     private var foreground: (@Sendable (Device) async -> String?)?
+    private var reader: AndroidHierarchy?
+    /// Whether the screen of an Android device is read through the connected reader (milliseconds) and not `uiautomator dump`.
+    private var isFast = false
+    private var polling: Task<Void, Never>?
     private var refreshing: Task<Void, Never>?
     private var isReading = false
     private var readsAgain = false
@@ -33,8 +37,10 @@ public final class FlowRecordingViewModel {
     public init() {}
 
     /// What recording and playing need: set once by whoever builds the app's services.
-    public func attach(screen: DeviceScreen, input: DeviceInput, launch: @escaping @Sendable (String, Device) async throws -> Void,
+    public func attach(screen: DeviceScreen, input: DeviceInput, reader: AndroidHierarchy? = nil,
+                       launch: @escaping @Sendable (String, Device) async throws -> Void,
                        foreground: @escaping @Sendable (Device) async -> String?) {
+        self.reader = reader
         self.screen = screen
         self.input = input
         self.launch = launch
@@ -62,6 +68,7 @@ public final class FlowRecordingViewModel {
         // an Android read waits for the screen to be still by itself; Baguette's takes it as it is
         recorder.settleAfterStep = device.platform == .android ? 0.3 : 0.8
         recorder.settleAfterSwipe = device.platform == .android ? 0.8 : 1.6
+        isFast = false
         steps = []
         self.device = device
         platform = device.platform.rawValue
@@ -75,6 +82,29 @@ public final class FlowRecordingViewModel {
                 self.app = front
             }
         }
+        Task { [weak self] in await self?.beginReading(device) }
+    }
+
+    /// Android is read through a reader that stays connected, when one can be started: the screen then costs milliseconds and is
+    /// read four times a second, so a tap finds a read of the screen it was on whatever the pace. Without it, a read costs two
+    /// seconds, and a tap that comes sooner than that after the one before has none.
+    private func beginReading(_ device: Device) async {
+        if device.platform == .android, let reader {
+            do {
+                try await reader.start(device)
+                guard isRecording, self.device?.id == device.id else {
+                    reader.stop(device)
+                    return
+                }
+                isFast = true
+                recorder.settleAfterStep = 0.6
+                recorder.settleAfterSwipe = 1.2
+            } catch {
+                guard isRecording else { return }
+                show("Reading the screen the slow way (\(error)): a tap that follows another within two seconds stays a point.", error: false)
+            }
+        }
+        guard isRecording, self.device?.id == device.id else { return }
         refreshScreen()
     }
 
@@ -82,8 +112,12 @@ public final class FlowRecordingViewModel {
         isRecording = false
         refreshing?.cancel()
         refreshing = nil
+        polling?.cancel()
+        polling = nil
         isReading = false
         readsAgain = false
+        if isFast, let device { reader?.stop(device) }
+        isFast = false
     }
 
     public func clear() {
@@ -148,6 +182,10 @@ public final class FlowRecordingViewModel {
     /// Android, and taps come faster: a read in the middle is let finish, not thrown away, and one more follows when it has.
     private func refreshScreen() {
         guard screen != nil, device != nil else { return }
+        if isFast {
+            startPolling()
+            return
+        }
         guard !isReading else {
             readsAgain = true
             return
@@ -171,6 +209,22 @@ public final class FlowRecordingViewModel {
             if self.readsAgain, self.isRecording {
                 self.readsAgain = false
                 self.refreshScreen()
+            }
+        }
+    }
+
+    /// With the reader connected the screen is read all the time, each read with the moment it was made: a tap is told what it was
+    /// on by the last read that was made after the step before it and before it.
+    private func startPolling() {
+        guard polling == nil else { return }
+        polling = Task { [weak self] in
+            while let self, !Task.isCancelled, self.isRecording, let screen = self.screen, let device = self.device {
+                let began = Date()
+                if let tree = try? await screen.tree(device), !Task.isCancelled {
+                    self.recorder.setScreen(tree, startedAt: began)
+                    self.steps = self.recorder.steps
+                }
+                try? await Task.sleep(for: .milliseconds(250))
             }
         }
     }
@@ -226,6 +280,8 @@ public final class FlowRecordingViewModel {
         let player = FlowPlayer(input: input, screen: screen, launch: launch)
         let opening = opening(for: steps, from: first)
         playTask = Task { [weak self] in
+            // elements are looked for on the screen: with the reader that takes no time
+            let started = await self?.startReaderForPlaying(device) ?? false
             do {
                 if let opening { try await launch(opening, device); try await Task.sleep(for: .seconds(1)) }
                 try await player.play(steps, on: device, from: first) { index in
@@ -237,9 +293,16 @@ public final class FlowRecordingViewModel {
             } catch {
                 self?.show(String(describing: error), error: true)
             }
+            if started { self?.reader?.stop(device) }
             self?.isPlaying = false
             self?.playing = nil
         }
+    }
+
+    /// Whether the reader was started for a playing: one that is running already is the recording's, and is left to it.
+    private func startReaderForPlaying(_ device: Device) async -> Bool {
+        guard device.platform == .android, let reader, !reader.isRunning(device) else { return false }
+        return (try? await reader.start(device)) != nil
     }
 
     public func stopPlaying() { playTask?.cancel() }
@@ -256,7 +319,12 @@ public final class FlowRecordingViewModel {
         let steps = steps
         let player = FlowPlayer(input: input, screen: screen, launch: launch)
         isPlaying = true
-        defer { isPlaying = false; playing = nil }
+        let started = await startReaderForPlaying(device)
+        defer {
+            if started { reader?.stop(device) }
+            isPlaying = false
+            playing = nil
+        }
         if let opening = opening(for: steps, from: 0) {
             try await launch(opening, device)
             try await Task.sleep(for: .seconds(1))

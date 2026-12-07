@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the view inspector that Deckhand loads into debuggable Android apps, zipped where Deckhand bundles it
 # (Deckhand/DeckhandAndroidInspector.zip): a dex (the inspector, in Java) and an agent library for each ABI (the few lines of
-# C++ that `cmd activity attach-agent` loads, which load the dex). Needs the Android SDK (ANDROID_HOME) with an NDK and
+# C++ that `cmd activity attach-agent` loads, which load the dex). The zip also has the dex of the screen reader that Deckhand
+# runs on a device while it records a flow (java/com/deckhand/hierarchy). Needs the Android SDK (ANDROID_HOME) with an NDK and
 # build-tools; no Gradle. Nothing is installed in an app: Deckhand attaches it to a running one.
 set -eu
 cd "$(dirname "$0")"
@@ -25,6 +26,12 @@ javac --release 8 -Xlint:-options -cp "$jar" -d build/classes java/com/deckhand/
 "$tools/d8" --lib "$jar" --min-api 26 --output build/dex build/classes/com/deckhand/inspector/*.class
 cp build/dex/classes.dex build/stage/inspector.dex
 
+# the screen reader: its own dex, because it is not loaded into an app but run by `app_process` as the shell
+mkdir -p build/hierarchy-classes build/hierarchy-dex
+javac --release 8 -Xlint:-options -cp "$jar" -d build/hierarchy-classes java/com/deckhand/hierarchy/*.java
+"$tools/d8" --lib "$jar" --min-api 26 --output build/hierarchy-dex build/hierarchy-classes/com/deckhand/hierarchy/*.class
+cp build/hierarchy-dex/classes.dex build/stage/hierarchy.dex
+
 for target in arm64-v8a:aarch64-linux-android29 x86_64:x86_64-linux-android29 armeabi-v7a:armv7a-linux-androideabi29 x86:i686-linux-android29; do
     abi=${target%%:*}
     triple=${target##*:}
@@ -35,5 +42,5 @@ for target in arm64-v8a:aarch64-linux-android29 x86_64:x86_64-linux-android29 ar
 done
 
 rm -f ../Deckhand/DeckhandAndroidInspector.zip
-(cd build/stage && zip -q -r -X ../../../Deckhand/DeckhandAndroidInspector.zip inspector.dex lib)
+(cd build/stage && zip -q -r -X ../../../Deckhand/DeckhandAndroidInspector.zip inspector.dex hierarchy.dex lib)
 echo "Deckhand/DeckhandAndroidInspector.zip: $(wc -c < ../Deckhand/DeckhandAndroidInspector.zip) bytes"
