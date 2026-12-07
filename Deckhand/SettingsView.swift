@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.hostGraphicsKey) private var hostGraphics = true
     @AppStorage(Preferences.extraArgumentsKey) private var extraArguments = ""
     @AppStorage(Preferences.captureDirectoryKey) private var captureDirectory = ""
+    @AppStorage(Preferences.recordingFormatKey) private var recordingFormat = RecordingFormat.mp4VeryFast.rawValue
     @AppStorage(Preferences.terminalAppKey) private var terminalId = "terminal"
     @AppStorage(Preferences.terminalCustomAppKey) private var terminalCustomName = ""
     @AppStorage(Preferences.menuBarIndicatorKey) private var menuBarIndicator = MenuBarIndicator.iconAndCount
@@ -78,6 +79,14 @@ struct SettingsView: View {
                         FilePicker.chooseDirectory { captureDirectory = $0 }
                     }
                 }
+                Picker("Android video", selection: $recordingFormat) {
+                    ForEach(RecordingFormat.allCases) { format in Text(format.title).tag(format.rawValue) }
+                }
+                Text(VideoConverter.locate() == nil
+                     ? "An emulator records WebM files that are about twenty times bigger than MP4. Install ffmpeg to get MP4: brew install ffmpeg."
+                     : "An emulator records WebM files that are about twenty times bigger than MP4: Deckhand converts one when you stop (about two seconds for a minute) and removes the WebM.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             }
             tab("Android", "smartphone") {

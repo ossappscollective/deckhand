@@ -38,7 +38,8 @@ private struct Harness {
         }
         let sdk: @Sendable () -> AndroidSDK? = { AndroidSDK(root: "/sdk") }
         let devices = DeviceListViewModel(runner: runner, locateSDK: sdk)
-        let tools = DeviceToolsViewModel(runner: runner, locateSDK: sdk)
+        let tools = DeviceToolsViewModel(runner: runner, finalizeDelay: .milliseconds(1), captureDirectory: { "/nonexistent-deckhand" },
+                                        locateFFmpeg: { "/opt/homebrew/bin/ffmpeg" }, locateSDK: sdk)
         let network = NetworkViewModel(runner: runner, locateSDK: sdk)
         let camera = VirtualCameraViewModel()
         let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
@@ -653,4 +654,18 @@ func flowTools() async throws {
     let loaded = try await harness.call("flow_import", ["json": .string(json.text)])
     #expect(loaded.text.hasPrefix("Loaded 4 steps."))
     #expect(try await harness.call("flow_import", ["json": "{}"]).isError)
+}
+
+@Test("an Android recording is saved as an MP4, and stop_recording gives that file, with what the conversion saved")
+@MainActor
+func recordingToolsGiveTheMP4() async throws {
+    let harness = await Harness()
+    let started = try await harness.call("start_recording", ["device": "emulator-5554"])
+    #expect(!started.isError, "\(started.text)")
+    let stopped = try await harness.call("stop_recording", ["device": "emulator-5554"])
+    #expect(!stopped.isError, "\(stopped.text)")
+    #expect(stopped.text.hasPrefix("Saved /nonexistent-deckhand/Pixel_8-"))
+    #expect(stopped.text.hasSuffix(".mp4"))
+    #expect(harness.runner.commands.contains { $0.hasPrefix("/opt/homebrew/bin/ffmpeg ") && $0.contains("-preset veryfast") })
+    #expect(try await harness.call("stop_recording", ["device": "emulator-5554"]).isError)
 }

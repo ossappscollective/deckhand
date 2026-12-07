@@ -97,6 +97,7 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- An Android emulator's recording is saved as an **MP4** and not a WebM: the emulator records WebM at about 12 Mbit/s (80 MB for a minute of a phone screen), and when you stop, Deckhand converts it with ffmpeg (very fast, `libx264`; 3.5 MB and under two seconds for that minute) and removes the WebM. Settings › Screenshots & recordings › Android video chooses very fast, fast, ultra fast or the WebM as it is; without ffmpeg (`brew install ffmpeg`) the WebM is kept and the message says how to get the MP4. `stop_recording` gives the path of the MP4
 - Android installs allow a version downgrade (`adb install -d`), so an older build from the APK Library replaces a newer one where Android permits it
 
 - An iOS simulator's picture is taken from the simulator's own framebuffer (the surface Simulator and Device Hub draw from) and shown as it is, with no H.264 encoder, decoder or pipe in between, so it follows the simulator frame for frame. It needs the Xcode's private SimulatorKit, and falls back to Baguette's stream, then to screenshots, when that is not available

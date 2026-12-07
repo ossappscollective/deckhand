@@ -47,6 +47,8 @@ Shell and Logs open in the terminal chosen in Settings → Terminal: Terminal, i
 
 Install accepts a local file or an `http(s)` URL; archives (`.tar.gz`, `.zip`) are unpacked and the `.app` inside is installed. Screenshots and recordings go to the folder set in Settings (default: Desktop).
 
+**Android recordings are MP4.** An emulator records WebM, which is large (about 12 Mbit/s: 80 MB for a minute of a phone screen). When you stop, Deckhand turns it into an MP4 with ffmpeg and removes the WebM: with the default **very fast** preset that minute is 3.5 MB and takes under two seconds. Settings › Screenshots & recordings › **Android video** picks the preset (fast is a little slower and no smaller, ultra fast is nearly instant and about four times bigger) or **WebM** to keep the file as the emulator wrote it. ffmpeg is an optional tool (`brew install ffmpeg`); without it the WebM is kept and the message says how to get the MP4. iOS simulators and iPhones already record H.264 `.mov` files, which are left as they are.
+
 ### Deckhand window
 
 The window icon in the panel header (or **Open in the Deckhand window** on a device page) opens the hub. Select a device in the sidebar; the middle column shows its live screen and the right column holds the same tools as the panel. The **Mirror** toolbar button hides the middle column; the **Tools** button hides the right one. The two columns share the window: resizing it scales both, and the edge between them can be dragged. Showing or hiding a panel (the sidebar, the mirror, the tools column or the log panel) resizes the window to the width where the picture keeps its size, with the height and the top-left corner staying. With the sidebar and the tools column both hidden and a portrait picture, dragging a corner keeps the picture's shape; dragging an edge, a landscape picture or a window with panels resizes freely. The picture keeps its shape, with bars where the column is not the same shape. The button strip under the picture keeps navigation, power, rotate and screenshot; the engine, the device's own window and recording are in its **…** menu.
@@ -301,7 +303,7 @@ It follows the system's own menus: a round badge per device, filled green while 
 
 ## Missing optional tools
 
-scrcpy, Baguette and bundletool are open source programs that Deckhand uses when they are installed. When you ask for something that needs one that is missing, a **How to install** (or **Install …**) button opens a popover with what the tool gives you, a link to its project and the `brew install` command to copy. Android still mirrors without scrcpy, through adb, and a simulator is view-only without Baguette.
+scrcpy, Baguette, bundletool and ffmpeg are open source programs that Deckhand uses when they are installed. When you ask for something that needs one that is missing, a **How to install** (or **Install …**) button opens a popover with what the tool gives you, a link to its project and the `brew install` command to copy. Android still mirrors without scrcpy, through adb, and a simulator is view-only without Baguette.
 
 ## FAQ
 

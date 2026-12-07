@@ -8,6 +8,7 @@ struct DeckhandApp: App {
     @State private var toolsModel = DeviceToolsViewModel(
         captureDirectory: { Preferences.captureDirectory },
         terminalApp: { Preferences.terminalApp },
+        recordingFormat: { Preferences.recordingFormat },
         locateSDK: { Preferences.locateSDK() })
     @State private var managementModel = DeviceManagementViewModel { Preferences.locateSDK() }
     @State private var cameraModel = VirtualCameraViewModel()
