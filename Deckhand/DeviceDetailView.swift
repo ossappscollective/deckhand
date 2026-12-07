@@ -325,7 +325,7 @@ private struct InstallAppView: View {
     @Environment(ApkLibraryViewModel.self) private var library
     @State private var source = ""
 
-    /// The builds kept in the APK Library; a simulator or an iPhone in a group skips them like any other .apk.
+    /// The builds kept in the APK Library, for a group; one device has the whole list under the file picker. A simulator or an iPhone in a group skips them like any other .apk.
     private var libraryMenu: some View {
         Menu {
             ForEach(library.entries) { entry in
@@ -366,9 +366,14 @@ private struct InstallAppView: View {
                         Task { await tools.perform(.install(path), on: targets.devices) }
                     }
                 }
-                if targets.includes(.android), !library.entries.isEmpty {
+                if targets.isGroup, targets.includes(.android), !library.entries.isEmpty {
                     libraryMenu
                 }
+            }
+            if !targets.isGroup, targets.primary.platform == .android {
+                Divider()
+                Text("APK Library").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                ApkLibrarySection(device: targets.primary, usable: targets.primary.state == .running)
             }
             HStack {
                 TextField("or paste a URL", text: $source)

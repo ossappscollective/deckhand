@@ -233,6 +233,8 @@ private struct ApkLibraryRow: View {
     @State private var removing = false
 
     private var status: ApkInstallStatus { library.status(of: entry) }
+    /// The same build is on the device: it is opened or removed, and a different one is updated or downgraded.
+    private var isInstalled: Bool { status == .installed }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -242,14 +244,22 @@ private struct ApkLibraryRow: View {
                 statusLabel
             }
             Spacer(minLength: 4)
-            Button(action: install) { Text(buttonTitle) }
-                .controlSize(.small)
-                .disabled(!usable)
+            if isInstalled, let package = entry.packageName {
+                Button("Open") { Task { await tools.perform(.launch(app: package), on: device) } }
+                    .controlSize(.small)
+                    .disabled(!usable)
+                Button { Task { await tools.perform(.uninstall(app: package), on: device) } } label: { Image(systemName: "trash") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Uninstall from the device")
+                    .disabled(!usable)
+            } else {
+                Button(action: install) { Text(buttonTitle) }
+                    .controlSize(.small)
+                    .disabled(!usable)
+            }
             Menu {
-                if let package = entry.packageName, status != .notInstalled, status != .unknown {
-                    Button("Open") { Task { await tools.perform(.launch(app: package), on: device) } }.disabled(!usable)
-                    Button("Uninstall", role: .destructive) { Task { await tools.perform(.uninstall(app: package), on: device) } }
-                        .disabled(!usable)
+                if isInstalled {
+                    Button("Reinstall", action: install).disabled(!usable)
                     Divider()
                 }
                 Button("Show in Finder") {
