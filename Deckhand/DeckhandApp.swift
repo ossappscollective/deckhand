@@ -22,6 +22,7 @@ struct DeckhandApp: App {
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
     @State private var flows = FlowRecordingViewModel()
+    @State private var design = DesignToolsViewModel()
     /// The reader of Android screens that a recording keeps connected.
     private let hierarchy = AndroidHierarchy(
         archive: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
@@ -72,6 +73,7 @@ struct DeckhandApp: App {
                 .environment(networkModel)
                 .environment(inspector)
                 .environment(flows)
+                .environment(design)
                 .environment(mcpController)
         }
         .defaultSize(width: 1180, height: 720)

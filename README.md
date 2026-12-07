@@ -48,6 +48,7 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 - **Views.** The view tree of the app in front, with classes, ids, bounds and what is hidden, outlined on the mirror as you pick. In an iOS simulator app, or a debuggable Android app you attach to, it lists every view's properties and changes them live: hide a view, recolour it, edit its text.
 - **App data.** The files, preferences and SQLite databases of an app in an iOS simulator or a debuggable Android app: browse them, edit a preference in place, run a query.
 - **Flows.** Record what you do in the mirror, or what an AI assistant does, play it again, and export it as a Maestro test that runs on iOS and Android.
+- **Design tools.** A mock-up of the design over the live screen (with a difference mode), a grid at the scale of the device, a ruler, the margins and gaps between elements, and a colour picker with WCAG contrast, in pixels and in points or dp.
 - **Test conditions.** Send a push, grant or revoke a permission, start an app in another language, answer Face ID, set the battery level, receive a text or a call: the things that are awkward to set up by hand on a simulator or an emulator.
 - **Logs.** `logcat` and `log stream` with search, levels, per-app filters and columns you can arrange.
 - **Start headless.** Boot an emulator without its own window, or a simulator without opening the Simulator app, so the mirror is the only screen.

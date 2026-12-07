@@ -628,6 +628,10 @@ final class MirrorController {
 
     var onInput: ((Input) -> Void)?
 
+    /// A picture the design tools lay over the mirror in its own layers, and blend with it.
+    var difference: MirrorDifference?
+    var differencePath: String?
+
     /// Points are normalised to the picture: (0, 0) top left, (1, 1) bottom right.
     func pointer(_ phase: PointerPhase, at point: CGPoint) {
         onInput?(.pointer(phase, point))

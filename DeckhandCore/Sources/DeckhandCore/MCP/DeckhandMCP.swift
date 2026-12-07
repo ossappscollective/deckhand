@@ -69,6 +69,7 @@ public struct DeckhandMCP: Sendable {
         all += appDataTools()
         all += serviceTools()
         all += flowTools()
+        all += designTools()
         all += environmentTools()
         all += logTools()
         all += networkTools()

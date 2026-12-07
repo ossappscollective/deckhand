@@ -54,6 +54,8 @@ public struct ScreenTree: Equatable, Sendable {
     public var markers: [ScreenElement] = []
     /// How the screen is turned, in quarter turns (0 upright), where the device says.
     public var rotation = 0
+    /// Pixels in a point, where the device says (an iOS simulator does): 1 when it does not.
+    public var scale = 1.0
 }
 
 /// Remembers how big each device's screen was last seen, so a touch can be given in pixels without looking again.
@@ -103,15 +105,80 @@ public struct DeviceScreen: Sendable {
     // MARK: Picture
 
     public func screenshot(_ device: Device) async throws -> ScreenshotImage {
-        let raw: Data
-        switch (device.platform, device.isPhysical) {
-        case (.android, _): raw = try await androidScreenshot(device)
-        case (.ios, false): raw = try await SimulatorTools(runner: runner).captureFrame(device)
-        case (.ios, true): raw = try await physicalIOSScreenshot(device)
-        }
-        let image = try Self.compress(raw)
+        let image = try Self.compress(try await rawScreenshot(device))
         geometry.remember(image.size, of: device)
         return image
+    }
+
+    private func rawScreenshot(_ device: Device) async throws -> Data {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _): try await androidScreenshot(device)
+        case (.ios, false): try await SimulatorTools(runner: runner).captureFrame(device)
+        case (.ios, true): try await physicalIOSScreenshot(device)
+        }
+    }
+
+    /// The screen as the device made the picture, with none of the loss of the JPEG a model is sent: what a colour is read off.
+    public func pixels(_ device: Device) async throws -> PixelImage {
+        let raw = try await rawScreenshot(device)
+        guard let image = PixelImage(data: raw) else {
+            throw ShellError(command: "screenshot", exitCode: 1, stderr: "The picture of the screen could not be read")
+        }
+        geometry.remember(ScreenSize(width: image.width, height: image.height), of: device)
+        return image
+    }
+
+    /// The bars, cutouts and keyboard that the system keeps on the screen, as the device is turned now: read from an Android device
+    /// (`dumpsys window`), and from the known sizes of the iPhone model for an iOS simulator, which does not say. Nil for a device
+    /// that tells nothing and is not known.
+    public func insets(_ device: Device, landscape: Bool) async throws -> DeviceInsets? {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            guard let sdk = locateSDK() else {
+                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            }
+            guard let serial = device.serial else {
+                throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+            }
+            let dump = try await runner.run(sdk.adbPath, ["-s", serial, "shell",
+                                                         "dumpsys window displays | grep -E 'InsetsSource id|mDisplayCutout='"])
+            // the frames are of the screen as it is turned; `wm size` is upright
+            let upright = try await metrics(device).size
+            let turned = (upright.width > upright.height) == landscape ? upright : ScreenSize(width: upright.height, height: upright.width)
+            return AndroidInsets.parse(dump, width: turned.width, height: turned.height)
+        case (.ios, false):
+            let metrics = try await metrics(device)
+            return IOSInsets.insets(pointWidth: Double(metrics.size.width) / metrics.scale, pointHeight: Double(metrics.size.height) / metrics.scale,
+                                    scale: metrics.scale, landscape: landscape)
+        case (.ios, true):
+            return nil
+        }
+    }
+
+    /// The size of the screen in pixels and what a point or a dp is: `wm size` and `wm density` of an Android device, what the
+    /// accessibility tree of an iOS simulator says. A device that does not say has a scale of 1, and its sizes are in pixels.
+    public func metrics(_ device: Device) async throws -> DisplayMetrics {
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            guard let sdk = locateSDK() else {
+                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            }
+            guard let serial = device.serial else {
+                throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
+            }
+            async let size = runner.run(sdk.adbPath, ["-s", serial, "shell", "wm", "size"])
+            async let density = runner.run(sdk.adbPath, ["-s", serial, "shell", "wm", "density"])
+            let (sizeText, densityText) = (try await size, try await density)
+            let pixels: ScreenSize
+            if let reported = Self.parseWMSize(sizeText) { pixels = reported } else { pixels = try await self.size(of: device) }
+            let dpi = DisplayMetrics.parseDensity(densityText)
+            return DisplayMetrics(size: pixels, scale: dpi.map { Double($0) / 160 } ?? 1, unit: "dp")
+        case (.ios, false):
+            let tree = try await simulatorTree(device)
+            return DisplayMetrics(size: tree.size, scale: tree.scale, unit: "pt")
+        case (.ios, true):
+            return DisplayMetrics(size: try await size(of: device), scale: 1, unit: "px")
+        }
     }
 
     private func androidScreenshot(_ device: Device) async throws -> Data {
@@ -343,7 +410,7 @@ enum BaguetteTreeParser {
             for child in node["children"]?.array ?? [] { walk(child) }
         }
         for child in root["children"]?.array ?? [] { walk(child) }
-        return ScreenTree(size: size, app: root["label"]?.string.flatMap { $0.isEmpty ? nil : $0 }, elements: elements)
+        return ScreenTree(size: size, app: root["label"]?.string.flatMap { $0.isEmpty ? nil : $0 }, elements: elements, scale: scale)
     }
 
     private static func element(of node: JSONValue, scale: Double) -> ScreenElement? {
