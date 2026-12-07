@@ -24,6 +24,8 @@ private final class FakeApp: @unchecked Sendable {
             }
         }
         guard status == 0 else { throw InspectorError.bind("fake app could not connect") }
+        var patience = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
         channel = SocketChannel(descriptor: descriptor)
         reader = ByteReader(channel)
         try send(["t": "hello", "version": 1, "pid": 4242, "bundle": "com.example.docs", "name": .string(name),
@@ -36,10 +38,18 @@ private final class FakeApp: @unchecked Sendable {
         try channel.write(data)
     }
 
-    /// The next request the server sent.
-    func nextRequest() throws -> JSONValue {
-        let line = try #require(try reader.readLine())
-        return try JSONDecoder().decode(JSONValue.self, from: line)
+    /// The next request the server sent. The read waits on a thread of its own, not on one of the pool the tests run on:
+    /// a test that blocks there while the task that would send the request waits for a free thread is a deadlock on a runner
+    /// with few cores. A request that never comes is an error after ten seconds.
+    func nextRequest() async throws -> JSONValue {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(with: Result {
+                    guard let line = try self.reader.readLine() else { throw InspectorError.disconnected }
+                    return try JSONDecoder().decode(JSONValue.self, from: line)
+                })
+            }
+        }
     }
 
     func close() { channel.close() }
@@ -88,7 +98,7 @@ struct InspectorServerTests {
         defer { app.close() }
         await waitFor { !server.apps(udid: "SIM-1").isEmpty }
         let answer = Task { try await server.request(udid: "SIM-1", op: "set", ["ref": "0xabc", "key": "hidden", "value": true]) }
-        let received = try app.nextRequest()
+        let received = try await app.nextRequest()
         #expect(received["t"] == "req")
         #expect(received["op"] == "set")
         #expect(received["ref"] == "0xabc")
@@ -107,7 +117,7 @@ struct InspectorServerTests {
         defer { app.close() }
         await waitFor { !server.apps(udid: "SIM-1").isEmpty }
         let answer = Task { try await server.request(udid: "SIM-1", op: "props", ["ref": "0x1"]) }
-        let received = try app.nextRequest()
+        let received = try await app.nextRequest()
         try app.send(["t": "res", "id": received["id"] ?? .null, "ok": false, "error": "That view is gone"])
         await #expect(throws: InspectorError.app("That view is gone")) { try await answer.value }
     }
@@ -124,8 +134,8 @@ struct InspectorServerTests {
             try await server.request(udid: "SIM-1", op: "tree", timeout: .milliseconds(80))
         }
         let pending = Task { try await server.request(udid: "SIM-1", op: "tree") }
-        _ = try app.nextRequest()
-        _ = try app.nextRequest()
+        _ = try await app.nextRequest()
+        _ = try await app.nextRequest()
         app.close()
         await #expect(throws: InspectorError.disconnected) { try await pending.value }
         await waitFor { server.apps(udid: "SIM-1").isEmpty }
@@ -145,7 +155,7 @@ struct InspectorServerTests {
         try background.send(["t": "active", "active": true])
         await waitFor { server.apps(udid: "SIM-1").first?.isActive == true }
         let answer = Task { try await server.request(udid: "SIM-1", op: "tree") }
-        let received = try background.nextRequest()
+        let received = try await background.nextRequest()
         try background.send(["t": "res", "id": received["id"] ?? .null, "ok": true, "windows": []])
         _ = try await answer.value
         // and goes to the back again
@@ -165,7 +175,7 @@ struct InspectorServerTests {
         await waitFor { server.apps(udid: "SIM-1").count == 2 }
         let done = Task { try await server.requestAll(udid: "SIM-1", op: "reset") }
         for app in [first, second] {
-            let received = try app.nextRequest()
+            let received = try await app.nextRequest()
             #expect(received["op"] == "reset")
             try app.send(["t": "res", "id": received["id"] ?? .null, "ok": true])
         }
@@ -209,7 +219,7 @@ struct InspectorPerDeviceTests {
         #expect(server.apps(udid: "Pixel_9").map(\.name) == ["Maps"])
         // the request goes to the device's own app
         let answer = Task { try await server.request(udid: "Pixel_9", op: "tree") }
-        let received = try b.nextRequest()
+        let received = try await b.nextRequest()
         try b.send(["t": "res", "id": received["id"] ?? .null, "ok": true, "windows": []])
         _ = try await answer.value
     }

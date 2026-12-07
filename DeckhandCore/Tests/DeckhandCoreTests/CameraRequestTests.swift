@@ -64,17 +64,17 @@ struct CameraRequestTests {
     @Test("an app that opens the camera screen again after the quiet period is reported again")
     func reportedAgainAfterTheQuietPeriod() async {
         let clock = Clock()
-        let streamer = ScriptedStreamer()
+        let line = Data((logLine(pid: 7) + "\n").utf8)
+        // the clock moves just before the watcher is handed a line, which it asks for once it is done with the one before
+        let streamer = SteppedStreamer(steps: [(0, line),     // first opening
+                                               (1, line),     // more lines of the same opening
+                                               (10, line)],   // the next opening
+                                       clock: clock)
         let received = Received()
         let watcher = CameraRequestWatcher(udid: "UDID", streamer: streamer, quietPeriod: 3, now: { clock.now },
                                            bundleIdentifier: { _ in nil })
         watcher.start { received.add($0.pid) }
-        let line = Data((logLine(pid: 7) + "\n").utf8)
-        streamer.send(line)                       // first opening
-        clock.advance(1); streamer.send(line)     // more lines of the same opening
-        clock.advance(10); streamer.send(line)    // the next opening
-        for _ in 0..<100 where received.pids.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
-        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<500 where received.pids.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
         watcher.stop()
         #expect(received.pids == [7, 7])
     }
@@ -162,5 +162,26 @@ private final class ScriptedStreamer: ByteStreaming, @unchecked Sendable {
         for _ in 0..<200 where lock.withLock({ continuation }) == nil { Thread.sleep(forTimeInterval: 0.005) }
         lock.withLock { continuation }?.yield(data)
         Thread.sleep(forTimeInterval: 0.03)
+    }
+}
+
+/// A stream that hands out its chunks one at a time, moving the clock before each. Nothing is timed by sleeping, so a slow
+/// machine cannot make the watcher see two chunks at the same time.
+private final class SteppedStreamer: ByteStreaming, @unchecked Sendable {
+    private let lock = NSLock()
+    private var steps: [(advance: TimeInterval, data: Data)]
+    private let clock: Clock
+
+    init(steps: [(TimeInterval, Data)], clock: Clock) {
+        self.steps = steps.map { (advance: $0.0, data: $0.1) }
+        self.clock = clock
+    }
+
+    func stream(_ executable: String, _ arguments: [String]) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream(unfolding: { [self] in
+            guard let step = lock.withLock({ steps.isEmpty ? nil : steps.removeFirst() }) else { return nil }
+            clock.advance(step.advance)
+            return step.data
+        })
     }
 }
