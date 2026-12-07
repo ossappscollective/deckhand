@@ -1,0 +1,227 @@
+import Foundation
+import Testing
+@testable import DeckhandCore
+
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_000_000)
+    var now: Date { lock.withLock { date } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
+}
+
+private func recorder(_ clock: Clock, screen: ScreenTree? = nil) -> FlowRecorder {
+    var recorder = FlowRecorder(now: { clock.now })
+    recorder.screen = screen
+    return recorder
+}
+
+private let login = ScreenTree(size: ScreenSize(width: 1000, height: 2000), app: "com.example", elements: [
+    ScreenElement(role: "Button", label: "Sign in", identifier: "com.example:id/login", x: 100, y: 800, width: 800, height: 160,
+                  interactive: true),
+    ScreenElement(role: "Text", label: "Sign in", x: 100, y: 200, width: 800, height: 100),
+    ScreenElement(role: "Button", label: "Forgot", x: 100, y: 1000, width: 400, height: 100, interactive: true),
+    ScreenElement(role: "Button", label: "Menu", x: 0, y: 0, width: 100, height: 100, interactive: true),
+    ScreenElement(role: "Button", label: "Menu", x: 900, y: 0, width: 100, height: 100, interactive: true),
+    ScreenElement(role: "Image", x: 100, y: 1200, width: 100, height: 100)
+])
+
+@Suite("Flow recording")
+struct FlowRecorderTests {
+    @Test("a finger that goes down and up in the same place is a tap, and one that stays is a press and hold")
+    func taps() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.pointer(.down, x: 0.5, y: 0.5)
+        clock.advance(0.1)
+        recorder.pointer(.up, x: 0.505, y: 0.5)
+        recorder.pointer(.down, x: 0.2, y: 0.3)
+        clock.advance(1)
+        recorder.pointer(.up, x: 0.2, y: 0.3)
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.5)), .longPress(FlowTarget(x: 0.2, y: 0.3))])
+    }
+
+    @Test("a finger that moves is a swipe, with the time it took")
+    func swipes() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.pointer(.down, x: 0.5, y: 0.8)
+        recorder.pointer(.move, x: 0.5, y: 0.5)
+        clock.advance(0.35)
+        recorder.pointer(.up, x: 0.5, y: 0.2)
+        #expect(recorder.steps == [.swipe(fromX: 0.5, fromY: 0.8, toX: 0.5, toY: 0.2, durationMs: 350)])
+    }
+
+    @Test("letters typed one after the other are one text, and a deleted one was never typed")
+    func typing() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        for letter in ["h", "e", "l", "p"] {
+            recorder.type(letter)
+            clock.advance(0.2)
+        }
+        recorder.key(.backspace)
+        recorder.type("l")
+        recorder.type("o")
+        #expect(recorder.steps == [.type("hello")])
+        // and a key that is not a deletion is a step
+        recorder.key(.enter)
+        #expect(recorder.steps == [.type("hello"), .key(.enter)])
+    }
+
+    @Test("typing that stops for a while goes on as a new text")
+    func typingGap() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.type("a")
+        clock.advance(FlowRecorder.typingGap + 1)
+        recorder.type("b")
+        #expect(recorder.steps == [.type("a"), .wait(ms: 4000), .type("b")])
+    }
+
+    @Test("a pause longer than a moment is a wait, in half seconds and never more than ten")
+    func waits() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.tap(x: 0.1, y: 0.1)
+        clock.advance(0.9)
+        recorder.tap(x: 0.2, y: 0.2)
+        clock.advance(2.2)
+        recorder.tap(x: 0.3, y: 0.3)
+        clock.advance(60)
+        recorder.key(.home)
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.1, y: 0.1)), .tap(FlowTarget(x: 0.2, y: 0.2)), .wait(ms: 2000),
+                                   .tap(FlowTarget(x: 0.3, y: 0.3)), .wait(ms: 10_000), .key(.home)])
+    }
+
+    @Test("pauses are left out when they are an AI's thinking and not a screen's")
+    func pausesOff() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.notesPauses = false
+        recorder.tap(x: 0.1, y: 0.1)
+        clock.advance(8)
+        recorder.tap(x: 0.2, y: 0.2)
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.1, y: 0.1)), .tap(FlowTarget(x: 0.2, y: 0.2))])
+    }
+
+    @Test("a tap says the element that was under it, by its id, and by its text when only that element has it")
+    func elements() {
+        let clock = Clock()
+        var recorder = recorder(clock, screen: login)
+        // the button: (500, 880). The title says “Sign in” too, so the text alone would not say which
+        recorder.tap(x: 0.5, y: 0.44)
+        recorder.tap(x: 0.3, y: 0.54)   // Forgot: (300, 1080), the one with that text
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login")),
+                                   .tap(FlowTarget(x: 0.3, y: 0.54, text: "Forgot"))])
+    }
+
+    @Test("a text two elements share does not say which one, so then the point is what is kept")
+    func ambiguous() {
+        let clock = Clock()
+        var recorder = recorder(clock, screen: login)
+        recorder.tap(x: 0.05, y: 0.025)   // the first Menu
+        recorder.tap(x: 0.15, y: 0.6)     // the image with no name
+        recorder.tap(x: 0.8, y: 0.9)      // nothing
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.05, y: 0.025)), .tap(FlowTarget(x: 0.15, y: 0.6)),
+                                   .tap(FlowTarget(x: 0.8, y: 0.9))])
+    }
+
+    @Test("a tap of an AI, already whole, is recorded as one")
+    func whole() {
+        let clock = Clock()
+        var recorder = recorder(clock, screen: login)
+        recorder.tap(x: 0.3, y: 0.525, hold: 0.8)   // Forgot, held
+        #expect(recorder.steps == [.longPress(FlowTarget(x: 0.3, y: 0.525, text: "Forgot"))])
+    }
+
+    @Test("a mistake can be taken back, and a new start is empty")
+    func removing() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.launch(app: "com.example")
+        recorder.key(.home)
+        recorder.removeLast()
+        #expect(recorder.steps == [.launch(app: "com.example")])
+        recorder.reset()
+        #expect(recorder.steps.isEmpty)
+    }
+}
+
+@Suite("Flow files")
+struct FlowFileTests {
+    private let flow = Flow(name: "Sign in", platform: "android", app: "com.example", steps: [
+        .launch(app: "com.example"),
+        .tap(FlowTarget(x: 0.5, y: 0.44, text: "Sign in", id: "com.example:id/login")),
+        .tap(FlowTarget(x: 0.3, y: 0.525, text: "It's 3.50 (net)")),
+        .tap(FlowTarget(x: 0.25, y: 0.6)),
+        .longPress(FlowTarget(x: 0.5, y: 0.5, text: "Row")),
+        .type("a@b.c"),
+        .key(.enter),
+        .key(.appSwitcher),
+        .wait(ms: 2500),
+        .swipe(fromX: 0.5, fromY: 0.8, toX: 0.5, toY: 0.2, durationMs: 400)
+    ])
+
+    @Test("a flow is a file a person can read, and comes back as it was")
+    func roundTrip() throws {
+        let data = try flow.json()
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains(#""do" : "tap""#))
+        #expect(text.contains(#""do" : "long_press""#))
+        #expect(text.contains(#""text" : "Sign in""#))
+        #expect(try Flow.from(json: data) == flow)
+    }
+
+    @Test("a step that is not known, or a key that is not, is said")
+    func bad() {
+        #expect(throws: DecodingError.self) { try Flow.from(json: Data(#"{"name":"x","steps":[{"do":"fly"}]}"#.utf8)) }
+        #expect(throws: DecodingError.self) { try Flow.from(json: Data(#"{"name":"x","steps":[{"do":"key","key":"oops"}]}"#.utf8)) }
+        #expect(throws: DecodingError.self) { try Flow.from(json: Data("not json".utf8)) }
+    }
+
+    @Test("the Maestro file starts the app and taps what was there, by id first, and escapes what Maestro reads as a pattern")
+    func maestro() {
+        #expect(MaestroExport.yaml(flow) == """
+            # Sign in
+            appId: 'com.example'
+            ---
+            - launchApp:
+                appId: 'com.example'
+            - tapOn:
+                id: 'login'
+            - tapOn: 'It''s 3\\.50 \\(net\\)'
+            - tapOn:
+                point: '25%, 60%'
+            - longPressOn: 'Row'
+            - inputText: 'a@b.c'
+            - pressKey: Enter
+            # app_switcher has no Maestro command
+            - waitForAnimationToEnd:
+                timeout: 2500
+            - swipe:
+                start: 50%, 80%
+                end: 50%, 20%
+                duration: 400
+
+            """)
+    }
+
+    @Test("a flow of an app that is not launched by a step starts it first, and one with no app asks for its id")
+    func maestroHeader() {
+        let tapped = Flow(name: "", app: "com.example", steps: [.key(.home)])
+        #expect(MaestroExport.yaml(tapped) == "appId: 'com.example'\n---\n- launchApp\n- pressKey: Home\n")
+        let anonymous = Flow(name: "", steps: [.key(.back)])
+        #expect(MaestroExport.yaml(anonymous) == "appId: 'com.example.app'  # the id of the app\n---\n- pressKey: Back\n")
+    }
+
+    @Test("the keys of the platforms are the device keys")
+    func keys() {
+        #expect(DeviceKey(androidCode: 4) == .back)
+        #expect(DeviceKey(androidCode: 66) == .enter)
+        #expect(DeviceKey(androidCode: 9999) == nil)
+        #expect(DeviceKey(simulatorCode: "ArrowDown") == .down)
+        #expect(DeviceKey(simulatorCode: "F5") == nil)
+        #expect(DeviceKey(button: .appSwitcher) == .appSwitcher)
+        #expect(DeviceKey(button: .action) == nil)
+    }
+}

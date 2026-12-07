@@ -5,6 +5,39 @@ public enum DeviceKey: String, CaseIterable, Sendable {
     case home, back, appSwitcher = "app_switcher", lock, volumeUp = "volume_up", volumeDown = "volume_down"
     case enter, backspace, tab, escape, up, down, left, right
 
+    /// The key an Android key code is, when it is one of these.
+    public init?(androidCode: Int) {
+        guard let key = Self.allCases.first(where: { $0.androidCode == androidCode }) else { return nil }
+        self = key
+    }
+
+    /// The key a simulator's key code (`Enter`, `ArrowUp`) is, when it is one of these.
+    public init?(simulatorCode: String) {
+        switch simulatorCode {
+        case "Enter": self = .enter
+        case "Backspace": self = .backspace
+        case "Tab": self = .tab
+        case "Escape": self = .escape
+        case "ArrowUp": self = .up
+        case "ArrowDown": self = .down
+        case "ArrowLeft": self = .left
+        case "ArrowRight": self = .right
+        default: return nil
+        }
+    }
+
+    /// The key a button of a simulator's chrome is.
+    public init?(button: SimulatorInputSession.Button) {
+        switch button {
+        case .home: self = .home
+        case .lock: self = .lock
+        case .appSwitcher: self = .appSwitcher
+        case .volumeUp: self = .volumeUp
+        case .volumeDown: self = .volumeDown
+        case .action: return nil
+        }
+    }
+
     var androidCode: Int {
         switch self {
         case .home: 3
@@ -25,6 +58,14 @@ public enum DeviceKey: String, CaseIterable, Sendable {
     }
 }
 
+/// What went through `DeviceInput`, for whoever records it.
+public enum DeviceInputEvent: Sendable {
+    case tap(x: Int, y: Int, hold: Duration)
+    case swipe(from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration)
+    case type(String)
+    case key(DeviceKey)
+}
+
 /// Touch, keys and text for a running device, with no mirror open: `adb shell input` for Android, and Baguette's input
 /// process for a simulator (one for each, kept while the simulator runs, because starting one costs about a second).
 /// Coordinates are screen pixels, the space of `DeviceScreen`'s pictures.
@@ -35,6 +76,16 @@ public final class DeviceInput: @unchecked Sendable {
     private let screen: DeviceScreen
     private let lock = NSLock()
     private var sessions: [String: SimulatorInputSession] = [:]
+    private var observer: (@Sendable (Device, DeviceInputEvent) -> Void)?
+
+    /// Told of every tap, swipe, text and key that went through and worked: what a recording of an AI's session is made of.
+    public func observe(_ handler: (@Sendable (Device, DeviceInputEvent) -> Void)?) {
+        lock.withLock { observer = handler }
+    }
+
+    private func noted(_ device: Device, _ event: DeviceInputEvent) {
+        lock.withLock { observer }?(device, event)
+    }
 
     public init(runner: any ShellRunner = ProcessShellRunner(), screen: DeviceScreen,
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
@@ -62,6 +113,7 @@ public final class DeviceInput: @unchecked Sendable {
             try await settle(session)
         case (.ios, true): throw Self.noInput
         }
+        noted(device, .tap(x: x, y: y, hold: hold))
     }
 
     public func swipe(_ device: Device, from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration) async throws {
@@ -84,6 +136,7 @@ public final class DeviceInput: @unchecked Sendable {
             try await settle(session)
         case (.ios, true): throw Self.noInput
         }
+        noted(device, .swipe(from: from, to: to, duration: duration))
     }
 
     public func type(_ device: Device, text: String) async throws {
@@ -100,6 +153,7 @@ public final class DeviceInput: @unchecked Sendable {
             try await settle(session)
         case (.ios, true): throw Self.noInput
         }
+        noted(device, .type(text))
     }
 
     public func press(_ device: Device, key: DeviceKey) async throws {
@@ -130,6 +184,7 @@ public final class DeviceInput: @unchecked Sendable {
             try await settle(session)
         case (.ios, true): throw Self.noInput
         }
+        noted(device, .key(key))
     }
 
     /// Ends the input process of a device, or of all of them (when Deckhand quits).

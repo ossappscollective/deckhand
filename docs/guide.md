@@ -196,6 +196,19 @@ The **Data** toolbar button (⌥⌘6, or the Data tab of the bottom panel) looks
 
 MCP gets the same through `app_files`, `app_file_read`, `app_file_save` (to a path on this Mac), `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database` and `execute_app_database`. The tools that change something (`app_file_upload`, `app_file_delete`, `set_app_preference`, `delete_app_preference`, `execute_app_database`) are marked destructive.
 
+### Flows
+
+The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a device and turns it into a test. Press **Record**, then use the device in the mirror, or let an AI assistant drive it through the MCP tools: both end up in the same list. Press **Stop** when done.
+
+- **What a step is:** a tap, a press and hold (the finger stays more than half a second), a swipe, a text (letters typed one after the other are one text, and a letter you delete is never in it), a key (Home, Back, Enter…), a wait, or the launch of an app. A pause of a second and a half or more between two of *your* steps is written as a wait, in half seconds up to ten: the next screen may have needed that long. An AI's pauses are its thinking and are left out.
+- **Elements, not points.** Just after each step Deckhand reads the screen (the same accessibility tree as `ui_tree`), so a tap says what was under the finger: its id when it has one, its text when no other element has the same. A flow of elements keeps working on another screen size or after the layout changes; a step with only a point says so in the list (a **point** badge). Right-click a tap to choose the text or the id, or to go back to the point.
+- **Edit:** drag a step to move it, select and press Delete (or right-click → Delete), **Insert a Wait Before**, **Wait Longer** and **Wait Less**, **Edit Text…** for a typed text.
+- **Play:** **Play** does the steps again on the selected device, or from the selected step; right-click → **Play from Here**. The app of the flow is started first. An element is looked for by its id or text where it is *now*, for about two seconds, and the recorded point is the fallback. It stops at the first step that fails and says which.
+- **Export:** a **Maestro** flow (https://maestro.mobile.dev), copied or saved as a `.yaml` file, runs on iOS and Android with `maestro test flow.yaml`. A tap becomes `tapOn` by id (the part after `/` of an Android resource id) or by text, with the characters Maestro reads as a pattern escaped, or by `point` in percent; swipes, text and keys become `swipe`, `inputText` and `pressKey`, and a wait becomes `waitForAnimationToEnd`. A key Maestro has no command for (App Switcher, Escape, the arrows) is left as a comment. **Save Deckhand Flow…** keeps the steps as JSON, which **Open Deckhand Flow…** takes back.
+- An iOS flow and an Android one are not the same (an app's texts and ids differ), so play a flow on the platform it was recorded on. A real iPhone cannot be touched from the Mac, so there is no recording on one.
+
+MCP: `flow_record_start` (the app is the one in front unless `app` is given), `flow_record_stop`, `flow_steps`, `flow_export` (`maestro` or `json`; with `path` it is also written to a new file), `flow_import` and `flow_replay`. An assistant can do a task, then call `flow_export` for a test of what it did.
+
 ### AI assistants (MCP)
 
 Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
@@ -218,6 +231,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
 | Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `adb_shell` |
 | Services | `current_app`, `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
+| Flows | `flow_record_start`, `flow_record_stop`, `flow_steps`, `flow_export`, `flow_import`, `flow_replay` |
 | App data | `app_files`, `app_file_read`, `app_file_save`, `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database`, `execute_app_database` |
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |

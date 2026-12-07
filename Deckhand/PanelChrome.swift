@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Which panel the bottom of the right column shows.
 enum PanelKind: String {
-    case logs, network, views, data, ai
+    case logs, network, views, data, flow, ai
 }
 
 enum PanelMode: String {
@@ -21,6 +21,7 @@ struct PanelKindPicker: View {
             Text("Network").tag(PanelKind.network)
             Text("Views").tag(PanelKind.views)
             Text("Data").tag(PanelKind.data)
+            Text("Flow").tag(PanelKind.flow)
             Text("AI").tag(PanelKind.ai)
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()

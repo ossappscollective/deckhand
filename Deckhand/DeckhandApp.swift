@@ -19,6 +19,7 @@ struct DeckhandApp: App {
         locateSDK: { Preferences.locateSDK() })
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
+    @State private var flows = FlowRecordingViewModel()
     @State private var inspector = InspectorService(
         dylib: InspectorDylib(bundled: { Bundle.main.path(forResource: "DeckhandInspector", ofType: "zip") }),
         android: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
@@ -63,6 +64,7 @@ struct DeckhandApp: App {
                 .environment(installCenter)
                 .environment(networkModel)
                 .environment(inspector)
+                .environment(flows)
                 .environment(mcpController)
         }
         .defaultSize(width: 1180, height: 720)
@@ -80,6 +82,6 @@ struct DeckhandApp: App {
     private func startMCP() {
         AppDelegate.network = networkModel
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
-                                         apkLibrary: apkLibrary, inspector: inspector, locateSDK: { Preferences.locateSDK() }))
+                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, locateSDK: { Preferences.locateSDK() }))
     }
 }
