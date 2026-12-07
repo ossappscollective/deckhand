@@ -63,6 +63,7 @@ struct DeckhandApp: App {
                 .environment(installCenter)
                 .environment(networkModel)
                 .environment(inspector)
+                .environment(mcpController)
         }
         .defaultSize(width: 1180, height: 720)
         .defaultLaunchBehavior(.suppressed)

@@ -9,11 +9,13 @@ public final class MCPServer: Sendable {
     public let instructions: String?
     private let tools: [String: MCPTool]
     private let toolOrder: [String]
+    private let gate: (any MCPGate)?
 
-    public init(name: String, version: String, instructions: String? = nil, tools: [MCPTool]) {
+    public init(name: String, version: String, instructions: String? = nil, tools: [MCPTool], gate: (any MCPGate)? = nil) {
         self.name = name
         self.version = version
         self.instructions = instructions
+        self.gate = gate
         self.tools = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
         toolOrder = tools.map(\.name)
     }
@@ -88,15 +90,30 @@ public final class MCPServer: Sendable {
         guard params["arguments"] == nil || params["arguments"] == .null || params["arguments"]?.object != nil else {
             throw RPCError(code: -32602, message: "arguments must be an object")
         }
-        do {
-            return try await tool.handler(MCPArguments(params["arguments"]?.object ?? [:])).json
-        } catch let failure as MCPToolError {
-            return MCPToolResult.failure(failure.message).json
-        } catch is CancellationError {
-            return MCPToolResult.failure("Cancelled").json
-        } catch {
-            return MCPToolResult.failure(ErrorMessage.friendly(error)).json
+        let arguments = MCPArguments(params["arguments"]?.object ?? [:])
+        // the person using Deckhand may have paused the AI, or kept it to reading: that is said to the model like any failure
+        var ticket = 0
+        if let gate {
+            switch await gate.begin(tool, arguments) {
+            case .refuse(let reason, let token):
+                let refusal = MCPToolResult.failure(reason)
+                await gate.finished(token, refusal)
+                return refusal.json
+            case .run(let token): ticket = token
+            }
         }
+        let result: MCPToolResult
+        do {
+            result = try await tool.handler(arguments)
+        } catch let failure as MCPToolError {
+            result = .failure(failure.message)
+        } catch is CancellationError {
+            result = .failure("Cancelled")
+        } catch {
+            result = .failure(ErrorMessage.friendly(error))
+        }
+        await gate?.finished(ticket, result)
+        return result.json
     }
 
     static func result(id: JSONValue, _ result: JSONValue) -> JSONValue {

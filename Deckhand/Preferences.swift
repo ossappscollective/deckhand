@@ -19,10 +19,12 @@ nonisolated enum Preferences {
     static let mcpEnabledKey = "mcpEnabled"
     static let mcpPortKey = "mcpPort"
     static let mcpTokenKey = "mcpToken"
+    static let mcpReadOnlyKey = "mcpReadOnly"
+    static let mcpAllowDestructiveKey = "mcpAllowDestructive"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000,
-                                                    mcpPortKey: 8765])
+                                                    mcpPortKey: 8765, mcpAllowDestructiveKey: true])
     }
 
     static var showPhysicalDevices: Bool { UserDefaults.standard.bool(forKey: showPhysicalDevicesKey) }
