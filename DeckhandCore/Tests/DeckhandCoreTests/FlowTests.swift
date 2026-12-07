@@ -110,8 +110,11 @@ struct FlowRecorderTests {
         var recorder = recorder(clock, screen: login)
         // the button: (500, 880). The title says “Sign in” too, so the text alone would not say which
         recorder.tap(x: 0.5, y: 0.44)
+        // the next is on a screen read after the first, which is the same here
+        clock.advance(2)
+        recorder.setScreen(login)
         recorder.tap(x: 0.3, y: 0.54)   // Forgot: (300, 1080), the one with that text
-        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login")),
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login")), .wait(ms: 2000),
                                    .tap(FlowTarget(x: 0.3, y: 0.54, text: "Forgot"))])
     }
 
@@ -170,15 +173,51 @@ struct FlowRecorderTests {
     func buttonWithText() {
         let clock = Clock()
         let screen = ScreenTree(size: ScreenSize(width: 1000, height: 2000), app: nil, elements: [
+            ScreenElement(role: "ScrollView", x: 0, y: 0, width: 1000, height: 2000, interactive: true),
             ScreenElement(role: "ViewGroup", x: 100, y: 800, width: 800, height: 160, interactive: true),
             ScreenElement(role: "TextView", label: "Continue", x: 400, y: 850, width: 200, height: 60),
-            ScreenElement(role: "ScrollView", x: 0, y: 0, width: 1000, height: 2000, interactive: true),
             ScreenElement(role: "TextView", label: "Far", x: 20, y: 1900, width: 100, height: 50)
         ])
         var recorder = recorder(clock, screen: screen)
         recorder.tap(x: 0.15, y: 0.41)    // the button's padding: (150, 820)
         recorder.tap(x: 0.5, y: 0.9)      // the page: nothing in it is a button
         #expect(recorder.steps == [.tap(FlowTarget(x: 0.15, y: 0.41, text: "Continue")), .tap(FlowTarget(x: 0.5, y: 0.9))])
+    }
+
+    @Test("what is behind a button is not the button: a list under a sheet gives the sheet's button no name of its own")
+    func coveredList() {
+        let clock = Clock()
+        let screen = ScreenTree(size: ScreenSize(width: 1000, height: 2000), app: nil, elements: [
+            ScreenElement(role: "RecyclerView", x: 0, y: 0, width: 1000, height: 2000, interactive: true),
+            ScreenElement(role: "ViewGroup", identifier: "row", x: 0, y: 1000, width: 1000, height: 200, interactive: true),
+            ScreenElement(role: "TextView", label: "John", identifier: "atext", x: 50, y: 1050, width: 300, height: 100),
+            ScreenElement(role: "ViewGroup", x: 800, y: 1020, width: 150, height: 150, interactive: true)   // a button on top, no words
+        ])
+        var recorder = recorder(clock, screen: screen)
+        recorder.tap(x: 0.875, y: 0.545)   // the button on top, (875, 1090)
+        clock.advance(1)
+        recorder.setScreen(screen)
+        recorder.tap(x: 0.2, y: 0.545)     // the row's text, (200, 1090): the row takes the tap
+        #expect(recorder.steps == [.tap(FlowTarget(x: 0.875, y: 0.545)),
+                                   .tap(FlowTarget(x: 0.2, y: 0.545, text: "John", id: "row"))])
+    }
+
+    @Test("a read made while a swipe's list is still moving is not of the screen the next tap is on")
+    func fling() {
+        let clock = Clock()
+        var recorder = recorder(clock)
+        recorder.swipe(fromX: 0.5, fromY: 0.8, toX: 0.5, toY: 0.2, duration: 0.3)
+        let swiped = clock.now
+        #expect(recorder.readyAt == swiped.addingTimeInterval(FlowRecorder.flingSettle))
+        clock.advance(3)
+        recorder.tap(x: 0.5, y: 0.44)
+        // read 0.2 s after the swipe: the list was still moving
+        recorder.setScreen(login, startedAt: swiped.addingTimeInterval(0.2))
+        #expect(recorder.steps.last == .tap(FlowTarget(x: 0.5, y: 0.44)))
+        // read after the screen settled
+        var settled = recorder
+        settled.setScreen(login, startedAt: swiped.addingTimeInterval(FlowRecorder.flingSettle))
+        #expect(settled.steps.last == .tap(FlowTarget(x: 0.5, y: 0.44, id: "com.example:id/login")))
     }
 
     @Test("a mistake can be taken back, and a new start is empty")

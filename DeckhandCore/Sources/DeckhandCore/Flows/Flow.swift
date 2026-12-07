@@ -154,48 +154,48 @@ extension FlowStep: Codable {
 
 extension ScreenTree {
     /// The element at a point, as a target: what a person tapped, in words, when the words are the one thing that says so.
-    /// A label that two elements share does not say which one, so then the point it is.
+    ///
+    /// What takes the tap is the one that does something and is on top (the last of those under the finger: a parent comes before
+    /// the views inside it, and a sheet after the list it covers). It is named by what it says itself, or by the text inside it, and
+    /// never by something behind it: a button with nothing on it that lies over a list is not the list's row. A name that two
+    /// elements share does not say which one, so then the point it is.
     public func target(atX x: Int, y: Int) -> FlowTarget {
         let fraction = FlowTarget(x: size.width > 0 ? Double(x) / Double(size.width) : 0,
                                   y: size.height > 0 ? Double(y) / Double(size.height) : 0)
         let under = elements.filter { $0.width > 0 && $0.height > 0
             && x >= $0.x && x < $0.x + $0.width && y >= $0.y && y < $0.y + $0.height }
-        // what a finger lands on is the smallest thing that is there and does something, or says something
-        func name(_ element: ScreenElement) -> String? {
-            [element.label, element.value].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let page = size.width * size.height
+        func isPage(_ element: ScreenElement) -> Bool { element.width * element.height * 2 >= page }
+
+        var id: String?
+        var text: String?
+        if let pressed = under.last(where: { $0.interactive && !isPage($0) }) {
+            id = pressed.identifier
+            text = Self.name(of: pressed) ?? nearestText(inside: pressed, to: (x, y))
+        } else if let words = under.last(where: { Self.name(of: $0) != nil && !isPage($0) }) {
+            // nothing here does anything: a text on the screen, which a test may ask for
+            text = Self.name(of: words)
+            id = words.identifier
         }
-        func area(_ element: ScreenElement) -> Int { element.width * element.height }
-        let named = under.filter { name($0) != nil || $0.identifier?.isEmpty == false }
-        let element = named.filter(\.interactive).min(by: { area($0) < area($1) })
-            ?? named.min(by: { area($0) < area($1) })
-            ?? nearestInside(under, name: name)
-        guard let element else { return fraction }
         var target = fraction
-        if let identifier = element.identifier, !identifier.isEmpty,
-           elements.filter({ $0.identifier == identifier }).count == 1 {
-            target.id = identifier
-        }
-        if let text = name(element), elements.filter({ name($0) == text }).count == 1 {
-            target.text = text
-        }
+        if let id, !id.isEmpty, elements.filter({ $0.identifier == id }).count == 1 { target.id = id }
+        if let text, elements.filter({ Self.name(of: $0) == text }).count == 1 { target.text = text }
         return target
     }
 
-    /// A button with nothing on it that says what it is, and a text inside it that does: a tap on the button is a tap on that text.
-    /// Only for a thing that does something and is not the screen, or the page of a list.
-    private func nearestInside(_ under: [ScreenElement], name: (ScreenElement) -> String?) -> ScreenElement? {
-        let screenArea = size.width * size.height
-        guard let button = under.filter({ $0.interactive && $0.width * $0.height * 2 < screenArea })
-            .min(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
-        let inside = elements.filter { candidate in
-            candidate != button && name(candidate) != nil
+    private static func name(of element: ScreenElement) -> String? {
+        [element.label, element.value].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    /// The text inside a button that has none of its own, the nearest to the finger.
+    private func nearestText(inside button: ScreenElement, to point: (x: Int, y: Int)) -> String? {
+        elements.filter { candidate in
+            candidate != button && Self.name(of: candidate) != nil
                 && candidate.x >= button.x && candidate.y >= button.y
                 && candidate.x + candidate.width <= button.x + button.width
                 && candidate.y + candidate.height <= button.y + button.height
         }
-        func distance(_ element: ScreenElement) -> Int {
-            abs(element.centerX - button.centerX) + abs(element.centerY - button.centerY)
-        }
-        return inside.min(by: { distance($0) < distance($1) })
+        .min { abs($0.centerX - point.x) + abs($0.centerY - point.y) < abs($1.centerX - point.x) + abs($1.centerY - point.y) }
+        .flatMap { Self.name(of: $0) }
     }
 }

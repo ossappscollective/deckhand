@@ -72,7 +72,7 @@ public final class FlowRecordingViewModel {
                 self.app = front
             }
         }
-        refreshScreen(after: .zero)
+        refreshScreen()
     }
 
     public func stop() {
@@ -138,12 +138,12 @@ public final class FlowRecordingViewModel {
         let grew = recorder.steps.count > steps.count
         steps = recorder.steps
         // the screen after a step is the one the next is on; letters added to a text are not a new screen
-        if grew { refreshScreen(after: .milliseconds(900)) }
+        if grew { refreshScreen() }
     }
 
     /// Looks at the screen a moment after each step, so that the next tap says what it was on. A read takes a second or two on
     /// Android, and taps come faster: a read in the middle is let finish, not thrown away, and one more follows when it has.
-    private func refreshScreen(after delay: Duration) {
+    private func refreshScreen() {
         guard screen != nil, device != nil else { return }
         guard !isReading else {
             readsAgain = true
@@ -151,7 +151,11 @@ public final class FlowRecordingViewModel {
         }
         isReading = true
         refreshing = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            // not before the last step has settled: what is read then is the screen the next step is on
+            // (a step that comes while it waits moves the time, so it is looked at again)
+            while let ready = self?.recorder.readyAt, ready.timeIntervalSinceNow > 0, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(ready.timeIntervalSinceNow))
+            }
             guard let self, !Task.isCancelled, let screen = self.screen, let device = self.device else { return }
             let began = Date()
             let tree = try? await screen.tree(device)
@@ -163,7 +167,7 @@ public final class FlowRecordingViewModel {
             }
             if self.readsAgain, self.isRecording {
                 self.readsAgain = false
-                self.refreshScreen(after: .milliseconds(900))
+                self.refreshScreen()
             }
         }
     }

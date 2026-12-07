@@ -12,6 +12,9 @@ public struct FlowRecorder {
     /// How long a finger stays for a press and hold, and how far it may move and still be a tap (a fraction of the screen).
     public static let longPress: TimeInterval = 0.6
     public static let slop = 0.025
+    /// How long a screen takes to settle after a step, and after a swipe (a list flings on).
+    public static let settle: TimeInterval = 0.8
+    public static let flingSettle: TimeInterval = 1.6
     /// Typing that goes on after this many seconds is a new text.
     public static let typingGap: TimeInterval = 3
 
@@ -29,11 +32,16 @@ public struct FlowRecorder {
     private var finger: (x: Double, y: Double, at: Date)?
     private var lastEnd: Date?
     private var typedAt: Date?
+    /// How long a screen takes to settle after the last step: a swipe's list is still moving for a moment.
+    private var settle: TimeInterval = 0
 
     public init(now: @escaping () -> Date = Date.init) {
         self.now = now
         startedAt = now()
     }
+
+    /// The earliest a read of the screen shows the one the next step will be on: after the last step has settled.
+    public var readyAt: Date { (lastEnd ?? startedAt).addingTimeInterval(settle) }
 
     /// Gives a read of the screen, and when it began (now, when it is not said). Taps that were waiting for one take what it says.
     public mutating func setScreen(_ tree: ScreenTree?, startedAt began: Date? = nil) {
@@ -103,6 +111,7 @@ public struct FlowRecorder {
         }
         typedAt = time
         lastEnd = time
+        settle = Self.settle
     }
 
     public mutating func key(_ key: DeviceKey) {
@@ -113,6 +122,7 @@ public struct FlowRecorder {
             if shorter.isEmpty { steps.removeLast() } else { steps[steps.count - 1] = .type(shorter) }
             self.typedAt = time
             lastEnd = time
+            settle = Self.settle
             return
         }
         add(.key(key), began: time)
@@ -135,6 +145,7 @@ public struct FlowRecorder {
         lastEnd = nil
         typedAt = nil
         pending = []
+        settle = 0
         startedAt = now()
     }
 
@@ -155,7 +166,7 @@ public struct FlowRecorder {
     }
 
     private mutating func add(_ step: FlowStep, began: Date, at point: (x: Double, y: Double)? = nil) {
-        let previousEnd = lastEnd ?? startedAt
+        let previousEnd = readyAt
         var step = step
         var waiting = false
         if let point {
@@ -183,5 +194,6 @@ public struct FlowRecorder {
         typedAt = nil
         if case .type = step { typedAt = began }
         lastEnd = now()
+        if case .swipe = step { settle = Self.flingSettle } else { settle = Self.settle }
     }
 }
