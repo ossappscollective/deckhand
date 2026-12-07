@@ -21,16 +21,28 @@ struct ToolsLayoutTests {
 
     @Test("the height of the tiles is their rows, the gaps between them, and with captions the name of each group")
     func heights() {
+        let tile: Double = ToolsLayout.tileHeight
+        let gap: Double = ToolsLayout.spacing
+        let caption: Double = ToolsLayout.captionHeight
         // one group of four in a row: a tile
-        #expect(ToolsLayout.gridHeight(groupSizes: [4], columns: 4, captions: false) == 54)
+        let oneRow = ToolsLayout.gridHeight(groupSizes: [4], columns: 4, captions: false)
+        #expect(oneRow == tile)
         // the same with its caption and the gap under it
-        #expect(ToolsLayout.gridHeight(groupSizes: [4], columns: 4, captions: true) == 54 + 16 + 6)
+        let withCaption = ToolsLayout.gridHeight(groupSizes: [4], columns: 4, captions: true)
+        let expectedWithCaption: Double = tile + caption + gap
+        #expect(withCaption == expectedWithCaption)
         // five tiles are two rows
-        #expect(ToolsLayout.gridHeight(groupSizes: [5], columns: 4, captions: false) == 54 * 2 + 6)
-        // the emulator without captions: rows 1 + 2 + 1 + 1 = 5, with 4 gaps of 6 between rows and groups, and 2 rows' own gap
-        #expect(ToolsLayout.gridHeight(groupSizes: emulator, columns: 4, captions: false) == 5 * 54 + 1 * 6 + 3 * 6)
+        let twoRows = ToolsLayout.gridHeight(groupSizes: [5], columns: 4, captions: false)
+        let expectedTwoRows: Double = tile * 2 + gap
+        #expect(twoRows == expectedTwoRows)
+        // the emulator without captions: five rows of tiles, one gap between the two rows of a group, three between the groups
+        let all = ToolsLayout.gridHeight(groupSizes: emulator, columns: 4, captions: false)
+        let expectedAll: Double = tile * 5 + gap * 4
+        #expect(all == expectedAll)
         // groups with nothing in them are not there
-        #expect(ToolsLayout.gridHeight(groupSizes: [4, 0, 3], columns: 4, captions: false) == ToolsLayout.gridHeight(groupSizes: [4, 3], columns: 4, captions: false))
+        let withEmpty = ToolsLayout.gridHeight(groupSizes: [4, 0, 3], columns: 4, captions: false)
+        let without = ToolsLayout.gridHeight(groupSizes: [4, 3], columns: 4, captions: false)
+        #expect(withEmpty == without)
         #expect(ToolsLayout.gridHeight(groupSizes: [], columns: 4, captions: true) == 0)
     }
 
@@ -56,7 +68,9 @@ struct ToolsLayoutTests {
         let wide = ToolsLayout.gridHeight(groupSizes: [4, 6, 3, 2], columns: ToolsLayout.columns(forWidth: 640), captions: true)
         #expect(wide < narrow)
         // a height the narrow column cannot have the grid in is one the wide one can
-        let between = (narrow + wide) / 2 + ToolsLayout.minimumPanelHeight + ToolsLayout.spacing
+        let middle: Double = (narrow + wide) / 2
+        let panel: Double = ToolsLayout.minimumPanelHeight + ToolsLayout.spacing
+        let between: Double = middle + panel
         #expect(ToolsLayout.mode(availableHeight: between, width: 320, groupSizes: [4, 6, 3, 2]) != .grid)
         #expect(ToolsLayout.mode(availableHeight: between, width: 640, groupSizes: [4, 6, 3, 2]) == .grid)
     }
