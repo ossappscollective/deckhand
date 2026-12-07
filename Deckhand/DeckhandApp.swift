@@ -53,6 +53,7 @@ struct DeckhandApp: App {
                 .environment(apkLibrary)
                 .environment(hubRouter)
                 .environment(networkModel)
+                .environment(design)
                 .frame(width: 340, height: 560)
         } label: {
             MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, onLaunch: startMCP)

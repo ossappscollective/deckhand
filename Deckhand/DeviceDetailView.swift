@@ -44,7 +44,9 @@ struct DeviceDetailView: View {
     }
 }
 
-/// The management sections for one device, shared by the popover page and the window inspector.
+/// The tools of one device, shared by the popover page and the window inspector: a grid of tiles, one for each tool, with the tool
+/// that is chosen under it. When the column is too short for the grid and a panel the grid gives way (to tiles without the names of
+/// the groups, to one row of icons, to a menu) and the panel keeps what is left.
 struct DeviceManageContent: View {
     let device: Device
     /// When the window applies the tools to several devices at once, those devices (running ones, the focused first);
@@ -53,11 +55,12 @@ struct DeviceManageContent: View {
     let onGone: () -> Void
 
     @Environment(DeviceToolsViewModel.self) private var tools
-    @State private var expanded: Set<Section> = []
-
-    enum Section: Hashable {
-        case apps, library, install, url, location, display, network, capture, design, camera, notifications, permissions, hardware, tools, device
-    }
+    @Environment(NetworkViewModel.self) private var network
+    @Environment(DesignToolsViewModel.self) private var design
+    /// The tool that was chosen last, whatever the device: the next one that has it shows it.
+    @AppStorage("toolsSelected") private var selectedRaw = ""
+    /// A second tool kept open under the first (⌥-click).
+    @State private var pinned: ToolSection?
 
     private var targets: ToolTargets { ToolTargets(devices: group.flatMap { $0.isEmpty ? nil : $0 } ?? [device]) }
 
@@ -65,113 +68,139 @@ struct DeviceManageContent: View {
 
     private var isWorking: Bool { targets.devices.contains { tools.isWorking(on: $0) } }
 
+    /// The tools this device (or this group of devices) has, in the order of the grid.
+    private var available: [ToolSection] {
+        var result: [ToolSection] = []
+        if !targets.isGroup, targets.offers(.launch(app: "")) { result.append(.apps) }
+        if targets.offers(.install("")) { result.append(.install) }
+        if targets.offers(.openURL("")) { result.append(.url) }
+        if !targets.isGroup, device.platform == .android { result.append(.library) }
+        if targets.offers(.location(latitude: 0, longitude: 0)) { result.append(.location) }
+        if targets.offers(.appearance(dark: true)) { result.append(.display) }
+        result.append(.network)
+        if !targets.isGroup, !device.isPhysical || device.platform == .android { result += [.notifications, .permissions] }
+        if !targets.isGroup, device.platform == .ios && !device.isPhysical { result.append(.camera) }
+        if !targets.isGroup, !device.isPhysical { result.append(.hardware) }
+        if targets.offers(.screenshot) { result.append(.capture) }
+        if !targets.isGroup, targets.offers(.screenshot) { result.append(.design) }
+        if !targets.isGroup, targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) { result.append(.tools) }
+        if !targets.isGroup, !device.isPhysical { result.append(.device) }
+        return result
+    }
+
+    private var groups: [(group: ToolSection.Group, sections: [ToolSection])] {
+        let sections = available
+        return ToolSection.Group.allCases.map { group in (group, sections.filter { $0.group == group }) }
+    }
+
+    private var selected: ToolSection? {
+        if let chosen = ToolSection(rawValue: selectedRaw), available.contains(chosen) { return chosen }
+        return available.first
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    if device.state == .unavailable {
-                        Hint(device.statusNote ?? "This device is not available.")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 6)
-                    } else if !usable {
-                        Hint("Start the device to use these tools.")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 6)
-                    }
-                    if !targets.isGroup, device.platform == .android {
-                        CardSection(title: "APK Library", systemImage: "shippingbox", isExpanded: binding(.library)) {
-                            ApkLibrarySection(device: device, usable: usable)
-                        }
-                    }
-                    runningSections
-                    if targets.isGroup {
-                        Hint("Apps, APK Library, Camera, Tools and the device's own settings are for one device: switch to Focused for those.")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 6)
-                    } else if !device.isPhysical {
-                        CardSection(title: "Device", systemImage: "iphone", isExpanded: binding(.device)) {
-                            ManageDeviceView(device: device, onGone: onGone)
-                        }
-                    }
-                }
-                .padding(10)
-            }
+            GeometryReader { proxy in column(proxy.size) }
             if let message = targets.isGroup ? tools.message : tools.message(for: device) { messageBar(message) }
         }
         .onAppear { tools.reset() }
         .onChange(of: device.id) { _, _ in
             tools.reset()
-            expanded = []
+            pinned = nil
         }
     }
 
-    @ViewBuilder
-    private var runningSections: some View {
-        Group {
-            if !targets.isGroup, targets.offers(.launch(app: "")) {
-                CardSection(title: "Apps", systemImage: "square.grid.2x2", isExpanded: binding(.apps)) {
-                    AppsListView(device: device)
-                }
+    private func column(_ size: CGSize) -> some View {
+        let padding: CGFloat = 10
+        let inner = CGSize(width: size.width - padding * 2, height: size.height - padding * 2)
+        let hasHint = device.state == .unavailable || !usable
+        let mode = ToolsLayout.mode(availableHeight: Double(inner.height) - (hasHint ? 28 : 0), width: Double(inner.width),
+                                    groupSizes: groups.map(\.sections.count))
+        return VStack(alignment: .leading, spacing: 8) {
+            if device.state == .unavailable {
+                Hint(device.statusNote ?? "This device is not available.").padding(.horizontal, 6)
+            } else if !usable {
+                Hint("Start the device to use these tools.").padding(.horizontal, 6)
             }
-            if targets.offers(.install("")) {
-                CardSection(title: "Install App", systemImage: "square.and.arrow.down", isExpanded: binding(.install)) {
-                    InstallAppView(targets: targets)
-                }
-            }
-            if targets.offers(.openURL("")) {
-                CardSection(title: "Open URL", systemImage: "link", isExpanded: binding(.url)) {
-                    OpenURLView(targets: targets)
-                }
-            }
-            if targets.offers(.location(latitude: 0, longitude: 0)) {
-                CardSection(title: "Location", systemImage: "location", isExpanded: binding(.location)) {
-                    LocationView(targets: targets)
-                }
-            }
-            if targets.offers(.appearance(dark: true)) {
-                CardSection(title: "Display & Developer", systemImage: "paintbrush", isExpanded: binding(.display)) {
-                    DisplayToolsView(targets: targets)
-                }
-            }
-            CardSection(title: "Network", systemImage: "gauge.with.dots.needle.33percent", isExpanded: binding(.network)) {
-                NetworkToolsView(targets: targets)
-            }
-            if targets.offers(.screenshot) {
-                CardSection(title: "Capture", systemImage: "camera", isExpanded: binding(.capture)) {
-                    CaptureToolsView(targets: targets)
-                }
-            }
-            if !targets.isGroup, targets.offers(.screenshot) {
-                CardSection(title: "Design", systemImage: "ruler", isExpanded: binding(.design)) {
-                    DesignToolsView(device: device)
-                }
-            }
-            if !targets.isGroup, device.platform == .ios && !device.isPhysical {
-                CardSection(title: "Camera", systemImage: "video", isExpanded: binding(.camera)) {
-                    CameraToolsView(device: device)
-                }
-            }
-            if !targets.isGroup, !device.isPhysical || device.platform == .android {
-                CardSection(title: "Notifications", systemImage: "bell", isExpanded: binding(.notifications)) {
-                    NotificationsView(device: device)
-                }
-                CardSection(title: "Permissions & Language", systemImage: "hand.raised", isExpanded: binding(.permissions)) {
-                    PermissionsView(device: device)
-                }
-            }
-            if !targets.isGroup, !device.isPhysical {
-                CardSection(title: device.platform == .ios ? "Face ID & Touch ID" : "Emulator", systemImage: "cpu", isExpanded: binding(.hardware)) {
-                    HardwareView(device: device)
-                }
-            }
-            if !targets.isGroup, targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) {
-                CardSection(title: "Tools", systemImage: "terminal", isExpanded: binding(.tools)) {
-                    SystemToolsView(device: device)
+            ToolsPicker(mode: mode, groups: groups, width: inner.width, device: device, selected: selected, pinned: pinned,
+                        badge: badge, choose: choose)
+            ScrollView {
+                VStack(spacing: 8) {
+                    if let selected { panel(selected, closable: false) }
+                    if let pinned, pinned != selected, available.contains(pinned) { panel(pinned, closable: true) }
+                    if targets.isGroup {
+                        Hint("Apps, APK Library, Camera, Tools and the device's own settings are for one device: switch to Focused for those.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 6)
+                    }
                 }
             }
         }
-        .disabled(!usable || isWorking)
-        .opacity(usable ? 1 : 0.5)
+        .padding(padding)
+        .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    private func choose(_ section: ToolSection, pin: Bool) {
+        if pin, section != selected {
+            pinned = pinned == section ? nil : section
+        } else if !pin {
+            selectedRaw = section.rawValue
+            if pinned == section { pinned = nil }
+        }
+    }
+
+    private func badge(_ section: ToolSection) -> ToolBadge? {
+        switch section {
+        case .capture: targets.devices.contains { tools.isRecording($0) } ? .recording : nil
+        case .network: targets.devices.contains { network.isCapturing($0) } ? .active : nil
+        case .design: !targets.isGroup && (!design.settings(for: device).isDefault || design.isActive(on: device)) ? .active : nil
+        default: nil
+        }
+    }
+
+    /// A tool as a card: its name, and what it has.
+    private func panel(_ section: ToolSection, closable: Bool) -> some View {
+        let gated = !section.worksWithoutDevice
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label(section.title(for: device), systemImage: section.symbol).font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 0)
+                if closable {
+                    Button { pinned = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help("Close this tool")
+                }
+            }
+            content(section)
+                .disabled(gated && (!usable || isWorking))
+                .opacity(gated && !usable ? 0.5 : 1)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func content(_ section: ToolSection) -> some View {
+        switch section {
+        case .apps: AppsListView(device: device)
+        case .install: InstallAppView(targets: targets)
+        case .url: OpenURLView(targets: targets)
+        case .library: ApkLibrarySection(device: device, usable: usable)
+        case .location: LocationView(targets: targets)
+        case .display: DisplayToolsView(targets: targets)
+        case .network: NetworkToolsView(targets: targets)
+        case .notifications: NotificationsView(device: device)
+        case .permissions: PermissionsView(device: device)
+        case .camera: CameraToolsView(device: device)
+        case .hardware: HardwareView(device: device)
+        case .capture: CaptureToolsView(targets: targets)
+        case .design: DesignToolsView(device: device)
+        case .tools: SystemToolsView(device: device)
+        case .device: ManageDeviceView(device: device, onGone: onGone)
+        }
     }
 
     private func messageBar(_ message: DeviceToolsViewModel.Message) -> some View {
@@ -185,12 +214,6 @@ struct DeviceManageContent: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(.quaternary)
-    }
-
-    private func binding(_ section: Section) -> Binding<Bool> {
-        Binding(
-            get: { expanded.contains(section) },
-            set: { if $0 { expanded.insert(section) } else { expanded.remove(section) } })
     }
 }
 

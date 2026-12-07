@@ -100,6 +100,7 @@ All notable changes to Deckhand are documented here.
 
 ### Changed
 
+- The tools column is a **grid of tiles** with the tool that is chosen under it, and not fifteen cards to open one after the other: Run, Conditions, Look & capture and Device in groups, a dot on a tile when something of it is on (a recording, a network capture, a mock-up), and ⌥-click on a tile to keep a second tool open under the first. When the column is too short for the grid and a panel, the grid gives way a step at a time (no group names, then one row of icons, then a menu) and the panel keeps what is left, in the popover as in the window. The Design card no longer fails to open from the menu bar popover
 - An Android emulator's recording is saved as an **MP4** and not a WebM: the emulator records WebM at about 12 Mbit/s (80 MB for a minute of a phone screen), and when you stop, Deckhand converts it with ffmpeg (very fast, `libx264`; 3.5 MB and under two seconds for that minute) and removes the WebM. Settings › Screenshots & recordings › Android video chooses very fast, fast, ultra fast or the WebM as it is; without ffmpeg (`brew install ffmpeg`) the WebM is kept and the message says how to get the MP4. `stop_recording` gives the path of the MP4
 - Android installs allow a version downgrade (`adb install -d`), so an older build from the APK Library replaces a newer one where Android permits it
 

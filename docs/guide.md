@@ -30,7 +30,7 @@ The cask is `Casks/deckhand.rb` in this repository, and the release workflow rew
 
 ### Device tools
 
-Click a device to open its page, or open its **⋯** menu for the quick actions (start without/with sound, cold boot, wipe, screenshot, recording, appearance) or **Manage…** for the rest. Nothing is queried when a menu opens: the installed-app list is fetched only when you expand **Apps**, and the new-device form loads its options only when it opens.
+Click a device to open its page, or open its **⋯** menu for the quick actions (start without/with sound, cold boot, wipe, screenshot, recording, appearance) or **Manage…** for the rest. Nothing is queried when a menu opens: the installed-app list is fetched only when you open **Apps**, and the new-device form loads its options only when it opens.
 
 | Tool | iOS | Android |
 | --- | --- | --- |
@@ -52,6 +52,10 @@ Install accepts a local file or an `http(s)` URL; archives (`.tar.gz`, `.zip`) a
 **A physical Android phone records with its own recorder** (`screenrecord`): an H.264 MP4 that is small already (8 Mbit/s, and a frame is only written when something on the screen changes, so a still screen is a few KB and a video of no length). Android stops it after three minutes, so Deckhand starts the next file when one is full and, when you stop, brings them here and joins them with ffmpeg without encoding them again; without ffmpeg the parts stay side by side (`…-1.mp4`, `…-2.mp4`). A screen that an app protects (a banking app, DRM video) records as black or not at all.
 
 **GIFs.** The Capture card's **Video to GIF…** makes a GIF of any video you choose (a recording of Deckhand's or not), next to it; Settings › Screenshots & recordings › **Also save a GIF of each recording** makes one for every recording; the MCP tool `make_gif` takes a path, a `width` and an `fps`. A GIF is 320 pixels wide at 10 frames a second with a palette made for that video, and what decides its size is how much of the screen moves (a map that scrolls is about 7 MB for ten seconds, an ordinary screen with a few taps a few hundred KB). It needs ffmpeg.
+
+**The tools column** (in the popover page of a device and in the window) is a grid of tiles, one for each tool the device has, in four groups: **Run** (Apps, Install, Open URL, APK Library), **Conditions** (Location, Display, Network, Notifications, Permissions, Camera, Face ID or Emulator), **Look & capture** (Capture, Design) and **Device** (Tools, Device). Click a tile and its panel opens under the grid; the tool you chose last is remembered, and a device that does not have it shows the first it has. **⌥-click** a tile to keep a second tool open under the first (its tile has a dashed outline, and the panel has a close button). A **dot** on a tile says that something of it is on: red for a recording, green for a network capture or a mock-up, a grid or a measuring tool of the Design card. Tools a device does not have (Camera on Android, Face ID on an emulator, most of them on a phone) have no tile, so the others do not move.
+
+When the column is too short for the grid and a panel the grid gives way, as much as is needed and no more: first the names of the groups, then the tiles become **one row of icons** that scrolls sideways (hover for the name), and in a column too short even for that, **one button that opens the list**. The panel keeps at least the room of a few lines of controls and scrolls when it has more. A wider column puts more tiles on a row, so it keeps the full grid at a lower height.
 
 ### Deckhand window
 
