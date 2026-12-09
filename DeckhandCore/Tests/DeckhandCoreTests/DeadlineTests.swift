@@ -14,7 +14,8 @@ import Testing
             try await Task.sleep(for: .seconds(60))
         }
     }
-    #expect(ContinuousClock.now - started < .seconds(5))
+    // the operation sleeps for a minute: what matters is that it was not waited for, not how fast a loaded runner is
+    #expect(ContinuousClock.now - started < .seconds(30))
 }
 
 @Test func deadlineNamesWhatDidNotAnswer() async {
