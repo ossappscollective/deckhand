@@ -315,6 +315,7 @@ public final class ScrcpySession: @unchecked Sendable {
     private let install: ScrcpyInstall
     private let maxSize: Int
     private let bitRate: Int
+    private let maxFps: Int
     private let carriesVideo: Bool
     private let lock = NSLock()
     private var setupTask: Task<Void, Never>?
@@ -336,7 +337,7 @@ public final class ScrcpySession: @unchecked Sendable {
     /// `video: false` makes it a channel for touch, keys and the clipboard only, for a picture that comes from elsewhere.
     public init(streamer: any ByteStreaming = ProcessByteStreamer(), runner: any ShellRunner = ProcessShellRunner(),
                 sdk: AndroidSDK, serial: String, install: ScrcpyInstall, maxSize: Int = 1600, bitRate: Int = 12_000_000,
-                video: Bool = true) {
+                maxFps: Int = 60, video: Bool = true) {
         self.carriesVideo = video
         self.streamer = streamer
         self.runner = runner
@@ -345,6 +346,7 @@ public final class ScrcpySession: @unchecked Sendable {
         self.install = install
         self.maxSize = maxSize
         self.bitRate = bitRate
+        self.maxFps = maxFps
     }
 
     /// `onEnd` gets a message when the session could not start or kept dying; nil after a clean `stop()`.
@@ -499,7 +501,7 @@ public final class ScrcpySession: @unchecked Sendable {
         _ = try await withDeadline(.seconds(10), "adb forward") {
             try await runner.run(adb, ["-s", serial, "forward", "tcp:\(port)", "localabstract:scrcpy_\(scid)"])
         }
-        let videoOptions = carriesVideo ? "max_size=\(maxSize) video_bit_rate=\(bitRate) max_fps=60" : "video=false"
+        let videoOptions = carriesVideo ? "max_size=\(maxSize) video_bit_rate=\(bitRate) max_fps=\(maxFps)" : "video=false"
         let command = "CLASSPATH=\(Self.remoteServer) app_process / com.genymobile.scrcpy.Server \(install.version) "
             + "scid=\(scid) log_level=warn audio=false control=true \(videoOptions) "
             + "tunnel_forward=true cleanup=false clipboard_autosync=true"
