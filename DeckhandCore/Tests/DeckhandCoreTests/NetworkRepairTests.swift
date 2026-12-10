@@ -213,3 +213,15 @@ private func tools(_ runner: any ShellRunner) -> EmulatorTools {
     await model.deviceListChanged([])
     #expect(model.bannerIssue(for: pixel) == nil)
 }
+
+@Test func theProbeEndsWellWhenTheLookupFails() async throws {
+    // adb shell exits with the status of the command, and the failed lookup of a stuck resolver is the answer
+    let directory = NSTemporaryDirectory() + "dh-probe-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let stub = directory + "/ping"
+    try "#!/bin/sh\necho 'ping: unknown host example.com'\nexit 2\n".write(toFile: stub, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub)
+    let output = try await ProcessShellRunner().run("/bin/sh", ["-c", "PATH=\(directory):$PATH; \(NetworkRepair.probe)"])
+    #expect(NetworkRepair.health(fromProbe: output) == .dnsDown)
+}

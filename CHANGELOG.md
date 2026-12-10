@@ -123,6 +123,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Check** and **Repair** of an emulator's network said "Could not tell" when names did not resolve, which is the case they are for, so Repair never ran: they now find the stuck DNS and put it right
 - **Relaunch** (Apps → ⋯) did nothing on an iOS simulator: the app is now terminated and started again, which the camera banner's Restart button relies on
 - The sections of the tools column (Apps, Camera, Tools…) open and close from the whole title row, and from the whole card when closed, not only from the chevron
 - The round Start button of a device in the menu bar popover starts it without a window of its own and shows it in the Deckhand window, as a click on the row does, instead of opening the emulator or Simulator window
