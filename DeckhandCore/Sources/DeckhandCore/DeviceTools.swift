@@ -700,6 +700,41 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["shell", "cmd", "connectivity", "airplane-mode", conditions.offline ? "enable" : "disable"])
     }
 
+    /// Looks the name of a site up from inside the emulator.
+    public func networkHealth(_ device: Device) async throws -> EmulatorNetworkHealth {
+        // ping exits non-zero for a lookup that fails, which is the answer here and not an error
+        let output: String
+        do {
+            output = try await adb(device, ["shell", NetworkRepair.probe])
+        } catch let error as ShellError where !error.stderr.isEmpty {
+            output = error.stderr
+        }
+        return NetworkRepair.health(fromProbe: output)
+    }
+
+    /// Points the guest's lookups at `server`, a DNS server that answers, instead of the emulator's stuck forwarder. It lasts
+    /// until the emulator restarts, and needs an image that has `su` (`NetworkRepairError.needsRoot` otherwise).
+    public func redirectDNS(_ device: Device, to server: String) async throws {
+        do {
+            try await adb(device, ["shell", "su 0 sh -c " + RemoteShell.quote(NetworkRepair.redirectDNSScript(to: server))])
+        } catch let error as ShellError {
+            let message = error.stderr.lowercased()
+            if message.contains("su:") || message.contains("not found") || error.exitCode == 127 { throw NetworkRepairError.needsRoot }
+            throw error
+        }
+    }
+
+    /// Turns the guest's radios off and on, which makes Android look at its connection again.
+    public func resetGuestNetwork(_ device: Device) async throws {
+        try await adb(device, ["shell", "cmd connectivity airplane-mode enable; sleep 2; cmd connectivity airplane-mode disable"])
+    }
+
+    /// The DNS server of the Mac to give the guest, as the guest reaches it.
+    public func hostDNSServer() async -> String {
+        let output = (try? await runner.run("/usr/sbin/scutil", ["--dns"])) ?? ""
+        return NetworkRepair.hostDNSServers(fromScutil: output).first ?? NetworkRepair.fallbackDNS
+    }
+
     public func setAnimations(_ device: Device, enabled: Bool) async throws {
         for key in ["window_animation_scale", "transition_animation_scale", "animator_duration_scale"] {
             try await adb(device, ["shell", "settings", "put", "global", key, enabled ? "1" : "0"])

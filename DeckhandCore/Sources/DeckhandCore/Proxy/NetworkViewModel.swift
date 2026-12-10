@@ -1,6 +1,14 @@
 import Foundation
 import Observation
 
+/// What is wrong with the network of an emulator, for the banner over it.
+public enum EmulatorNetworkIssue: Equatable, Sendable {
+    case broken(EmulatorNetworkHealth)
+    case repairing
+    /// The repair is not possible while the emulator runs, or did not work: starting it again is what is left.
+    case needsRestart(String)
+}
+
 /// Runs the capture proxy and keeps what it sees: the flows, their filter and the setup of devices.
 @MainActor
 @Observable
@@ -79,6 +87,12 @@ public final class NetworkViewModel {
     @ObservationIgnored private var stageIds: Set<String> = []
     /// What was set on each Android emulator itself.
     private var emulatorConditions: [String: NetworkConditions] = [:]
+    /// What is wrong with the network of an emulator that was found not to work, for the banner over it.
+    public private(set) var emulatorIssues: [String: EmulatorNetworkIssue] = [:]
+    /// Emulators whose banner was closed: it stays closed until their network works, and breaks again.
+    private var dismissedIssues: Set<String> = []
+    /// How long Android is given to notice a repair before the network is tried again.
+    @ObservationIgnored var repairSettle: Duration = .seconds(2)
     @ObservationIgnored private var savedFilters: [String: HTTPFilter] = [:]
     @ObservationIgnored private var refilterTask: Task<Void, Never>?
     @ObservationIgnored private var configuredAndroid: [String: Device] = [:]
@@ -250,6 +264,8 @@ public final class NetworkViewModel {
         // an emulator forgets its network settings when it stops
         let running = Set(devices.filter { $0.state == .running }.map(\.id))
         emulatorConditions = emulatorConditions.filter { running.contains($0.key) }
+        emulatorIssues = emulatorIssues.filter { running.contains($0.key) }
+        dismissedIssues.formIntersection(running)
         conditions = device.map(conditions(for:)) ?? .online
         let stopped = captured.values.filter { seenRunning.contains($0.id) && !running.contains($0.id) }
         seenRunning = running
@@ -334,6 +350,98 @@ public final class NetworkViewModel {
     public func setConditions(_ new: NetworkConditions) async {
         guard let device else { return }
         await setConditions(new, for: device)
+    }
+
+    /// What to show over `device` about its network: nothing while it works, or once the person closed the banner.
+    public func bannerIssue(for device: Device) -> EmulatorNetworkIssue? {
+        guard let issue = emulatorIssues[device.id] else { return nil }
+        return issue != .repairing && dismissedIssues.contains(device.id) ? nil : issue
+    }
+
+    public func dismissEmulatorIssue(_ device: Device) {
+        dismissedIssues.insert(device.id)
+    }
+
+    /// Tries a name from inside `device`, an emulator, and records what is wrong with it. A Mac that has just woken needs a
+    /// moment to have its network back, so `confirmAfter` looks a second time before calling the network broken. Returns
+    /// nil when it could not be told (the device is no emulator, is not running, or was cut on purpose).
+    @discardableResult
+    public func checkEmulatorNetwork(_ device: Device, confirmAfter: Duration? = nil) async -> EmulatorNetworkHealth? {
+        guard slowsEmulator(device), device.state == .running, emulatorIssues[device.id] != .repairing,
+              emulatorConditions[device.id]?.offline != true, let sdk = locateSDK() else { return nil }
+        let tools = EmulatorTools(runner: runner, sdk: sdk)
+        var health = try? await tools.networkHealth(device)
+        if let confirmAfter, let first = health, first != .healthy {
+            try? await Task.sleep(for: confirmAfter)
+            health = try? await tools.networkHealth(device)
+        }
+        guard let health else { return nil }
+        record(health, for: device)
+        return health
+    }
+
+    /// `checkEmulatorNetwork` for every emulator that runs.
+    public func checkEmulatorNetworks(_ devices: [Device], confirmAfter: Duration? = nil) async {
+        await withTaskGroup(of: Void.self) { group in
+            for device in devices where slowsEmulator(device) && device.state == .running {
+                group.addTask { await self.checkEmulatorNetwork(device, confirmAfter: confirmAfter) }
+            }
+        }
+    }
+
+    private func record(_ health: EmulatorNetworkHealth, for device: Device) {
+        guard emulatorIssues[device.id] != .repairing else { return }
+        if health == .healthy {
+            emulatorIssues[device.id] = nil
+            dismissedIssues.remove(device.id)
+        } else if case .needsRestart = emulatorIssues[device.id] {
+            // a repair that failed is still what is left to do until the network works
+        } else {
+            emulatorIssues[device.id] = .broken(health)
+        }
+    }
+
+    /// Brings the network of a running emulator back without restarting it, and says what happened. Names that no longer
+    /// resolve are sent to the DNS server of the Mac (the emulator looks for it once, when it starts); a network that gives
+    /// nothing is switched off and on again.
+    @discardableResult
+    public func repairEmulatorNetwork(_ device: Device) async -> String {
+        guard slowsEmulator(device) else { return "\(device.name) is not an Android emulator." }
+        guard let sdk = locateSDK() else {
+            setupMessage = "Android SDK not found — set path in Settings"
+            return "Android SDK not found."
+        }
+        let before = emulatorIssues[device.id]
+        emulatorIssues[device.id] = .repairing
+        dismissedIssues.remove(device.id)
+        let tools = EmulatorTools(runner: runner, sdk: sdk)
+        func restore() { emulatorIssues[device.id] = before }
+        do {
+            switch try await tools.networkHealth(device) {
+            case .healthy:
+                emulatorIssues[device.id] = nil
+                return "The network of \(device.name) works."
+            case .dnsDown:
+                try await tools.redirectDNS(device, to: await tools.hostDNSServer())
+            case .unreachable:
+                try await tools.resetGuestNetwork(device)
+            }
+            try? await Task.sleep(for: repairSettle)
+            guard try await tools.networkHealth(device) == .healthy else {
+                let reason = "The repair did not bring the network of \(device.name) back. Restarting it starts it from the network of your Mac."
+                emulatorIssues[device.id] = .needsRestart(reason)
+                return reason
+            }
+            emulatorIssues[device.id] = nil
+            return "The network of \(device.name) is back."
+        } catch let error as NetworkRepairError {
+            let reason = error.localizedDescription
+            emulatorIssues[device.id] = .needsRestart(reason)
+            return reason
+        } catch {
+            restore()
+            return ErrorMessage.friendly(error)
+        }
     }
 
     public func dismissSetupMessage() {

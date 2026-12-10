@@ -58,7 +58,7 @@ struct DeckhandApp: App {
                 .environment(location)
                 .frame(width: 340, height: 560)
         } label: {
-            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, onLaunch: startMCP)
+            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, network: networkModel, onLaunch: startMCP)
         }
         .menuBarExtraStyle(.window)
 

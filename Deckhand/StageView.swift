@@ -216,6 +216,7 @@ struct MirrorPane: View {
     @Environment(DeviceToolsViewModel.self) private var tools
     @Environment(DeviceListViewModel.self) private var list
     @Environment(VirtualCameraViewModel.self) private var camera
+    @Environment(NetworkViewModel.self) private var network
     @State private var toolHelp: OptionalTool?
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
 
@@ -272,9 +273,15 @@ struct MirrorPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(10)
             }
+            if let issue = network.bannerIssue(for: device) {
+                NetworkIssueBanner(device: device, issue: issue)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(10)
+            }
         }
         .animation(.easeOut(duration: 0.2), value: tools.activity(for: device))
         .animation(.easeOut(duration: 0.2), value: camera.prompt)
+        .animation(.easeOut(duration: 0.2), value: network.bannerIssue(for: device))
     }
 
     /// What is being done to the device that takes the picture away: the mirror ends or restarts with it.

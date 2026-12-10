@@ -470,8 +470,13 @@ private struct NetworkToolsView: View {
     @State private var latency = ""
     @State private var down = ""
     @State private var up = ""
+    @State private var isWorking = false
+    @State private var connectionNote: String?
 
     private var device: Device { targets.primary }
+
+    /// The emulators among the targets that run: the only devices that lose their internet this way.
+    private var emulators: [Device] { targets.devices.filter { network.slowsEmulator($0) && $0.state == .running } }
 
     /// What the devices have, or Mixed when they do not agree.
     private var current: NetworkConditions {
@@ -507,6 +512,50 @@ private struct NetworkToolsView: View {
             if targets.devices.contains(where: { !network.slowsEmulator($0) }), let message = network.setupMessage {
                 Text(message).font(.system(size: 11)).foregroundStyle(.blue).fixedSize(horizontal: false, vertical: true)
             }
+            if !emulators.isEmpty { connection }
+        }
+    }
+
+    /// An emulator that lost its internet (after the Mac slept, usually) is repaired here, without a restart.
+    private var connection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Internet").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 74, alignment: .leading)
+                Button("Check") { run(repairing: false) }.controlSize(.small)
+                Button("Repair") { run(repairing: true) }.controlSize(.small)
+                if isWorking { ProgressView().controlSize(.small) }
+                Spacer(minLength: 0)
+            }
+            .disabled(isWorking)
+            Text(connectionNote ?? "After the Mac slept, an emulator can lose its DNS: apps cannot load and nothing says why. "
+                 + "Repair points it at your Mac's DNS again, without a restart.")
+                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func run(repairing: Bool) {
+        isWorking = true
+        connectionNote = nil
+        Task {
+            var lines: [String] = []
+            for emulator in emulators {
+                if repairing {
+                    lines.append(await network.repairEmulatorNetwork(emulator))
+                } else {
+                    lines.append(Self.describe(await network.checkEmulatorNetwork(emulator), of: emulator))
+                }
+            }
+            connectionNote = lines.joined(separator: "\n")
+            isWorking = false
+        }
+    }
+
+    private static func describe(_ health: EmulatorNetworkHealth?, of device: Device) -> String {
+        switch health {
+        case .healthy: "The network of \(device.name) works."
+        case .dnsDown: "\(device.name) cannot resolve names. Repair puts that right."
+        case .unreachable: "Nothing gets out of \(device.name). Repair turns its network off and on again."
+        case nil: "Could not tell for \(device.name): it may be offline on purpose."
         }
     }
 

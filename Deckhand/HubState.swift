@@ -160,6 +160,7 @@ struct MenuBarLabel: View {
     let center: InstallRequestCenter
     let list: DeviceListViewModel
     let router: HubRouter
+    let network: NetworkViewModel
     let onLaunch: () -> Void
     @State private var tray: TrayMenu?
 
@@ -172,6 +173,7 @@ struct MenuBarLabel: View {
             if indicator == .iconAndCount, running > 0 { Text("\(running)") }
         }
         .onChange(of: center.openCount) { _, _ in showWindow() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in checkEmulatorNetworks() }
         .task { installTrayMenu() }
         .task { onLaunch() }
         .task(id: indicator) {
@@ -187,6 +189,17 @@ struct MenuBarLabel: View {
     private func showWindow() {
         AppActivation.bringToFront()
         openWindow(id: "hub")
+    }
+
+    /// A Mac that slept often leaves an emulator's DNS stuck, and the person finds out from an app that cannot load.
+    /// Looking once the Mac is awake puts the offer to repair it in front of them, in the window or in the menu.
+    private func checkEmulatorNetworks() {
+        Task {
+            // the Mac needs a moment to find its network again, and the emulators to notice it
+            try? await Task.sleep(for: .seconds(8))
+            await list.refresh()
+            await network.checkEmulatorNetworks(list.androidDevices, confirmAfter: .seconds(10))
+        }
     }
 
     private func installTrayMenu() {
