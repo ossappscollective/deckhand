@@ -663,12 +663,7 @@ final class MirrorController {
             case .move: .move
             case .up: .up
             }
-            // the point is in the picture as shown; the simulator wants it in its own, portrait one
-            let native: CGPoint = switch simOrientation {
-            case .portrait: point
-            case .landscapeRight: CGPoint(x: 1 - point.y, y: point.x)
-            case .landscapeLeft: CGPoint(x: point.y, y: 1 - point.x)
-            }
+            let native = nativePoint(point)
             simInput.touch(mapped, x: native.x * size.width, y: native.y * size.height, width: size.width, height: size.height)
             return
         }
@@ -690,6 +685,43 @@ final class MirrorController {
             guard let start = dragStart else { return }
             dragStart = nil
             finishGesture(from: start.point, to: point, duration: ContinuousClock.now - start.time)
+        }
+    }
+
+    /// Whether the mirror can put two fingers on the screen: a simulator can, and so can an Android device when scrcpy carries the
+    /// touches (`adb shell input` has no second finger).
+    var supportsMultiTouch: Bool { state == .live && (simInput != nil || scrcpy != nil) }
+
+    /// Two fingers at once, as shares of the picture. A pair goes down, moves and lifts together; it is not written down by a
+    /// recording, which has steps for one finger only.
+    func multiTouch(_ phase: PointerPhase, _ pair: TouchPair) {
+        if let simInput, let size = frameSize {
+            let mapped: SimulatorInputSession.Phase = switch phase {
+            case .down: .down
+            case .move: .move
+            case .up: .up
+            }
+            let first = nativePoint(pair.first), second = nativePoint(pair.second)
+            simInput.touch2(mapped, first: (first.x * size.width, first.y * size.height),
+                            second: (second.x * size.width, second.y * size.height), width: size.width, height: size.height)
+        } else if let scrcpy {
+            let action: ScrcpySession.TouchAction = switch phase {
+            case .down: .down
+            case .move: .move
+            case .up: .up
+            }
+            // the second finger lifts first, so the device sees the pair end the way a hand does
+            let fingers = phase == .up ? [(1, pair.second), (0, pair.first)] : [(0, pair.first), (1, pair.second)]
+            for (finger, point) in fingers { scrcpy.touch(action, x: point.x, y: point.y, finger: finger) }
+        }
+    }
+
+    /// A point of the picture as shown, in the picture a simulator sends: its own, portrait one.
+    private func nativePoint(_ point: CGPoint) -> CGPoint {
+        switch simOrientation {
+        case .portrait: point
+        case .landscapeRight: CGPoint(x: 1 - point.y, y: point.x)
+        case .landscapeLeft: CGPoint(x: point.y, y: 1 - point.x)
         }
     }
 

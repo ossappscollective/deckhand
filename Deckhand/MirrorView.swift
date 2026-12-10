@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import DeckhandCore
 import SwiftUI
 
 /// A picture laid over the mirror and composited with the difference of what is under it, in the layers of the mirror: a blend is
@@ -29,6 +30,7 @@ struct MirrorView: NSViewRepresentable {
         let view = MirrorHostView(displayLayer: controller.displayLayer)
         controller.rotationAnimator = { [weak view] clockwise, rotation in view?.animateRotation(clockwise: clockwise, contentRotation: rotation) }
         view.onPointer = { phase, point in controller.pointer(phase, at: point) }
+        view.onMultiTouch = { phase, pair in controller.multiTouch(phase, pair) }
         view.onKey = { event in controller.handleKey(event) }
         view.onActivate = onActivate
         view.onMiddleClick = onMiddleClick
@@ -39,6 +41,7 @@ struct MirrorView: NSViewRepresentable {
         view.contentRotation = controller.contentRotation
         view.frameSize = controller.displaySize
         view.acceptsInput = controller.supportsInput
+        view.acceptsMultiTouch = controller.supportsMultiTouch
         view.onActivate = onActivate
         view.onMiddleClick = onMiddleClick
         view.isActivePane = isFocused
@@ -50,6 +53,9 @@ struct MirrorView: NSViewRepresentable {
 
 final class MirrorHostView: NSView {
     var onPointer: ((MirrorController.PointerPhase, CGPoint) -> Void)?
+    /// Two fingers at once, from ⌘ (pinch) or ⌘⇧ (pan) and the mouse.
+    var onMultiTouch: ((MirrorController.PointerPhase, TouchPair) -> Void)?
+    var acceptsMultiTouch = false { didSet { if !acceptsMultiTouch && oldValue { endHover() } } }
     var onKey: ((NSEvent) -> Bool)?
     var frameSize: CGSize? { didSet { needsLayout = true } }
     var acceptsInput = false
@@ -69,6 +75,7 @@ final class MirrorHostView: NSView {
     private let imageLayer = CALayer()
     private let differenceLayer = CALayer()
     private var difference: MirrorDifference?
+    private let touches = MirrorTouchOverlay()
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var currentSession: AVCaptureSession?
 
@@ -89,6 +96,7 @@ final class MirrorHostView: NSView {
         differenceLayer.compositingFilter = CIFilter(name: "CIDifferenceBlendMode")
         differenceLayer.zPosition = 100
         layer?.addSublayer(differenceLayer)
+        layer?.addSublayer(touches.layer)
     }
 
     func setDifference(_ new: MirrorDifference?) {
@@ -185,7 +193,9 @@ final class MirrorHostView: NSView {
             differenceLayer.frame = CGRect(x: difference.rect.minX, y: bounds.height - difference.rect.maxY,
                                            width: difference.rect.width, height: difference.rect.height)
         }
+        touches.layer.frame = bounds
         CATransaction.commit()
+        showTouches()
     }
 
     // MARK: Input
@@ -217,6 +227,16 @@ final class MirrorHostView: NSView {
         onActivate?()
         window?.makeFirstResponder(self)
         guard acceptsInput, let point = normalizedPoint(for: event, clamped: false) else { return }
+        // ⌘ (and ⌘⇧) puts two fingers down, the way the Android Emulator does
+        if acceptsMultiTouch, let mode = MultiTouchMode(command: event.modifierFlags.contains(.command),
+                                                        shift: event.modifierFlags.contains(.shift)) {
+            let pair = mode.pair(at: point)
+            gesture = (mode, pair, pair)
+            hover = point
+            onMultiTouch?(.down, pair)
+            showTouches()
+            return
+        }
         pressed = true
         onPointer?(.down, point)
     }
@@ -226,27 +246,174 @@ final class MirrorHostView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let gesture {
+            guard let point = normalizedPoint(for: event, clamped: true) else { return }
+            let pair = gesture.mode.pair(at: point)
+            self.gesture = (gesture.mode, gesture.start, pair)
+            hover = point
+            onMultiTouch?(.move, pair)
+            showTouches()
+            return
+        }
         guard pressed, let point = normalizedPoint(for: event, clamped: true) else { return }
         onPointer?(.move, point)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let gesture {
+            let point = normalizedPoint(for: event, clamped: true)
+            let pair = point.map { gesture.mode.pair(at: $0) } ?? gesture.pair
+            self.gesture = nil
+            onMultiTouch?(.up, pair)
+            hover = normalizedPoint(for: event, clamped: false)
+            showTouches()
+            return
+        }
         guard pressed else { return }
         pressed = false
         if let point = normalizedPoint(for: event, clamped: true) { onPointer?(.up, point) }
+    }
+
+    // MARK: Two fingers
+
+    /// The two fingers of a ⌘-drag: how it began (for the turn and scale it makes) and where the fingers are.
+    private var gesture: (mode: MultiTouchMode, start: TouchPair, pair: TouchPair)?
+
+    /// Where the pointer is over the picture (a share of it), while it is.
+    private var hover: CGPoint?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hover = normalizedPoint(for: event, clamped: false)
+        showTouches()
+    }
+
+    override func mouseExited(with event: NSEvent) { endHover() }
+
+    private func endHover() {
+        hover = nil
+        showTouches()
+    }
+
+    /// The circles follow the pointer while ⌘ is held, before anything is pressed, so the pair can be placed.
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        showTouches()
+    }
+
+    /// Draws the two fingers: for the gesture that is going on, or for the one a click would start.
+    private func showTouches() {
+        if let gesture {
+            let readout: String? = gesture.mode == .pinch ? frameSize.map { size in
+                let change = gesture.pair.change(from: gesture.start, in: size)
+                return String(format: "×%.2f  %+.0f°", change.scale, change.rotation)
+            } : nil
+            touches.show(gesture.pair, pressed: true, readout: readout, in: pictureRect())
+            return
+        }
+        let flags = NSEvent.modifierFlags
+        if acceptsInput, acceptsMultiTouch, let hover, let mode = MultiTouchMode(command: flags.contains(.command), shift: flags.contains(.shift)) {
+            touches.show(mode.pair(at: hover), pressed: false, readout: nil, in: pictureRect())
+        } else {
+            touches.hide()
+        }
+    }
+
+    /// Where the aspect-fitted picture is in the view.
+    private func pictureRect() -> CGRect {
+        guard let size = frameSize, size.width > 0, size.height > 0 else { return bounds }
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let shown = CGSize(width: size.width * scale, height: size.height * scale)
+        return CGRect(x: (bounds.width - shown.width) / 2, y: (bounds.height - shown.height) / 2, width: shown.width, height: shown.height)
     }
 
     /// Maps a click to 0…1 inside the aspect-fitted picture; outside it that is nil, or the nearest edge when clamped.
     private func normalizedPoint(for event: NSEvent, clamped: Bool) -> CGPoint? {
         guard let size = frameSize, size.width > 0, size.height > 0 else { return nil }
         let point = convert(event.locationInWindow, from: nil)
-        let scale = min(bounds.width / size.width, bounds.height / size.height)
-        let shown = CGSize(width: size.width * scale, height: size.height * scale)
-        let origin = CGPoint(x: (bounds.width - shown.width) / 2, y: (bounds.height - shown.height) / 2)
-        let x = (point.x - origin.x) / shown.width
-        let y = 1 - (point.y - origin.y) / shown.height
+        let picture = pictureRect()
+        let x = (point.x - picture.minX) / picture.width
+        let y = 1 - (point.y - picture.minY) / picture.height
         if clamped { return CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1)) }
         guard (0...1).contains(x), (0...1).contains(y) else { return nil }
         return CGPoint(x: x, y: y)
+    }
+}
+
+/// The two translucent circles that show where the fingers of a ⌘-gesture are, as the Android Emulator draws them: pale while
+/// they follow the pointer, stronger while they press, with a line between them and, in a pinch, the scale and turn so far.
+final class MirrorTouchOverlay {
+    let layer = CALayer()
+    private let fingers = [CAShapeLayer(), CAShapeLayer()]
+    private let link = CAShapeLayer()
+    private let readout = CATextLayer()
+    private let diameter: CGFloat = 32
+
+    init() {
+        layer.zPosition = 200
+        layer.isHidden = true
+        link.strokeColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        link.lineWidth = 1.5
+        link.lineDashPattern = [4, 3]
+        link.fillColor = nil
+        layer.addSublayer(link)
+        for finger in fingers {
+            finger.path = CGPath(ellipseIn: CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter), transform: nil)
+            finger.strokeColor = NSColor.black.withAlphaComponent(0.55).cgColor
+            finger.lineWidth = 1.5
+            layer.addSublayer(finger)
+        }
+        readout.fontSize = 11
+        readout.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        readout.foregroundColor = NSColor.white.cgColor
+        readout.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        readout.cornerRadius = 4
+        readout.alignmentMode = .center
+        readout.isHidden = true
+        layer.addSublayer(readout)
+    }
+
+    func show(_ pair: TouchPair, pressed: Bool, readout text: String?, in picture: CGRect) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.isHidden = false
+        // the layer's origin is at the bottom left; a pair's, at the top left of the picture
+        func position(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: picture.minX + point.x * picture.width, y: picture.minY + (1 - point.y) * picture.height)
+        }
+        let first = position(pair.first), second = position(pair.second)
+        let path = CGMutablePath()
+        path.move(to: first)
+        path.addLine(to: second)
+        link.path = path
+        let fill = NSColor.white.withAlphaComponent(pressed ? 0.6 : 0.3).cgColor
+        for (finger, point) in zip(fingers, [first, second]) {
+            finger.position = point
+            finger.fillColor = fill
+        }
+        if let text {
+            readout.string = text
+            readout.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+            let width = CGFloat(text.count) * 7 + 12
+            readout.frame = CGRect(x: picture.midX - width / 2, y: picture.maxY - 28, width: width, height: 16)
+            readout.isHidden = false
+        } else {
+            readout.isHidden = true
+        }
+        CATransaction.commit()
+    }
+
+    func hide() {
+        guard !layer.isHidden else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.isHidden = true
+        CATransaction.commit()
     }
 }
