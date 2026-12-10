@@ -382,7 +382,7 @@ public struct SimulatorTools: Sendable {
     }
 
     public func setLocation(_ device: Device, latitude: Double, longitude: Double) async throws {
-        try await simctl(["location", device.id, "set", "\(latitude),\(longitude)"])
+        try await simctl(["location", device.id, "set", "\(Geo.format(latitude)),\(Geo.format(longitude))"])
     }
 
     public func clearLocation(_ device: Device) async throws {
@@ -647,7 +647,19 @@ public struct EmulatorTools: Sendable {
     }
 
     public func setLocation(_ device: Device, latitude: Double, longitude: Double) async throws {
-        try await adb(device, ["emu", "geo", "fix", "\(longitude)", "\(latitude)"])
+        try await adb(device, ["emu", "geo", "fix", Geo.format(longitude), Geo.format(latitude)])
+    }
+
+    /// A fix with a height and a speed, which is what a navigation app reads. The console takes the speed in knots, and a
+    /// height and a count of satellites before it; it has no bearing, so an app that wants one works it out from the moves.
+    public func setLocation(_ device: Device, sample: LocationSample) async throws {
+        var arguments = ["emu", "geo", "fix", Geo.format(sample.point.longitude), Geo.format(sample.point.latitude)]
+        if let speed = sample.speed {
+            arguments += [Geo.format(sample.point.elevation ?? 0, digits: 1), "10", Geo.format(Geo.knots(fromMetresPerSecond: speed), digits: 2)]
+        } else if let elevation = sample.point.elevation {
+            arguments.append(Geo.format(elevation, digits: 1))
+        }
+        try await adb(device, arguments)
     }
 
     /// Turns the screen a quarter turn through the window manager, which every app obeys. (The emulator's own

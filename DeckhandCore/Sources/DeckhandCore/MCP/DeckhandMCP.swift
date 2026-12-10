@@ -18,10 +18,11 @@ public struct DeckhandMCP: Sendable {
     let services: DeviceServices
     let flows: FlowRecordingViewModel
     let hierarchy: AndroidHierarchy?
+    let location: LocationViewModel?
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
-                flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil,
+                flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil, location: LocationViewModel? = nil,
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -40,6 +41,7 @@ public struct DeckhandMCP: Sendable {
         services = DeviceServices(runner: runner, locateSDK: locateSDK)
         self.flows = flows
         self.hierarchy = hierarchy
+        self.location = location
         let (screen, input, services) = (screen, input, services)
         Task { @MainActor in
             flows.attach(screen: screen, input: input, reader: hierarchy, launch: { app, device in
@@ -71,6 +73,7 @@ public struct DeckhandMCP: Sendable {
         all += flowTools()
         all += designTools()
         all += environmentTools()
+        all += locationTools()
         all += logTools()
         all += networkTools()
         all += cameraTools()

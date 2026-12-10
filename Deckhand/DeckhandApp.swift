@@ -23,6 +23,7 @@ struct DeckhandApp: App {
     @State private var mcpController = MCPController()
     @State private var flows = FlowRecordingViewModel()
     @State private var design = DesignToolsViewModel()
+    @State private var location = LocationViewModel(routingServer: { Preferences.routingServer }, locateSDK: { Preferences.locateSDK() })
     /// The reader of Android screens that a recording keeps connected.
     private let hierarchy = AndroidHierarchy(
         archive: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
@@ -54,6 +55,7 @@ struct DeckhandApp: App {
                 .environment(hubRouter)
                 .environment(networkModel)
                 .environment(design)
+                .environment(location)
                 .frame(width: 340, height: 560)
         } label: {
             MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, onLaunch: startMCP)
@@ -75,6 +77,7 @@ struct DeckhandApp: App {
                 .environment(inspector)
                 .environment(flows)
                 .environment(design)
+                .environment(location)
                 .environment(mcpController)
         }
         .defaultSize(width: 1180, height: 720)
@@ -92,6 +95,6 @@ struct DeckhandApp: App {
     private func startMCP() {
         AppDelegate.network = networkModel
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
-                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, hierarchy: hierarchy, locateSDK: { Preferences.locateSDK() }))
+                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, hierarchy: hierarchy, location: location, locateSDK: { Preferences.locateSDK() }))
     }
 }

@@ -57,6 +57,7 @@ struct DeviceManageContent: View {
     @Environment(DeviceToolsViewModel.self) private var tools
     @Environment(NetworkViewModel.self) private var network
     @Environment(DesignToolsViewModel.self) private var design
+    @Environment(LocationViewModel.self) private var location
     /// The tool that was chosen last, whatever the device: the next one that has it shows it.
     @AppStorage("toolsSelected") private var selectedRaw = ""
     /// A second tool kept open under the first (⌥-click).
@@ -154,6 +155,7 @@ struct DeviceManageContent: View {
         case .capture: targets.devices.contains { tools.isRecording($0) } ? .recording : nil
         case .network: targets.devices.contains { network.isCapturing($0) } ? .active : nil
         case .design: !targets.isGroup && (!design.settings(for: device).isDefault || design.isActive(on: device)) ? .active : nil
+        case .location: location.playback == .playing ? .active : nil
         default: nil
         }
     }
@@ -189,7 +191,7 @@ struct DeviceManageContent: View {
         case .install: InstallAppView(targets: targets)
         case .url: OpenURLView(targets: targets)
         case .library: ApkLibrarySection(device: device, usable: usable)
-        case .location: LocationView(targets: targets)
+        case .location: LocationToolView(targets: targets.devices, model: location)
         case .display: DisplayToolsView(targets: targets)
         case .network: NetworkToolsView(targets: targets)
         case .notifications: NotificationsView(device: device)
@@ -411,39 +413,6 @@ private struct OpenURLView: View {
         let value = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task { await tools.perform(.openURL(value), on: targets.devices) }
-    }
-}
-
-private struct LocationView: View {
-    let targets: ToolTargets
-    @Environment(DeviceToolsViewModel.self) private var tools
-    @State private var latitude = ""
-    @State private var longitude = ""
-
-    private var coordinate: (Double, Double)? {
-        guard let lat = Double(latitude.replacingOccurrences(of: ",", with: ".")),
-              let lon = Double(longitude.replacingOccurrences(of: ",", with: ".")),
-              (-90...90).contains(lat), (-180...180).contains(lon) else { return nil }
-        return (lat, lon)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                TextField("Latitude", text: $latitude).textFieldStyle(.roundedBorder).controlSize(.small)
-                TextField("Longitude", text: $longitude).textFieldStyle(.roundedBorder).controlSize(.small)
-            }
-            HStack {
-                ToolButton(title: "Set Location", systemImage: "location.fill") {
-                    guard let (lat, lon) = coordinate else { return }
-                    Task { await tools.perform(.location(latitude: lat, longitude: lon), on: targets.devices) }
-                }
-                .disabled(coordinate == nil)
-                if targets.includes(.ios) {
-                    ToolButton(title: "Clear") { Task { await tools.perform(.clearLocation, on: targets.devices) } }
-                }
-            }
-        }
     }
 }
 
