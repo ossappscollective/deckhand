@@ -56,6 +56,7 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 - **Shortcuts.** A Device menu with the Simulator's own keys, and the same ones on Android: Home, App Switcher, Lock, rotate, dark mode, text size, screenshot, recording.
 - **APK library.** Keep the `.apk`, `.apks`, `.apkm` and `.xapk` builds you install often: drop them in once, see their name, icon and version, and install, update or uninstall them on an emulator from its tools with the installed ones marked.
 - **Recordings and GIFs.** Record an emulator, a simulator or an Android phone as a small MP4 and turn any recording into a GIF.
+- **Location on a map.** Click a place on an OpenFreeMap map, or draw a route (roads found with Valhalla) and play it with pause, speed and repeat; import a GPX file and replay its recorded speed, with a history of the files; for building and testing maps, tracking and navigation apps on simulators and emulators.
 - **Per-device tools.** A grid of tiles with the tool you chose open under it, which gives way to icons in a short window. Screenshots, dark mode, open a URL, install apps (`.app`, `.apk`, `.apkm`, `.aab`, Expo and EAS builds, links), browse, launch and uninstall apps, set a location, clean status bar, a virtual camera for simulators.
 - **Virtual devices.** Create, rename, clone and delete simulators and AVDs, with the advanced hardware options.
 - **Light.** Native SwiftUI with no third-party dependencies. It makes no network requests of its own.

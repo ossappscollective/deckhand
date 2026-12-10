@@ -18,6 +18,7 @@ nonisolated enum Preferences {
     static let terminalCustomAppKey = "terminalCustomApp"
     static let menuBarIndicatorKey = "menuBarIndicator"
     static let deviceClickKey = "deviceClickOpens"
+    static let routingServerKey = "locationRoutingServer"
     static let mcpEnabledKey = "mcpEnabled"
     static let mcpPortKey = "mcpPort"
     static let mcpTokenKey = "mcpToken"
@@ -55,6 +56,13 @@ nonisolated enum Preferences {
         let defaults = UserDefaults.standard
         return TerminalApp(id: defaults.string(forKey: terminalAppKey) ?? "terminal",
                            customName: defaults.string(forKey: terminalCustomAppKey) ?? "")
+    }
+
+    /// The Valhalla server that finds routes for the Location tool: the community one unless another is set.
+    static var routingServer: URL {
+        let stored = (UserDefaults.standard.string(forKey: routingServerKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stored.isEmpty, let url = URL(string: stored), url.scheme?.hasPrefix("http") == true else { return Routing.publicServer }
+        return url
     }
 
     static func locateSDK() -> AndroidSDK? {

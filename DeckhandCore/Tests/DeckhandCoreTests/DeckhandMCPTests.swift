@@ -24,6 +24,7 @@ private struct Harness {
     let runner = MockShellRunner()
     let mcp: DeckhandMCP
     let server: MCPServer
+    let location: LocationViewModel
 
     init(baguette: String? = nil, streamer: any ByteStreaming = ChunkStreamer(chunks: []), android: Bool = true) async {
         runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(
@@ -44,8 +45,10 @@ private struct Harness {
         let camera = VirtualCameraViewModel()
         let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
                                           locateSDK: sdk)
+        location = LocationViewModel(store: LocationStore(directory: NSTemporaryDirectory() + "mcp-location-\(UUID().uuidString)"), runner: runner,
+                                     fetch: { _ in (Data(), 500) }, debounce: .milliseconds(1), locateSDK: sdk)
         mcp = DeckhandMCP(devices: devices, tools: tools, network: network, camera: camera, apkLibrary: library,
-                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), flows: FlowRecordingViewModel(), runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
+                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), flows: FlowRecordingViewModel(), location: location, runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
         server = mcp.makeServer(version: "test")
         await devices.refresh()
     }
@@ -525,6 +528,64 @@ struct DeckhandMCPTests {
                          "network_start", "network_requests", "get_logs", "camera_start", "apk_library_install"] {
             #expect(names.contains(expected), "\(expected)")
         }
+    }
+
+    @Test("play_route moves a simulator along waypoints and route_playback controls it")
+    func playingARoute() async throws {
+        let harness = await Harness()
+        let waypoints: JSONValue = [["latitude": 48.8584, "longitude": 2.2945], ["latitude": 48.8606, "longitude": 2.3376]]
+        let started = try await harness.call("play_route", ["device": "SIM-1", "waypoints": waypoints, "profile": "straight",
+                                                            "speed_kmh": 36, "speed_factor": 2])
+        #expect(!started.isError, "\(started.text)")
+        #expect(started.text.hasPrefix("Playing route 3.2 km, 2 min"))
+        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl location SIM-1 set 48.8584,2.2945"))
+        #expect(harness.location.playback == .playing)
+        #expect(harness.location.speedFactor == 2)
+        let status = try await harness.call("route_playback", ["action": "status"])
+        #expect(status.text.contains("State: playing") && status.text.contains("Progress: 0%"))
+        let paused = try await harness.call("route_playback", ["action": "pause", "speed_factor": 4])
+        #expect(paused.text.contains("State: paused") && paused.text.contains("Speed factor: 4×"))
+        let moved = try await harness.call("route_playback", ["action": "seek", "fraction": 0.5])
+        #expect(moved.text.contains("Progress: 50%"))
+        let stopped = try await harness.call("route_playback", ["action": "stop"])
+        #expect(stopped.text.contains("State: idle"))
+        #expect(try await harness.call("route_playback", ["action": "seek", "fraction": 3]).isError)
+    }
+
+    @Test("play_route refuses what cannot work")
+    func refusingARoute() async throws {
+        let harness = await Harness()
+        let one: JSONValue = [["latitude": 1, "longitude": 1]]
+        #expect(try await harness.call("play_route", ["device": "SIM-1", "waypoints": one]).text.contains("at least two"))
+        #expect(try await harness.call("play_route", ["device": "SIM-1"]).text.contains("either waypoints or gpx_path"))
+        let two: JSONValue = [["latitude": 1, "longitude": 1], ["latitude": 1, "longitude": 1.1]]
+        #expect(try await harness.call("play_route", ["device": "SIM-1", "waypoints": two, "gpx_path": "/x.gpx"]).isError)
+        #expect(try await harness.call("play_route", ["device": "SIM-1", "gpx_path": "/nonexistent.gpx"]).text.contains("There is no file"))
+        #expect(try await harness.call("play_route", ["device": "SIM-1", "waypoints": two, "speed_factor": 500]).isError)
+        // the router is down: the answer says so, and nothing plays
+        let routed = try await harness.call("play_route", ["device": "SIM-1", "waypoints": two])
+        #expect(routed.isError)
+        #expect(harness.location.playback == .idle)
+    }
+
+    @Test("play_route plays a GPX file at its own pace")
+    func playingAGPX() async throws {
+        let harness = await Harness()
+        let file = NSTemporaryDirectory() + "mcp-\(UUID().uuidString).gpx"
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        let gpx = """
+        <gpx><trk><trkseg>
+        <trkpt lat="48.0" lon="2.0"><time>2026-01-01T08:00:00Z</time></trkpt>
+        <trkpt lat="48.001" lon="2.0"><time>2026-01-01T08:00:30Z</time></trkpt>
+        </trkseg></trk></gpx>
+        """
+        try gpx.write(toFile: file, atomically: true, encoding: .utf8)
+        let result = try await harness.call("play_route", ["device": "Pixel_8", "gpx_path": .string(file), "start": false])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text.hasPrefix("Loaded route"))
+        #expect(harness.location.pace == .recorded)
+        #expect(harness.location.playback == .idle)
+        #expect(try await harness.call("route_playback", ["action": "resume"]).text.contains("State: idle"))
     }
 }
 

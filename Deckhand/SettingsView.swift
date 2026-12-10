@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
+    @AppStorage(Preferences.routingServerKey) private var routingServer = ""
     @Environment(MCPController.self) private var mcp
     @State private var launchModel = LaunchAtLoginModel()
     @State private var linkHandler = LinkHandlerModel()
@@ -136,6 +137,14 @@ struct SettingsView: View {
                     TextField("Port", value: $networkPort, format: .number.grouping(.never), prompt: Text("Automatic"))
                         .frame(maxWidth: 220)
                     Text("Leave empty or 0 for automatic: port 8899, or a free port when that one is taken. A port you choose is used as is and capturing fails if it is busy. It applies the next time capturing starts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            tab("Location", "location") {
+                Section("Routes") {
+                    TextField("Routing server", text: $routingServer, prompt: Text(Routing.publicServer.absoluteString))
+                    Text("Routes drawn on the map are found with Valhalla on OpenStreetMap roads. The default is the community server, which is shared: it asks for light use and may refuse a burst of requests. Set the address of your own Valhalla server (https://host:8002) for heavy use or offline work. Maps come from OpenFreeMap, and place search from Photon.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

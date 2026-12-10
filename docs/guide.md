@@ -39,7 +39,7 @@ Click a device to open its page, or open its **⋯** menu for the quick actions 
 | Open URL | `simctl openurl` | `am start -a VIEW` |
 | Install | `simctl install` | `adb install -r`; `.apkm` / `.xapk` split bundles through `adb install-multiple`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
 | Apps | `simctl listapps`, launch, terminate, uninstall, show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
-| Location | `simctl location` | `emu geo fix` |
+| Location | `simctl location set` | `emu geo fix` (position, height and speed) |
 | Extras | clean 9:41 status bar | rotate, animations, show taps, reboot, shell |
 | Logs | `log stream` in a terminal | `logcat` in a terminal |
 
@@ -239,6 +239,20 @@ While a tool is on, the screen takes no touches (a drag measures instead of scro
 
 MCP: `display_info` (the size and scale), `pick_color` (the colour of a pixel, or of two with their contrast) and `measure` (between two elements by label or id, or the margins of one to the screen).
 
+### Location: a place, a route, a GPX file
+
+The **Location** tool of the tools column has a map of OpenFreeMap on which a simulator or an emulator is moved. It is a card like the others, so the log or the network panel can stay open beside it (**⤢** at its top makes the map taller; scrolling over the map zooms it, so scroll the column beside it). It acts on the devices the tools column acts on (the focused one, or every running one with the **All** switch), and not on a real phone, which cannot be given a position this way. It works for developing anything that reads GPS: a map, a delivery or ride app, a tracker, a navigation app.
+
+- **Place.** Click the map, or drag the red pin, and the device is there. Type or paste a position (`48.8584, 2.2945`, `48.8584° N, 2.2945° E`, a `geo:` link, or a Google or Apple Maps link) or search a name (Photon, on OpenStreetMap data) in the field over the map: choosing a result goes there too. The last position is kept, with the map view, and **Send Again** puts it on a device that started after it was chosen. **Clear** takes an iOS simulator back to no location; an Android emulator has no way to forget its last position.
+- **Route.** In **Route** mode a click adds a place the route goes through; drag one to move it, double-click it (or its minus button) to remove it. The way between the places is found by a [Valhalla](https://valhalla.github.io/valhalla/) server on OpenStreetMap roads, for a car, a motorbike, a bicycle, a walk, a truck or a bus, or **Straight lines** with no router at all. **Reverse** goes the other way and **Clear** starts again. The last route is kept and is there at the next launch, with no request to the router. The public server of the OpenStreetMap community is the default; it is shared and asks for light use, so for heavy use or offline work set the address of your own server in Settings → Location.
+- **Play.** **Play** sends a position every second (0.5, 2 or 5 seconds in **Options**), with the speed, and on Android the height, so the app sees a device that moves, and **Pause**, **Resume**, **Stop** and the slider (drag to go anywhere on the route, the device follows at once) work as on a player. **Fixed** speed is in km/h, with presets from a walk to a motorway; **Road speeds** uses the pace of each road that the router estimated, or **Recorded** the pace of a GPX file. **Faster** plays the route 0.25 to 100 times as fast (and tells the device the speed it would then have). **Repeat** can play it once, in a loop, or back and forth. The map keeps the device in view while it plays; drag the map to stop that.
+- **GPX.** **Import…** (or drop a `.gpx` file on the panel) plays the longest track or route of a file, with the times, heights and speeds it recorded: the device stops where the recording stopped and goes as fast as it went. A file of waypoints only becomes a route for the router to find. Each imported file is kept in a **history** (the newest first; right-click to rename, show in Finder or remove) and a route drawn here can be kept in it too with **Save…**; **Export…** writes the route as a GPX file. The same file imported twice is kept once.
+- **Options.** **GPS noise** makes each position a little wrong the way a receiver is, a drifting error of 3 to 50 metres; **Altitude** is the height for what has none.
+
+What a device is told. An iOS simulator takes a latitude and a longitude only (`simctl location set`): an app reads no speed or heading from it, and works them out from the moves if it needs them. An Android emulator is also given the height and the speed (`emu geo fix`); the emulator makes the heading from the moves. Playing needs `xcrun` or the Android SDK as the other tools do, and the map and routes need the network (the map tiles, the router, the search).
+
+MCP: `play_route` (waypoints or a GPX file, profile, speed, speed factor, repeat) and `route_playback` (status, pause, resume, stop, seek, speed). Their route is the one of the Location tool.
+
 ### AI assistants (MCP)
 
 Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
@@ -259,7 +273,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Devices | `list_devices`, `device_start` (window, headless or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
-| Environment | `set_location`, `clear_location`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
+| Environment | `set_location`, `clear_location`, `play_route`, `route_playback`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
 | Services | `current_app`, `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
 | Design | `display_info`, `pick_color`, `measure` |
 | Flows | `flow_record_start`, `flow_record_stop`, `flow_steps`, `flow_export`, `flow_import`, `flow_replay` |
