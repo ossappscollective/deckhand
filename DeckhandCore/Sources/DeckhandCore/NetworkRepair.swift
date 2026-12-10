@@ -32,8 +32,9 @@ enum NetworkRepair {
     static let fallbackDNS = "8.8.8.8"
 
     /// One lookup: `unknown host` when the resolver gets no answer, which a lookup that resolves but whose packets are lost
-    /// (a network that drops ping) does not say. A resolver that never answers takes about ten seconds to give up.
-    static let probe = "ping -c 1 -W 3 example.com 2>&1"
+    /// (a network that drops ping) does not say. A resolver that never answers takes about ten seconds to give up. `adb shell`
+    /// passes ping's exit status on, and a lookup that fails is the answer here, so the command always ends well.
+    static let probe = "ping -c 1 -W 3 example.com 2>&1 || true"
 
     static func health(fromProbe output: String) -> EmulatorNetworkHealth {
         let text = output.lowercased()
