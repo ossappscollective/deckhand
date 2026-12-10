@@ -499,6 +499,16 @@ struct DeckhandMCPTests {
         #expect(result.text == "Pixel_8: 3G (780 kbps down, 330 kbps up, 100 ms).")
     }
 
+    @Test("network_repair leaves a network that works alone, and is for emulators only")
+    func repair() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("network_repair", ["device": "pixel"])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text == "The network of Pixel_8 works.")
+        #expect(!harness.runner.commands.contains { $0.contains("su 0") || $0.contains("airplane-mode") })
+        #expect(try await harness.call("network_repair", ["device": "SIM-1"]).isError)
+    }
+
     @Test("the library says it is empty")
     func library() async throws {
         let harness = await Harness()

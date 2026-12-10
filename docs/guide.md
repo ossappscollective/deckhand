@@ -144,6 +144,16 @@ A rule has an address with `*` for any text and `?` for one character (`https://
 
 **Repeat** sends a request again as it was; **Edit and Repeat…** changes the method, address, headers or body first. It is sent from the Mac, not through the proxy, without following redirects, and the answer is added to the list as a request of "Deckhand (repeat)".
 
+### An emulator that lost its internet
+
+After the Mac sleeps, an Android emulator can stop resolving names while everything else looks fine: apps cannot load, `adb shell ping 8.8.8.8` answers, `ping example.com` says `unknown host`. The emulator finds the DNS servers of the Mac once, when it starts, and its own forwarder (the `10.0.2.3` that the device is given) then keeps asking a server that no longer answers. Restarting it was the only cure.
+
+Deckhand looks for this: when the Mac wakes it looks a name up from inside every running emulator (after eight seconds, and again ten seconds later before it believes it), and a **banner** over the emulator's picture offers **Repair**. The **Network** card of the tools column has **Check** and **Repair** buttons for the same, and MCP has `network_repair`.
+
+- **Names do not resolve:** Repair reads the DNS server the Mac uses now (`scutil --dns`; a server on the Mac itself is reached at `10.0.2.2`) and has the emulator send the lookups for `10.0.2.3` there, with `iptables` in a chain of its own (`DECKHAND_DNS`) under `su`, so no restart and no app is touched. Doing it again only changes the server, and it ends when the emulator restarts. It needs an image that has `su`: the Google APIs and AOSP images do, the ones with the Play Store do not, and the banner then says so and offers **Restart Emulator** (stop, then start from the saved state, which finds the Mac's DNS again).
+- **Nothing gets out:** Repair switches the emulator's network off and on again (airplane mode), which makes Android look at its connection again.
+- A network that was cut on purpose (Offline in the Network menu) is not checked. **Not Now** keeps the banner away until the network has worked and breaks again.
+
 ### Slow network
 
 The **Network** menu of the Network panel slows the selected device down, with the Network Link Conditioner presets (Wi-Fi, LTE, 3G, Edge, Very Bad Network, Offline) or a custom latency, download and upload speed. An Android emulator is slowed by the emulator itself (`adb emu network speed` and `delay`, airplane mode for Offline), so all its traffic is affected and it works without capturing. Simulators and phones are slowed through the proxy: every request pays the latency, the transfer is limited to the speed, and Offline fails each connection (recorded as a failed request). That needs capturing, so choosing a speed starts it for that device (the sidebar shows the red record button) and a message says so; choosing No Limit ends it again, unless you started the capturing yourself, and stopping the capture ends the slowdown. Only traffic that goes through the macOS proxy is slowed: apps that ignore the system proxy or use raw sockets are not. The menu shows the active preset in orange. The **Network** section of the tools panel has the same presets and custom values, for a device whose Network panel is closed.
@@ -280,7 +290,7 @@ The server is part of the app and works on the same devices and models as the wi
 | App data | `app_files`, `app_file_read`, `app_file_save`, `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database`, `execute_app_database` |
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
-| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
+| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
 | Camera | `camera_start`, `camera_stop` (iOS simulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |
 
