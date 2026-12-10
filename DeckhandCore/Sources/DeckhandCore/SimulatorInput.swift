@@ -113,6 +113,17 @@ public final class SimulatorInputSession: @unchecked Sendable {
         send(message)
     }
 
+    /// Two fingers at once, for a pinch, a rotation or a two-finger scroll: both are down, move and lift together.
+    public func touch2(_ phase: Phase, first: (x: Double, y: Double), second: (x: Double, y: Double), width: Double, height: Double) {
+        send(Self.touch2Message(phase, first: first, second: second, width: width, height: height))
+    }
+
+    static func touch2Message(_ phase: Phase, first: (x: Double, y: Double), second: (x: Double, y: Double),
+                              width: Double, height: Double) -> [String: Any] {
+        ["type": "touch2-\(phase.rawValue)", "x1": first.x, "y1": first.y, "x2": second.x, "y2": second.y,
+         "width": width, "height": height]
+    }
+
     public func press(_ button: Button) {
         send(["type": "button", "button": button.rawValue])
     }

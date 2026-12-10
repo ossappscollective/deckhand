@@ -131,9 +131,10 @@ enum ScrcpyControl {
     }
 
     /// `x`/`y` are in the video frame's pixels; `width`/`height` are that frame's size.
-    static func touch(_ action: TouchAction, x: Int, y: Int, width: Int, height: Int) -> Data {
+    static func touch(_ action: TouchAction, x: Int, y: Int, width: Int, height: Int, finger: Int = 0) -> Data {
         var data = Data([2, action.rawValue])
-        data.append(contentsOf: bytes(UInt64.max - 1))   // generic finger
+        // scrcpy's own ids: -2 is the generic finger, -3 the virtual one it puts beside it for a pinch
+        data.append(contentsOf: bytes(finger == 0 ? UInt64.max - 1 : UInt64.max - 2))
         data.append(contentsOf: bytes(Int32(x)))
         data.append(contentsOf: bytes(Int32(y)))
         data.append(contentsOf: bytes(UInt16(width)))
@@ -450,13 +451,14 @@ public final class ScrcpySession: @unchecked Sendable {
 
     // MARK: Input
 
-    public func touch(_ action: TouchAction, x: Double, y: Double) {
+    /// `finger` 0 is the one finger of an ordinary touch; 1 is a second one, for a gesture of two.
+    public func touch(_ action: TouchAction, x: Double, y: Double, finger: Int = 0) {
         let (control, width, height) = lock.withLock { (self.control, self.frameWidth, self.frameHeight) }
         guard let control, width > 0, height > 0 else { return }
         let message = ScrcpyControl.touch(
             ScrcpyControl.TouchAction(rawValue: action.rawValue) ?? .move,
             x: min(max(Int(x * Double(width)), 0), width - 1), y: min(max(Int(y * Double(height)), 0), height - 1),
-            width: width, height: height)
+            width: width, height: height, finger: finger)
         control.write(message)
     }
 
