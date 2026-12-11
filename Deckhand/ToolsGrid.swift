@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The tools of a device, each a tile of the grid with its panel under it.
 enum ToolSection: String, CaseIterable, Hashable {
-    case apps, install, url, library
+    case apps, install, url, share, library
     case location, display, network, notifications, permissions, camera, hardware
     case capture, design
     case tools, device
@@ -24,7 +24,7 @@ enum ToolSection: String, CaseIterable, Hashable {
 
     var group: Group {
         switch self {
-        case .apps, .install, .url, .library: .run
+        case .apps, .install, .url, .share, .library: .run
         case .location, .display, .network, .notifications, .permissions, .camera, .hardware: .conditions
         case .capture, .design: .look
         case .tools, .device: .device
@@ -36,6 +36,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .apps: "square.grid.2x2"
         case .install: "square.and.arrow.down"
         case .url: "link"
+        case .share: "square.and.arrow.up"
         case .library: "shippingbox"
         case .location: "location"
         case .display: "paintbrush"
@@ -57,6 +58,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .apps: "Apps"
         case .install: "Install App"
         case .url: "Open URL"
+        case .share: "Share"
         case .library: "APK Library"
         case .location: "Location"
         case .display: "Display & Developer"

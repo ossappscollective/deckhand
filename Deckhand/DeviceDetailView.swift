@@ -75,6 +75,7 @@ struct DeviceManageContent: View {
         if !targets.isGroup, targets.offers(.launch(app: "")) { result.append(.apps) }
         if targets.offers(.install("")) { result.append(.install) }
         if targets.offers(.openURL("")) { result.append(.url) }
+        if !targets.isGroup, targets.offers(.share(.text(""), app: nil)) { result.append(.share) }
         if !targets.isGroup, device.platform == .android { result.append(.library) }
         if targets.offers(.location(latitude: 0, longitude: 0)) { result.append(.location) }
         if targets.offers(.appearance(dark: true)) { result.append(.display) }
@@ -190,6 +191,7 @@ struct DeviceManageContent: View {
         case .apps: AppsListView(device: device)
         case .install: InstallAppView(targets: targets)
         case .url: OpenURLView(targets: targets)
+        case .share: ShareToAppView(targets: targets)
         case .library: ApkLibrarySection(device: device, usable: usable)
         case .location: LocationToolView(targets: targets.devices, model: location)
         case .display: DisplayToolsView(targets: targets)

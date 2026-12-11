@@ -309,6 +309,16 @@ final class MirrorHostView: NSView {
 
     /// Draws the two fingers: for the gesture that is going on, or for the one a click would start.
     private func showTouches() {
+        if let trackpadPinch, let pinchStart {
+            let pair = trackpadPinch.pair
+            let change = pair.change(from: pinchStart, in: frameSize ?? CGSize(width: 1, height: 1))
+            touches.show(pair, pressed: true, readout: String(format: "×%.2f  %+.0f°", change.scale, change.rotation), in: pictureRect())
+            return
+        }
+        if let trackpadScroll, trackpadScroll.pan, scrollStarted {
+            touches.show(MultiTouchMode.pan.pair(at: trackpadScroll.scroll.point), pressed: true, readout: nil, in: pictureRect())
+            return
+        }
         if let gesture {
             let readout: String? = gesture.mode == .pinch ? frameSize.map { size in
                 let change = gesture.pair.change(from: gesture.start, in: size)
@@ -323,6 +333,126 @@ final class MirrorHostView: NSView {
         } else {
             touches.hide()
         }
+    }
+
+    // MARK: Trackpad
+
+    private enum PinchSource { case magnify, rotate }
+
+    /// The two fingers of a pinch or rotate on the trackpad, and how they began (for the scale and turn so far). A pinch and a
+    /// rotate come as two gestures at once; the fingers lift when both are over.
+    private var trackpadPinch: TrackpadPinch?
+    private var pinchStart: TouchPair?
+    private var pinchSources = Set<PinchSource>()
+
+    /// A two-finger scroll of the trackpad, or the turns of a mouse wheel: one finger dragging the content, or two with ⌥ (to tilt a
+    /// map, or move something the way two fingers do). It touches down once it has moved a few points, so a scroll that goes
+    /// nowhere is not a tap.
+    private var trackpadScroll: (scroll: TrackpadScroll, pan: Bool)?
+    private var scrollStarted = false
+    private var scrollTravel = 0.0
+    private var scrollEnd: DispatchWorkItem?
+    private static let scrollSlop = 6.0
+
+    /// Whether the trackpad may begin a gesture now: the picture takes two fingers and the mouse is not already doing something.
+    private var takesTrackpad: Bool { acceptsInput && acceptsMultiTouch && gesture == nil && !pressed }
+
+    override func magnify(with event: NSEvent) {
+        guard trackPinch(event, source: .magnify) else { return super.magnify(with: event) }
+        trackpadPinch?.magnify(by: Double(event.magnification))
+        movePinch()
+    }
+
+    override func rotate(with event: NSEvent) {
+        guard trackPinch(event, source: .rotate) else { return super.rotate(with: event) }
+        trackpadPinch?.rotate(byDegrees: Double(event.rotation))
+        movePinch()
+    }
+
+    /// Follows the gesture `event` belongs to: puts the fingers down when it begins and lifts them when it ends. True when the
+    /// event moves the fingers.
+    private func trackPinch(_ event: NSEvent, source: PinchSource) -> Bool {
+        switch event.phase {
+        case .began:
+            if trackpadPinch == nil {
+                guard takesTrackpad, let size = frameSize, let point = normalizedPoint(for: event, clamped: false) else { return false }
+                let pinch = TrackpadPinch(at: point, in: size)
+                trackpadPinch = pinch
+                pinchStart = pinch.pair
+                onMultiTouch?(.down, pinch.pair)
+            }
+            pinchSources.insert(source)
+            return true
+        case .changed:
+            return trackpadPinch != nil && pinchSources.contains(source)
+        case .ended, .cancelled:
+            guard pinchSources.remove(source) != nil, pinchSources.isEmpty, let pinch = trackpadPinch else { return false }
+            trackpadPinch = nil
+            pinchStart = nil
+            onMultiTouch?(.up, pinch.pair)
+            showTouches()
+            return false
+        default:
+            return false
+        }
+    }
+
+    private func movePinch() {
+        guard let pair = trackpadPinch?.pair else { return }
+        onMultiTouch?(.move, pair)
+        showTouches()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard trackpadScroll != nil || takesTrackpad else { return super.scrollWheel(with: event) }
+        // the glide after the fingers lift is the app's own, from how fast they left; a touch that is lifted gives it
+        guard event.momentumPhase.isEmpty, !event.phase.contains(.mayBegin) else { return }
+        let phased = !event.phase.isEmpty
+        if trackpadScroll == nil {
+            guard !phased || event.phase.contains(.began), let point = normalizedPoint(for: event, clamped: false) else { return }
+            trackpadScroll = (TrackpadScroll(at: point), event.modifierFlags.contains(.option))
+            scrollStarted = false
+            scrollTravel = 0
+        }
+        // a wheel counts in lines, a trackpad in points
+        let unit = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
+        let picture = pictureRect().size
+        let dx = Double(event.scrollingDeltaX) * unit, dy = Double(event.scrollingDeltaY) * unit
+        trackpadScroll?.scroll.scroll(byX: dx, y: dy, in: picture)
+        scrollTravel += hypot(dx, dy)
+        followScroll()
+        scrollEnd?.cancel()
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            endScroll()
+        } else if !phased {
+            let end = DispatchWorkItem { [weak self] in self?.endScroll() }
+            scrollEnd = end
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: end)
+        }
+    }
+
+    private func followScroll() {
+        guard let (scroll, pan) = trackpadScroll, scrollTravel >= Self.scrollSlop || scrollStarted else { return }
+        if pan {
+            let pair = MultiTouchMode.pan.pair(at: scroll.point)
+            onMultiTouch?(scrollStarted ? .move : .down, pair)
+        } else {
+            onPointer?(scrollStarted ? .move : .down, scroll.point)
+        }
+        scrollStarted = true
+        showTouches()
+    }
+
+    private func endScroll() {
+        scrollEnd?.cancel()
+        scrollEnd = nil
+        guard let (scroll, pan) = trackpadScroll else { return }
+        trackpadScroll = nil
+        if scrollStarted {
+            if pan { onMultiTouch?(.up, MultiTouchMode.pan.pair(at: scroll.point)) } else { onPointer?(.up, scroll.point) }
+        }
+        scrollStarted = false
+        showTouches()
     }
 
     /// Where the aspect-fitted picture is in the view.

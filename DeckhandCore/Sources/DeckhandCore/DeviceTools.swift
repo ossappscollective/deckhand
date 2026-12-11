@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public struct InstalledApp: Identifiable, Sendable, Equatable {
     public let id: String
@@ -23,6 +24,9 @@ public enum DeviceTool: Sendable, Equatable {
     /// One step up or down in the system text size.
     case textSize(larger: Bool)
     case openURL(String)
+    /// Android: hands text or a file to an app as if it had been shared to it (`ACTION_SEND`), to the app of this package or,
+    /// with none, to the one the system asks the person to pick.
+    case share(ShareContent, app: String?)
     /// A local `.app` / `.apk` / `.tar.gz` / `.zip`, or an http(s) URL to one.
     case install(String)
     case location(latitude: Double, longitude: Double)
@@ -62,6 +66,7 @@ public enum DeviceTool: Sendable, Equatable {
         case .install(let source): return "Installing \(name(source))"
         case .pushFile(let path), .copyToFiles(let path): return "Copying \(name(path))"
         case .addMedia(let path): return "Adding \(name(path))"
+        case .share(.file(let path), _): return "Sharing \(name(path))"
         default: return nil
         }
     }
@@ -90,8 +95,22 @@ public enum DeviceTool: Sendable, Equatable {
     public func isSupported(on platform: Platform) -> Bool {
         switch self {
         case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch: platform == .ios
-        case .animations, .showTaps, .reboot, .clearData, .scrcpy, .pushFile: platform == .android
+        case .animations, .showTaps, .reboot, .clearData, .scrcpy, .pushFile, .share: platform == .android
         default: true
+        }
+    }
+}
+
+/// What is shared to an app.
+public enum ShareContent: Sendable, Equatable {
+    case text(String)
+    /// A file on this Mac: an image, a video, a PDF, anything an app takes in.
+    case file(String)
+
+    var kind: String {
+        switch self {
+        case .text: "text"
+        case .file: "file"
         }
     }
 }
@@ -542,6 +561,55 @@ public struct EmulatorTools: Sendable {
 
     public func openURL(_ device: Device, _ url: String) async throws {
         try await adb(device, ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", RemoteShell.quote(url)])
+    }
+
+    /// Shares text or a file to an app the way another app would, with `ACTION_SEND`: to the app of `app` when it is given, and
+    /// otherwise to the app the system's own picker offers. A file is copied to Download first and handed over as a `content://`
+    /// address of the media store with permission to read it, which is what an app expects (a `file://` one is refused).
+    public func share(_ device: Device, _ content: ShareContent, app: String? = nil) async throws {
+        var arguments = ["shell", "am", "start", "-a", "android.intent.action.SEND"]
+        switch content {
+        case .text(let text):
+            arguments += ["-t", "text/plain", "--es", "android.intent.extra.TEXT", RemoteShell.quote(text)]
+        case .file(let path):
+            let remote = try await pushFile(device, path: path)
+            let uri = try await mediaURI(of: remote, on: device)
+            arguments += ["-t", Self.mimeType(ofFile: path), "--eu", "android.intent.extra.STREAM", RemoteShell.quote(uri),
+                          "--grant-read-uri-permission"]
+        }
+        if let app, !app.isEmpty { arguments += ["-p", RemoteShell.quote(app)] }
+        let output = try await adb(device, arguments)
+        // `am start` says it could not start anything on its standard output and still exits with 0
+        if let problem = output.split(separator: "\n").first(where: { $0.hasPrefix("Error") }) {
+            throw ShellError(command: "am start", exitCode: 1, stderr: app.map { "\($0) takes no shared \(content.kind): \(problem)" }
+                                ?? "No app takes shared \(content.kind): \(problem)")
+        }
+    }
+
+    static func mimeType(ofFile path: String) -> String {
+        UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    }
+
+    /// The `content://` address the media store gives a file on the device. The store learns of the file a moment after the scan
+    /// that `pushFile` asks for, so the first looks may find nothing.
+    private func mediaURI(of remotePath: String, on device: Device) async throws -> String {
+        let where_ = "_data='\(remotePath.replacingOccurrences(of: "'", with: "''"))'"
+        for attempt in 0..<8 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(400)) }
+            let rows = try await adb(device, ["shell", "content", "query", "--uri", "content://media/external/file",
+                                              "--projection", "_id", "--where", RemoteShell.quote(where_)])
+            if let id = Self.mediaID(inQuery: rows) { return "content://media/external/file/\(id)" }
+        }
+        throw ShellError(command: "content query", exitCode: 1,
+                         stderr: "The device did not index \((remotePath as NSString).lastPathComponent) in time. Try again.")
+    }
+
+    /// The `_id` of the first row `content query` printed, as in `Row: 0 _id=42`.
+    static func mediaID(inQuery output: String) -> Int? {
+        output.split(separator: "\n").compactMap { line -> Int? in
+            guard line.hasPrefix("Row:"), let range = line.range(of: "_id=") else { return nil }
+            return Int(line[range.upperBound...].prefix { $0.isNumber })
+        }.first
     }
 
     /// Installs an `.apk`, an `.apkm` or `.xapk` (a zip of split APKs), an `.apks` set, or an `.aab` (turned into

@@ -293,7 +293,7 @@ public final class DeviceToolsViewModel {
             orientations[device.id] = next
             didRotate?(device, clockwise)
             return nil
-        case .shell, .scrcpy, .animations, .showTaps, .reboot, .clearData, .pushFile: return nil
+        case .shell, .scrcpy, .animations, .showTaps, .reboot, .clearData, .pushFile, .share: return nil
         case .logs: try await tools.openLogs(device); return nil
         case .revealStorage: try await tools.revealStorage(device); return nil
         case .launch(let app): try await tools.launch(device, app: app); return nil
@@ -333,6 +333,7 @@ public final class DeviceToolsViewModel {
         case .toggleAppearance: return try await tools.toggleAppearance(device) ? "Dark mode on" : "Light mode on"
         case .textSize(let larger): try await tools.changeTextSize(device, larger: larger); return larger ? "Larger text" : "Smaller text"
         case .openURL(let url): try await tools.openURL(device, url); return "Opened URL"
+        case .share(let content, let app): try await tools.share(device, content, app: app); return "Shared \(content.kind)"
         case .install(let source): try await tools.install(device, source: source); return "Installed app"
         case .location(let latitude, let longitude): try await tools.setLocation(device, latitude: latitude, longitude: longitude); return "Location set"
         case .rotate: try await tools.rotate(device); didRotate?(device, true); return nil

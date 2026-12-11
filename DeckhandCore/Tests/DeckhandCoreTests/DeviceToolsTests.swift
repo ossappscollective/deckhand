@@ -876,3 +876,53 @@ private let phoneAdb = "/sdk/platform-tools/adb -s B651C2B2"
     #expect(without.message?.isError == true)
     #expect(without.message?.text.contains("brew install ffmpeg") == true)
 }
+
+// MARK: Share
+
+@Test func sharingTextSendsItToTheAppWithActionSend() async throws {
+    let runner = MockShellRunner()
+    try await emulatorTools(runner).share(avd, .text("it's a\nlink: https://example.com"), app: "com.example.app")
+    #expect(runner.commands == [
+        "\(adb) shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
+            + "'it'\\''s a\nlink: https://example.com' -p 'com.example.app'"])
+}
+
+@Test func sharingTextWithNoAppLeavesThePickingToTheSystem() async throws {
+    let runner = MockShellRunner()
+    try await emulatorTools(runner).share(avd, .text("hello"))
+    #expect(runner.commands == ["\(adb) shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'hello'"])
+}
+
+@Test func sharingAFileHandsOverTheMediaStoreAddressWithPermissionToRead() async throws {
+    let runner = MockShellRunner()
+    let query = "\(adb) shell content query --uri content://media/external/file --projection _id --where "
+        + "'_data='\\''/sdcard/Download/shot.png'\\'''"
+    runner.responses[query] = .success("Row: 0 _id=1234\n")
+    try await emulatorTools(runner).share(avd, .file("/Users/me/shot.png"), app: "com.example.app")
+    #expect(runner.commands == [
+        "\(adb) push /Users/me/shot.png /sdcard/Download/shot.png",
+        "\(adb) shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/shot.png'",
+        query,
+        "\(adb) shell am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM "
+            + "'content://media/external/file/1234' --grant-read-uri-permission -p 'com.example.app'"])
+}
+
+@Test func anAppThatTakesNoSharedTextIsSaidSo() async throws {
+    let runner = MockShellRunner()
+    runner.responses["\(adb) shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'hi' -p 'com.nope'"] =
+        .success("Starting: Intent { act=android.intent.action.SEND pkg=com.nope }\nError: Activity not started, unable to resolve Intent")
+    await #expect(throws: ShellError.self) { try await emulatorTools(runner).share(avd, .text("hi"), app: "com.nope") }
+}
+
+@Test func theIdOfAMediaRowIsReadFromTheQuery() {
+    #expect(EmulatorTools.mediaID(inQuery: "Row: 0 _id=42\n") == 42)
+    #expect(EmulatorTools.mediaID(inQuery: "No result found.\n") == nil)
+    #expect(EmulatorTools.mediaID(inQuery: "") == nil)
+}
+
+@Test func sharingIsAnAndroidToolAndAFileShowsItsName() {
+    #expect(DeviceTool.share(.text("x"), app: nil).isSupported(on: .android))
+    #expect(!DeviceTool.share(.text("x"), app: nil).isSupported(on: .ios))
+    #expect(DeviceTool.share(.file("/tmp/shot.png"), app: nil).activityTitle == "Sharing shot.png")
+    #expect(DeviceTool.share(.text("x"), app: nil).activityTitle == nil)
+}
