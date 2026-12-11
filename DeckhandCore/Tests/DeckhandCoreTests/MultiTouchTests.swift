@@ -101,3 +101,71 @@ private let phone = CGSize(width: 400, height: 800)
     #expect(second[2..<10] == [255, 255, 255, 255, 255, 255, 255, 253])  // its virtual finger, -3
     #expect(first[10...] == second[10...])
 }
+
+// MARK: Trackpad
+
+@Test func aTrackpadPinchStartsAroundThePointer() {
+    let pinch = TrackpadPinch(at: CGPoint(x: 0.5, y: 0.5), in: phone)
+    #expect(pinch.pair.centre == CGPoint(x: 0.5, y: 0.5))
+    // the fingers start flat, at a distance on both sides of the pointer that is the same on screen on both axes
+    #expect(pinch.pair.first.y == pinch.pair.second.y)
+    let spread = pinch.pair.spread(in: phone)
+    #expect(abs(spread - 2 * TrackpadPinch.startRadius * 400) < 1e-6)
+}
+
+@Test func pinchingOutAndInScalesTheDistanceBetweenTheFingers() {
+    var pinch = TrackpadPinch(at: CGPoint(x: 0.5, y: 0.5), in: phone)
+    let start = pinch.pair
+    pinch.magnify(by: 0.5)
+    let out = pinch.pair.change(from: start, in: phone)
+    #expect(abs(out.scale - 1.5) < 1e-9 && abs(out.rotation) < 1e-9)
+    pinch.magnify(by: -1.0 / 3)
+    #expect(abs(pinch.pair.change(from: start, in: phone).scale - 1) < 1e-9)
+}
+
+@Test func rotatingOnTheTrackpadTurnsThePairTheWayTheHandTurns() {
+    var pinch = TrackpadPinch(at: CGPoint(x: 0.5, y: 0.5), in: phone)
+    let start = pinch.pair
+    pinch.rotate(byDegrees: 30)   // counterclockwise
+    let change = pinch.pair.change(from: start, in: phone)
+    #expect(abs(change.rotation + 30) < 1e-9)   // the screen counts clockwise
+    #expect(abs(change.scale - 1) < 1e-9)
+    // counterclockwise: the finger that was on the right goes up on the screen
+    #expect(pinch.pair.first.y < 0.5)
+}
+
+@Test func theFingersOfATrackpadPinchStayOnTheScreen() {
+    var pinch = TrackpadPinch(at: CGPoint(x: 0.9, y: 0.5), in: phone)
+    for _ in 0..<20 { pinch.magnify(by: 0.5) }
+    let pair = pinch.pair
+    for finger in [pair.first, pair.second] {
+        #expect((0...1).contains(finger.x) && (0...1).contains(finger.y))
+    }
+    #expect(pair.spread(in: phone) > 0)
+}
+
+@Test func aTrackpadPinchNeverClosesToOnePoint() {
+    var pinch = TrackpadPinch(at: CGPoint(x: 0.5, y: 0.5), in: phone)
+    for _ in 0..<20 { pinch.magnify(by: -0.5) }
+    #expect(abs(pinch.pair.spread(in: phone) - 2 * TrackpadPinch.minimumRadius * 400) < 1e-6)
+}
+
+@Test func aPinchBeginningAtAnEdgeStartsInsideTheScreen() {
+    let pinch = TrackpadPinch(at: CGPoint(x: 0, y: 1), in: phone)
+    let pair = pinch.pair
+    for finger in [pair.first, pair.second] {
+        #expect((0...1).contains(finger.x) && (0...1).contains(finger.y))
+    }
+}
+
+@Test func aTrackpadScrollMovesTheFingerByThePointsItScrolled() {
+    var scroll = TrackpadScroll(at: CGPoint(x: 0.5, y: 0.5))
+    scroll.scroll(byX: 40, y: -80, in: phone)
+    #expect(abs(scroll.point.x - 0.6) < 1e-9 && abs(scroll.point.y - 0.4) < 1e-9)
+}
+
+@Test func aTrackpadScrollStopsAtTheEdgeOfThePicture() {
+    var scroll = TrackpadScroll(at: CGPoint(x: 0.5, y: 0.9))
+    scroll.scroll(byX: -1000, y: 1000, in: phone)
+    #expect(scroll.point == CGPoint(x: 0, y: 1))
+}
