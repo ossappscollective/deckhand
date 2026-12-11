@@ -79,7 +79,7 @@ private func tools(_ runner: any ShellRunner) -> EmulatorTools {
     let script = NetworkRepair.redirectDNSScript(to: "192.168.50.1")
     #expect(script.contains("-A DECKHAND_DNS -p udp -j DNAT --to-destination 192.168.50.1:53"))
     #expect(script.contains("-A DECKHAND_DNS -p tcp -j DNAT --to-destination 192.168.50.1:53"))
-    #expect(script.contains("-C OUTPUT -d 10.0.2.3 -p $p --dport 53 -j DECKHAND_DNS"))
+    #expect(script.contains("-I OUTPUT -d 10.0.2.3 -p $p --dport 53 -j DECKHAND_DNS"))
     // what is run as root is never built from something that is not an address
     #expect(NetworkRepair.redirectDNSScript(to: "1.1.1.1; reboot").contains("--to-destination 8.8.8.8:53"))
     #expect(!NetworkRepair.redirectDNSScript(to: "1.1.1.1; reboot").contains("reboot"))
@@ -102,6 +102,58 @@ private func tools(_ runner: any ShellRunner) -> EmulatorTools {
 
     runner.responses[command] = .failure(ShellError(command: "adb", exitCode: 127, stderr: "/system/bin/sh: su: inaccessible or not found"))
     await #expect(throws: NetworkRepairError.needsRoot) { try await tools(runner).redirectDNS(pixel, to: "192.168.50.1") }
+}
+
+/// Runs the script that Repair sends to the device against an `iptables` that remembers its chains the way the device's
+/// does, which fails to make a chain that exists. The tests that read the commands from a mock cannot tell that a script
+/// stops at its first failing step; running it can.
+private func runRedirect(to server: String, in directory: URL) throws -> (status: Int32, rules: [String], jumps: [String]) {
+    let fake = directory.appendingPathComponent("iptables")
+    if !FileManager.default.fileExists(atPath: fake.path) {
+        let source = """
+        #!/bin/sh
+        shift 2
+        op="$1"; shift
+        case "$op" in
+          -N) [ -e "$STATE/chain" ] && { echo "iptables: Chain already exists." >&2; exit 1; }; : > "$STATE/chain"; : > "$STATE/rules" ;;
+          -F) : > "$STATE/rules" ;;
+          -A) echo "$*" >> "$STATE/rules" ;;
+          -I) echo "$*" >> "$STATE/jumps" ;;
+          -D) grep -qxF -- "$*" "$STATE/jumps" 2>/dev/null || exit 1
+              awk -v line="$*" '$0 == line && !gone { gone = 1; next } { print }' "$STATE/jumps" > "$STATE/jumps.new" && mv "$STATE/jumps.new" "$STATE/jumps" ;;
+        esac
+        """
+        try source.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", NetworkRepair.redirectDNSScript(to: server)]
+    process.environment = ["PATH": "\(directory.path):/usr/bin:/bin", "STATE": directory.path]
+    try process.run()
+    process.waitUntilExit()
+    func lines(_ name: String) -> [String] {
+        ((try? String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+    return (process.terminationStatus, lines("rules"), lines("jumps"))
+}
+
+@Test func repairingAgainChangesTheServerInsteadOfFailingOnTheChainThatExists() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("redirect-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let first = try runRedirect(to: "192.168.1.1", in: directory)
+    #expect(first.status == 0)
+    #expect(first.rules.count == 2 && first.rules.allSatisfy { $0.hasSuffix("--to-destination 192.168.1.1:53") })
+    #expect(first.jumps.count == 2)
+
+    // the Mac changed network, and with it its DNS server
+    let second = try runRedirect(to: "192.168.50.1", in: directory)
+    #expect(second.status == 0)
+    #expect(second.rules.count == 2 && second.rules.allSatisfy { $0.hasSuffix("--to-destination 192.168.50.1:53") })
+    // and no second jump to the chain
+    #expect(second.jumps.count == 2)
 }
 
 @Test func radiosAreSwitchedOffAndOnAgain() async throws {
@@ -166,6 +218,27 @@ private func tools(_ runner: any ShellRunner) -> EmulatorTools {
     #expect(report == "The network of Pixel_8 is back.")
     #expect(model.bannerIssue(for: pixel) == nil)
     #expect(runner.commands.contains { $0.hasPrefix("\(adb) shell su 0 sh -c ") && $0.contains("--to-destination 192.168.50.1:53") })
+}
+
+@MainActor
+@Test func aDNSServerThatDoesNotAnswerIsReplacedByTheNext() async {
+    // the lookup fails before the repair and after the first server, and works after the second
+    let runner = ScriptedRunner([probe: [.success(unknownHost), .success(unknownHost), .success(answered)], scutil: [.success(scutilOutput)]])
+    let model = makeModel(runner)
+    let report = await model.repairEmulatorNetwork(pixel)
+    #expect(report == "The network of Pixel_8 is back. Its lookups go to 10.1.1.1, as your Mac's own DNS did not answer it.")
+    #expect(model.bannerIssue(for: pixel) == nil)
+    #expect(runner.commands.filter { $0.contains("su 0 sh -c") }.count == 2)
+}
+
+@MainActor
+@Test func publicServersAreTriedAfterTheMacsOwn() async {
+    let runner = ScriptedRunner([probe: [.success(unknownHost)], scutil: [.success("")]])
+    let model = makeModel(runner)
+    _ = await model.repairEmulatorNetwork(pixel)
+    let tried = runner.commands.filter { $0.contains("su 0 sh -c") }
+    #expect(tried.count == 2)
+    #expect(tried[0].contains("8.8.8.8:53") && tried[1].contains("1.1.1.1:53"))
 }
 
 @MainActor
