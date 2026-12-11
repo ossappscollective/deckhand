@@ -729,10 +729,12 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["shell", "cmd connectivity airplane-mode enable; sleep 2; cmd connectivity airplane-mode disable"])
     }
 
-    /// The DNS server of the Mac to give the guest, as the guest reaches it.
-    public func hostDNSServer() async -> String {
+    /// The DNS servers to try for the guest, best first: the ones the Mac uses now, as the guest reaches them, then public ones.
+    public func dnsCandidates() async -> [String] {
         let output = (try? await runner.run("/usr/sbin/scutil", ["--dns"])) ?? ""
-        return NetworkRepair.hostDNSServers(fromScutil: output).first ?? NetworkRepair.fallbackDNS
+        var servers = NetworkRepair.hostDNSServers(fromScutil: output)
+        for server in NetworkRepair.publicDNS where !servers.contains(server) { servers.append(server) }
+        return servers
     }
 
     public func setAnimations(_ device: Device, enabled: Bool) async throws {

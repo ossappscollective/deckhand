@@ -422,16 +422,25 @@ public final class NetworkViewModel {
                 emulatorIssues[device.id] = nil
                 return "The network of \(device.name) works."
             case .dnsDown:
-                try await tools.redirectDNS(device, to: await tools.hostDNSServer())
+                // the Mac's own server first; one that does not answer (a network that changed again, or one the emulator
+                // cannot reach) is replaced by the next, so the repair ends on a server that works
+                var used: String?
+                for (index, server) in await tools.dnsCandidates().enumerated() {
+                    try await tools.redirectDNS(device, to: server)
+                    try? await Task.sleep(for: repairSettle)
+                    if try await tools.networkHealth(device) == .healthy {
+                        used = index == 0 ? "" : " Its lookups go to \(server), as your Mac's own DNS did not answer it."
+                        break
+                    }
+                }
+                guard let used else { return failedRepair(of: device) }
+                emulatorIssues[device.id] = nil
+                return "The network of \(device.name) is back." + used
             case .unreachable:
                 try await tools.resetGuestNetwork(device)
             }
             try? await Task.sleep(for: repairSettle)
-            guard try await tools.networkHealth(device) == .healthy else {
-                let reason = "The repair did not bring the network of \(device.name) back. Restarting it starts it from the network of your Mac."
-                emulatorIssues[device.id] = .needsRestart(reason)
-                return reason
-            }
+            guard try await tools.networkHealth(device) == .healthy else { return failedRepair(of: device) }
             emulatorIssues[device.id] = nil
             return "The network of \(device.name) is back."
         } catch let error as NetworkRepairError {
@@ -442,6 +451,12 @@ public final class NetworkViewModel {
             restore()
             return ErrorMessage.friendly(error)
         }
+    }
+
+    private func failedRepair(of device: Device) -> String {
+        let reason = "The repair did not bring the network of \(device.name) back. Restarting it starts it from the network of your Mac."
+        emulatorIssues[device.id] = .needsRestart(reason)
+        return reason
     }
 
     public func dismissSetupMessage() {

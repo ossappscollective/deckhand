@@ -30,6 +30,9 @@ enum NetworkRepair {
     /// The Mac's own loopback, as the guest reaches it.
     static let hostAlias = "10.0.2.2"
     static let fallbackDNS = "8.8.8.8"
+    /// Public servers to try after the Mac's own: the Mac may not have told its network yet, or may have no resolver the
+    /// emulator can reach.
+    static let publicDNS = ["8.8.8.8", "1.1.1.1"]
 
     /// One lookup: `unknown host` when the resolver gets no answer, which a lookup that resolves but whose packets are lost
     /// (a network that drops ping) does not say. A resolver that never answers takes about ten seconds to give up. `adb shell`
@@ -63,16 +66,18 @@ enum NetworkRepair {
     }
 
     /// Sends every lookup the guest makes to the emulator's forwarder to `server` instead, from a chain of its own so that
-    /// running it again only changes the server. Needs root: it runs under `su`.
+    /// running it again only changes the server. Needs root: it runs under `su`. Making the chain fails when it exists
+    /// already, which is no reason to stop, so that step is followed by `;` where the others need the one before them.
     static func redirectDNSScript(to server: String) -> String {
         let target = isIPv4(server) ? server : fallbackDNS
-        return [
-            "iptables -t nat -N DECKHAND_DNS 2>/dev/null",
+        let jumps = "for p in udp tcp; do "
+            + "while iptables -t nat -D OUTPUT -d \(emulatorDNS) -p $p --dport 53 -j DECKHAND_DNS 2>/dev/null; do :; done; "
+            + "iptables -t nat -I OUTPUT -d \(emulatorDNS) -p $p --dport 53 -j DECKHAND_DNS || exit 1; done"
+        return "iptables -t nat -N DECKHAND_DNS 2>/dev/null; " + [
             "iptables -t nat -F DECKHAND_DNS",
             "iptables -t nat -A DECKHAND_DNS -p udp -j DNAT --to-destination \(target):53",
             "iptables -t nat -A DECKHAND_DNS -p tcp -j DNAT --to-destination \(target):53",
-            "for p in udp tcp; do iptables -t nat -C OUTPUT -d \(emulatorDNS) -p $p --dport 53 -j DECKHAND_DNS 2>/dev/null "
-                + "|| iptables -t nat -I OUTPUT -d \(emulatorDNS) -p $p --dport 53 -j DECKHAND_DNS || exit 1; done",
+            jumps,
         ].joined(separator: " && ")
     }
 }
