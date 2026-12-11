@@ -74,6 +74,27 @@ extension DeckhandMCP {
                 let url = try arguments.string("url")
                 return try await perform(.openURL(url), on: device, ok: "Opened \(url).")
             },
+            MCPTool(name: "share_to_app",
+                    description: "Android only: shares text or a file (an image, a video, a PDF) to an app the way another app's Share "
+                        + "button does (ACTION_SEND), to test how it receives it. Give `app` (a package name) to send it straight "
+                        + "to that app, or leave it out to have the system's picker open. Exactly one of `text` and `path`.",
+                    properties: ["device": Schema.device,
+                                 "text": Schema.string("The text to share."),
+                                 "path": Schema.string("An absolute path of a file on this Mac to share."),
+                                 "app": Schema.string("The package that receives it, such as com.example.app.")]) { arguments in
+                let device = try await device(arguments)
+                let text = try arguments.optionalString("text"), path = try arguments.optionalString("path")
+                let app = try arguments.optionalString("app")
+                let content: ShareContent
+                switch (text, path) {
+                case (let text?, nil): content = .text(text)
+                case (nil, let path?):
+                    guard FileManager.default.fileExists(atPath: path) else { throw MCPToolError("There is no file at \(path).") }
+                    content = .file(path)
+                default: throw MCPToolError("Give either `text` or `path`.")
+                }
+                return try await perform(.share(content, app: app), on: device, ok: "Shared \(content.kind)\(app.map { " to \($0)" } ?? "").")
+            },
             MCPTool(name: "send_file",
                     description: "Copies a file or folder from this Mac to the device. Android: the Download folder. Simulator: photos "
                         + "and videos go to the Photos library, anything else to Files › On My iPhone. Builds are installed instead "

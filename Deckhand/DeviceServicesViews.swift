@@ -129,6 +129,56 @@ struct NotificationsView: View {
     }
 }
 
+// MARK: Share
+
+/// Android: hands text or a file to an app the way another app's Share button does, to test how the app receives it.
+struct ShareToAppView: View {
+    let targets: ToolTargets
+    @Environment(DeviceToolsViewModel.self) private var tools
+    @State private var isFile = false
+    @State private var text = ""
+    @State private var path = ""
+    @State private var app = ""
+    @State private var picks = false
+
+    private var canShare: Bool {
+        (isFile ? !path.isEmpty : !text.isEmpty) && (picks || !app.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("", selection: $isFile) {
+                Text("Text").tag(false)
+                Text("File").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+            if isFile {
+                HStack {
+                    ToolButton(title: "Choose File…", systemImage: "photo") { FilePicker.chooseFile(extensions: []) { path = $0 } }
+                    Text(path.isEmpty ? "An image, a video, a PDF…" : (path as NSString).lastPathComponent)
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            } else {
+                TextField("Text to share", text: $text, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).controlSize(.small).lineLimit(2...6)
+            }
+            if !picks { AppChoice(device: targets.primary, app: $app) }
+            HStack {
+                Toggle("Let the device ask which app", isOn: $picks).toggleStyle(.checkbox).controlSize(.small)
+                Spacer()
+                ToolButton(title: "Share", systemImage: "square.and.arrow.up", action: share).disabled(!canShare)
+            }
+            Hint("The app gets it as ACTION_SEND, the way another app's Share button sends it. A file is copied to Download first.")
+        }
+    }
+
+    private func share() {
+        let content: ShareContent = isFile ? .file(path) : .text(text)
+        let package = picks ? nil : app.trimmingCharacters(in: .whitespaces)
+        Task { await tools.perform(.share(content, app: package), on: targets.devices) }
+    }
+}
+
 // MARK: Permissions and language
 
 struct PermissionsView: View {

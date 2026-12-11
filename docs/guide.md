@@ -37,6 +37,7 @@ Click a device to open its page, or open its **⋯** menu for the quick actions 
 | Screenshot / record | `simctl io` | `screencap` / emulator console `screenrecord` |
 | Dark / light | `simctl ui appearance` | `cmd uimode night` |
 | Open URL | `simctl openurl` | `am start -a VIEW` |
+| Share | none | `am start -a SEND` |
 | Install | `simctl install` | `adb install -r`; `.apkm` / `.xapk` split bundles through `adb install-multiple`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
 | Apps | `simctl listapps`, launch, terminate, uninstall, show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
 | Location | `simctl location set` | `emu geo fix` (position, height and speed) |
@@ -53,9 +54,11 @@ Install accepts a local file or an `http(s)` URL; archives (`.tar.gz`, `.zip`) a
 
 **GIFs.** The Capture card's **Video to GIF…** makes a GIF of any video you choose (a recording of Deckhand's or not), next to it; Settings › Screenshots & recordings › **Also save a GIF of each recording** makes one for every recording; the MCP tool `make_gif` takes a path, a `width` and an `fps`. A GIF is 320 pixels wide at 10 frames a second with a palette made for that video, and what decides its size is how much of the screen moves (a map that scrolls is about 7 MB for ten seconds, an ordinary screen with a few taps a few hundred KB). It needs ffmpeg.
 
-**The tools column** (in the popover page of a device and in the window) is a grid of tiles, one for each tool the device has, in four groups: **Run** (Apps, Install, Open URL, APK Library), **Conditions** (Location, Display, Network, Notifications, Permissions, Camera, Face ID or Emulator), **Look & capture** (Capture, Design) and **Device** (Tools, Device). Click a tile and its panel opens under the grid; the tool you chose last is remembered, and a device that does not have it shows the first it has. **⌥-click** a tile to keep a second tool open under the first (its tile has a dashed outline, and the panel has a close button). A **dot** on a tile says that something of it is on: red for a recording, green for a network capture or a mock-up, a grid or a measuring tool of the Design card. Tools a device does not have (Camera on Android, Face ID on an emulator, most of them on a phone) have no tile, so the others do not move.
+**The tools column** (in the popover page of a device and in the window) is a grid of tiles, one for each tool the device has, in four groups: **Run** (Apps, Install, Open URL, Share, APK Library), **Conditions** (Location, Display, Network, Notifications, Permissions, Camera, Face ID or Emulator), **Look & capture** (Capture, Design) and **Device** (Tools, Device). Click a tile and its panel opens under the grid; the tool you chose last is remembered, and a device that does not have it shows the first it has. **⌥-click** a tile to keep a second tool open under the first (its tile has a dashed outline, and the panel has a close button). A **dot** on a tile says that something of it is on: red for a recording, green for a network capture or a mock-up, a grid or a measuring tool of the Design card. Tools a device does not have (Camera on Android, Face ID on an emulator, most of them on a phone) have no tile, so the others do not move.
 
 When the column is too short for the grid and a panel the grid gives way, as much as is needed and no more: first the names of the groups, then the tiles become **one row of icons** that scrolls sideways (hover for the name), and in a column too short even for that, **one button that opens the list**. The panel keeps at least the room of a few lines of controls and scrolls when it has more. A wider column puts more tiles on a row, so it keeps the full grid at a lower height.
+
+**Share (Android).** The **Share** tool hands text or a file (an image, a video, a PDF) to an app the way another app's Share button does, so you can test how your app receives it. Pick the app (it starts on the one in front, or type a package) and **Share**; with **Let the device ask which app** on, the system's own picker opens instead. A file is copied to `Download` first and handed over as a `content://` address with permission to read it, which is what apps expect. An app that does not take that kind of share is told so in the message. The same is MCP's `share_to_app`. An iOS simulator has no such tool: Apple gives no way to open a share sheet or reach an app's Share Extension from outside. **Open URL** (a deep link or universal link), **Add Media** by drag and drop, and the synced clipboard are what reach an iOS app from outside.
 
 ### Deckhand window
 
@@ -284,7 +287,7 @@ The server is part of the app and works on the same devices and models as the wi
 | --- | --- |
 | Devices | `list_devices`, `device_start` (window, headless or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
-| Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `send_file` |
+| Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `share_to_app`, `send_file` |
 | Environment | `set_location`, `clear_location`, `play_route`, `route_playback`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
 | Services | `current_app`, `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
 | Design | `display_info`, `pick_color`, `measure` |
