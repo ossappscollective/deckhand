@@ -26,7 +26,8 @@ compile app DeckhandShare Sources/App/main.swift Sources/Common/Link.swift
 compile share DeckhandShareExtension -application-extension -parse-as-library \
     -Xlinker -e -Xlinker _NSExtensionMain Sources/Share/ShareViewController.swift Sources/Common/Link.swift
 compile files DeckhandFilesExtension -application-extension -parse-as-library \
-    -Xlinker -e -Xlinker _NSExtensionMain Sources/Files/FileProviderExtension.swift Sources/Common/Link.swift
+    -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker Info/Files.entitlements \
+    Sources/Files/FileProviderExtension.swift Sources/Common/Link.swift
 cp build/app "$app/DeckhandShare"
 cp build/share "$app/PlugIns/Share.appex/Share"
 cp build/files "$app/PlugIns/Files.appex/Files"
@@ -39,7 +40,8 @@ cp Info/Share.plist "$app/PlugIns/Share.appex/Info.plist"
 cp Info/Files.plist "$app/PlugIns/Files.appex/Info.plist"
 # ad hoc is all a simulator asks; the release workflow signs with the Developer ID instead, so the notary service finds nothing
 # unsigned inside the archive
-# (the Files extension keeps what it opens in an app group, which the signature has to carry)
+# (the Files extension keeps what it opens in an app group: a simulator reads the entitlement from the binary, a device-style
+# signature carries it too)
 for bundle in "$app/PlugIns/Share.appex" "$app/PlugIns/Files.appex" "$app"; do
     entitlements=
     [ "$bundle" = "$app/PlugIns/Files.appex" ] && entitlements="--entitlements Info/Files.entitlements"
