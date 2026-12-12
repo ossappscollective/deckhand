@@ -5,6 +5,7 @@ import DeckhandCore
 struct DeckhandApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var viewModel: DeviceListViewModel
+    @State private var sharing: DeviceSharing
     @State private var toolsModel = DeviceToolsViewModel(
         captureDirectory: { Preferences.captureDirectory },
         terminalApp: { Preferences.terminalApp },
@@ -38,10 +39,29 @@ struct DeckhandApp: App {
         Preferences.registerDefaults()
         // a run that crashed while capturing leaves the macOS proxy pointing at a proxy that is gone
         NetworkViewModel.restoreSystemProxyForQuit()
-        _viewModel = State(initialValue: DeviceListViewModel(
+        let list = DeviceListViewModel(
             launchOptions: { Preferences.androidLaunchOptions },
             showPhysicalDevices: { Preferences.showPhysicalDevices },
-            locateSDK: { Preferences.locateSDK() }))
+            locateSDK: { Preferences.locateSDK() })
+        _viewModel = State(initialValue: list)
+        let bridge = DeviceBridgeServer(
+            saveDirectory: { Preferences.shareDirectory },
+            folders: { Preferences.sharedFolders.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) } },
+            copyText: { text in
+                DispatchQueue.main.async {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            })
+        _sharing = State(initialValue: DeviceSharing(
+            server: bridge,
+            locateSDK: { Preferences.locateSDK() },
+            helperAPK: { Bundle.main.path(forResource: "DeckhandHelper", ofType: "apk") },
+            devices: {
+                var seen: Set<String> = []
+                return (list.androidDevices + list.physicalDevices.filter { $0.platform == .android }).filter { seen.insert($0.id).inserted }
+            },
+            isEnabled: { Preferences.shareWithMac }))
     }
 
     var body: some Scene {
@@ -58,7 +78,7 @@ struct DeckhandApp: App {
                 .environment(location)
                 .frame(width: 340, height: 560)
         } label: {
-            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, network: networkModel, onLaunch: startMCP)
+            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, network: networkModel, onLaunch: startBackground)
         }
         .menuBarExtraStyle(.window)
 
@@ -87,11 +107,17 @@ struct DeckhandApp: App {
         Settings {
             SettingsView()
                 .environment(mcpController)
+                .environment(sharing)
         }
     }
 
     /// The MCP server drives the same models as the window, so what an assistant starts or captures shows there. It may be
     /// the only thing that captures, with no window ever opened: the quit clean-up has to know the network model.
+    private func startBackground() {
+        sharing.start()
+        startMCP()
+    }
+
     private func startMCP() {
         AppDelegate.network = networkModel
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,

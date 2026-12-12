@@ -19,7 +19,11 @@ struct SettingsView: View {
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
     @AppStorage(Preferences.networkPortKey) private var networkPort = 0
     @AppStorage(Preferences.routingServerKey) private var routingServer = ""
+    @AppStorage(Preferences.shareWithMacKey) private var shareWithMac = true
+    @AppStorage(Preferences.shareDirectoryKey) private var shareDirectory = ""
+    @State private var sharedFolders = Preferences.sharedFolders
     @Environment(MCPController.self) private var mcp
+    @Environment(DeviceSharing.self) private var sharing
     @State private var launchModel = LaunchAtLoginModel()
     @State private var linkHandler = LinkHandlerModel()
 
@@ -149,6 +153,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            tab("Sharing", "square.and.arrow.down.on.square") { sharingSections }
             tab("MCP", "sparkles") { mcpSections }
             tab("Mirror", "rectangle.on.rectangle") {
             Section("Mirror") {
@@ -186,6 +191,83 @@ struct SettingsView: View {
             launchModel.refresh()
             linkHandler.refresh()
         }
+    }
+
+    @ViewBuilder
+    private var sharingSections: some View {
+        Section("Android devices and this Mac") {
+            Toggle("Share with this Mac", isOn: $shareWithMac)
+            Text("Installs the Deckhand helper on every Android device that is running (an emulator or a phone) and links it to this Mac over adb. Deckhand then appears in the share sheet of every app: text you share goes to the clipboard of this Mac, a file is saved in the folder below. In the file picker of every app, \"Deckhand\" shows the folders you add here.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if shareWithMac {
+                if sharing.readyDeviceIds.isEmpty {
+                    Text("No Android device is ready yet. A device that is running is set up within a few seconds.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label("Ready on \(sharing.readyDeviceIds.count) device\(sharing.readyDeviceIds.count == 1 ? "" : "s")", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                }
+                if let received = sharing.lastReceived {
+                    Text("Last received: \(received.summary) from \(received.deviceName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let error = sharing.error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+
+        Section("Shared from a device") {
+            HStack {
+                TextField("Save files to", text: $shareDirectory, prompt: Text("~/Downloads"))
+                Button("Choose…") {
+                    FilePicker.chooseDirectory { shareDirectory = $0 }
+                }
+            }
+            Text("A file that already exists is kept: the new one gets a number (photo 2.png). iOS simulators are not covered.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .disabled(!shareWithMac)
+
+        Section("Mac folders in the device's file picker") {
+            ForEach(sharedFolders, id: \.self) { folder in
+                HStack {
+                    Image(systemName: "folder")
+                    Text((folder as NSString).abbreviatingWithTildeInPath)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button {
+                        sharedFolders.removeAll { $0 == folder }
+                        Preferences.sharedFolders = sharedFolders
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop sharing this folder")
+                }
+            }
+            Button("Add Folder…") {
+                FilePicker.chooseDirectory { path in
+                    guard !sharedFolders.contains(path) else { return }
+                    sharedFolders.append(path)
+                    Preferences.sharedFolders = sharedFolders
+                }
+            }
+            Text(sharedFolders.isEmpty
+                 ? "No folder is shared: apps on the device see none of your files. Add one to let them open its files, read-only."
+                 : "Apps on the devices can open the files in these folders, and nothing else on the Mac, read-only. Deckhand has to be running.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .disabled(!shareWithMac)
     }
 
     @ViewBuilder

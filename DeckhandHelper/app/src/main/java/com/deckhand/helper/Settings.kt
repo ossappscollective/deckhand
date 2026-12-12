@@ -19,6 +19,11 @@ class Settings(context: Context) {
         get() = preferences.getBoolean("automatic", false)
         set(value) = preferences.edit().putBoolean("automatic", value).apply()
 
+    /** What Deckhand's requests over the Mac link have to carry, given by Deckhand over adb. */
+    var token: String?
+        get() = preferences.getString("token", null)
+        set(value) = preferences.edit().putString("token", value).apply()
+
     fun save(host: String, port: Int) {
         this.host = host
         this.port = port

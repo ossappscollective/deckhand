@@ -19,6 +19,9 @@ nonisolated enum Preferences {
     static let menuBarIndicatorKey = "menuBarIndicator"
     static let deviceClickKey = "deviceClickOpens"
     static let routingServerKey = "locationRoutingServer"
+    static let shareWithMacKey = "shareWithMac"
+    static let shareDirectoryKey = "shareDirectory"
+    static let sharedFoldersKey = "sharedFolders"
     static let mcpEnabledKey = "mcpEnabled"
     static let mcpPortKey = "mcpPort"
     static let mcpTokenKey = "mcpToken"
@@ -27,7 +30,7 @@ nonisolated enum Preferences {
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000,
-                                                    mcpPortKey: 8765, mcpAllowDestructiveKey: true])
+                                                    mcpPortKey: 8765, mcpAllowDestructiveKey: true, shareWithMacKey: true])
     }
 
     static var showPhysicalDevices: Bool { UserDefaults.standard.bool(forKey: showPhysicalDevicesKey) }
@@ -39,6 +42,21 @@ nonisolated enum Preferences {
         return AndroidLaunchOptions(muteAudio: defaults.bool(forKey: muteAudioKey),
                                     hostGraphics: defaults.bool(forKey: hostGraphicsKey),
                                     extraArguments: defaults.string(forKey: extraArgumentsKey) ?? "")
+    }
+
+    static var shareWithMac: Bool { UserDefaults.standard.bool(forKey: shareWithMacKey) }
+
+    /// Where a file shared from a device is saved: Downloads unless another folder is set.
+    static var shareDirectory: URL {
+        let stored = UserDefaults.standard.string(forKey: shareDirectoryKey) ?? ""
+        let path = stored.isEmpty ? NSHomeDirectory() + "/Downloads" : (stored as NSString).expandingTildeInPath
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// The Mac folders that devices can read in their file picker.
+    static var sharedFolders: [String] {
+        get { UserDefaults.standard.stringArray(forKey: sharedFoldersKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: sharedFoldersKey) }
     }
 
     static var makesGIF: Bool { UserDefaults.standard.bool(forKey: makeGIFKey) }
