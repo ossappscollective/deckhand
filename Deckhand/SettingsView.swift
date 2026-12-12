@@ -195,14 +195,14 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var sharingSections: some View {
-        Section("Android devices and this Mac") {
+        Section("Devices and this Mac") {
             Toggle("Share with this Mac", isOn: $shareWithMac)
-            Text("Installs the Deckhand helper on every Android device that is running (an emulator or a phone) and links it to this Mac over adb. Deckhand then appears in the share sheet of every app: text you share goes to the clipboard of this Mac, a file is saved in the folder below. In the file picker of every app, \"Deckhand\" shows the folders you add here.")
+            Text("Installs a small Deckhand app on every Android device (an emulator or a phone) and iOS simulator that is running. Deckhand then appears in the share sheet of every app: text you share goes to the clipboard of this Mac, a file is saved in the folder below. In the file picker of every app (the Files app on iOS), \"Deckhand\" shows the folders you add here. On an iOS simulator, turn Deckhand on once: in the share sheet under More, and in Files under Browse › ⋯ › Edit.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if shareWithMac {
                 if sharing.readyDeviceIds.isEmpty {
-                    Text("No Android device is ready yet. A device that is running is set up within a few seconds.")
+                    Text("No device is ready yet. A device that is running is set up within a few seconds.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -230,7 +230,7 @@ struct SettingsView: View {
                     FilePicker.chooseDirectory { shareDirectory = $0 }
                 }
             }
-            Text("A file that already exists is kept: the new one gets a number (photo 2.png). iOS simulators are not covered.")
+            Text("A file that already exists is kept: the new one gets a number (photo 2.png).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

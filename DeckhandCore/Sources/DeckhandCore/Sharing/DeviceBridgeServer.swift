@@ -23,6 +23,8 @@ public final class DeviceBridgeServer: @unchecked Sendable {
         let descriptor: Int32
         let path: String
         let token: String
+        /// One socket for all the simulators: a request says which one it comes from.
+        let namesDevice: Bool
     }
 
     private let saveDirectory: @Sendable () -> URL
@@ -43,8 +45,9 @@ public final class DeviceBridgeServer: @unchecked Sendable {
 
     public func isListening(deviceId: String) -> Bool { lock.withLock { listeners[deviceId] != nil } }
 
-    /// Listens on `path` for the helper of `deviceId`, which has to say `token`.
-    public func listen(path: String, deviceId: String, token: String) throws {
+    /// Listens on `path` for the helper of `deviceId`, which has to say `token`. With `namesDevice`, the requests say which device they
+    /// come from (a simulator's id), as one socket serves all the simulators.
+    public func listen(path: String, deviceId: String, token: String, namesDevice: Bool = false) throws {
         stopListening(deviceId: deviceId)
         unlink(path)
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -74,7 +77,7 @@ public final class DeviceBridgeServer: @unchecked Sendable {
         }
         // only this user's processes may connect
         chmod(path, 0o600)
-        let listener = Listener(descriptor: descriptor, path: path, token: token)
+        let listener = Listener(descriptor: descriptor, path: path, token: token, namesDevice: namesDevice)
         lock.withLock { listeners[deviceId] = listener }
         let thread = Thread { [weak self] in self?.acceptLoop(listener, deviceId: deviceId) }
         thread.name = "deckhand.bridge.accept"
@@ -101,7 +104,7 @@ public final class DeviceBridgeServer: @unchecked Sendable {
             }
             let channel = SocketChannel(descriptor: client)
             let thread = Thread { [weak self] in
-                self?.serve(channel, token: listener.token, deviceId: deviceId)
+                self?.serve(channel, token: listener.token, deviceId: deviceId, namesDevice: listener.namesDevice)
                 channel.close()
             }
             thread.name = "deckhand.bridge.client"
@@ -111,7 +114,7 @@ public final class DeviceBridgeServer: @unchecked Sendable {
 
     // MARK: Requests
 
-    private func serve(_ channel: SocketChannel, token: String, deviceId: String) {
+    private func serve(_ channel: SocketChannel, token: String, deviceId: String, namesDevice: Bool) {
         let reader = ByteReader(channel)
         while let line = try? reader.readLine() {
             guard let request = try? JSONDecoder().decode(JSONValue.self, from: line), request["token"]?.string == token else {
@@ -119,7 +122,8 @@ public final class DeviceBridgeServer: @unchecked Sendable {
                 return
             }
             do {
-                try handle(request, reader: reader, channel: channel, deviceId: deviceId)
+                let source = namesDevice ? (request["device"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? deviceId) : deviceId
+                try handle(request, reader: reader, channel: channel, deviceId: source)
             } catch let error as ChannelError {
                 // the connection is gone or out of step: nothing more to say on it
                 _ = error

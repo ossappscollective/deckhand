@@ -8,10 +8,11 @@ private struct SharingError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Sharing between Android devices and this Mac: what you share to Deckhand on a device arrives here (text on the clipboard, a
+/// Sharing between Android devices and iOS simulators and this Mac: what you share to Deckhand on a device arrives here (text on the clipboard, a
 /// file in a folder), and the device's file picker shows the folders you chose. The helper app on each device does its part and
 /// reaches `DeviceBridgeServer` through `adb reverse`; this keeps the devices that are up ready for it: the helper installed, the
-/// socket listening, the `adb reverse` in place (it is lost when adb restarts or the device reboots, so it is checked again).
+/// socket listening, the `adb reverse` in place (it is lost when adb restarts or the device reboots, so it is checked again). An iOS
+/// simulator needs only the share app installed: its extensions find Deckhand's one socket through a file that says where it is.
 @MainActor
 @Observable
 public final class DeviceSharing {
@@ -35,6 +36,8 @@ public final class DeviceSharing {
     private let socketDirectory: String
     private let interval: Duration
     private let makeToken: @Sendable () -> String
+    private let iosApp: IOSShareApp
+    private let configPath: String
     private var task: Task<Void, Never>?
     private var failures: [String: (message: String, at: ContinuousClock.Instant)] = [:]
     private var knownDevices: [String: Device] = [:]
@@ -43,7 +46,10 @@ public final class DeviceSharing {
                 locateSDK: @escaping @Sendable () -> AndroidSDK?, helperAPK: @escaping @Sendable () -> String?,
                 devices: @escaping @MainActor () -> [Device], isEnabled: @escaping @Sendable () -> Bool,
                 socketDirectory: String = "/tmp", interval: Duration = .seconds(6),
-                makeToken: @escaping @Sendable () -> String = { UUID().uuidString }) {
+                makeToken: @escaping @Sendable () -> String = { UUID().uuidString }, iosApp: IOSShareApp = IOSShareApp(),
+                configPath: String = NSHomeDirectory() + "/Library/Application Support/Deckhand/Sharing/ios.json") {
+        self.iosApp = iosApp
+        self.configPath = configPath
         self.server = server
         self.runner = runner
         self.locateSDK = locateSDK
@@ -72,8 +78,14 @@ public final class DeviceSharing {
     public func stop() {
         task?.cancel()
         task = nil
+        stopSimulatorListener()
         for id in readyDeviceIds { teardown(id) }
     }
+
+    /// The socket the extensions of every simulator connect to.
+    func simulatorSocketPath() -> String { "\(socketDirectory)/deckhand-bridge-\(getuid())-ios.sock" }
+
+    private static let simulatorsId = "ios-simulators"
 
     func socketPath(for device: Device) -> String {
         let name = String(device.id.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" })
@@ -84,26 +96,71 @@ public final class DeviceSharing {
     public func sync() async {
         guard isEnabled() else {
             for id in readyDeviceIds { await release(id) }
+            stopSimulatorListener()
             error = nil
             return
         }
-        guard let sdk = locateSDK() else {
-            error = "Android SDK not found — set path in Settings"
-            return
-        }
-        let present = devices().filter { $0.platform == .android && $0.state == .running && $0.serial != nil }
+        let running = devices().filter { $0.state == .running }
+        let simulators = running.filter { $0.platform == .ios && !$0.isPhysical }
+        let present = running.filter { $0.platform == .android && $0.serial != nil } + simulators
         for id in readyDeviceIds where !present.contains(where: { $0.id == id }) { teardown(id) }
+        if simulators.isEmpty { stopSimulatorListener() }
         failures = failures.filter { id, _ in present.contains { $0.id == id } }
+        let sdk = locateSDK()
         for device in present {
             if let failure = failures[device.id], ContinuousClock.now - failure.at < .seconds(60) { continue }
             do {
-                try await prepare(device, sdk: sdk)
+                if device.platform == .ios {
+                    try await prepareSimulator(device)
+                } else if let sdk {
+                    try await prepare(device, sdk: sdk)
+                } else {
+                    throw SharingError("Android SDK not found — set path in Settings")
+                }
                 failures[device.id] = nil
             } catch {
                 failures[device.id] = (ErrorMessage.friendly(error), .now)
             }
         }
         error = failures.values.map(\.message).first
+    }
+
+    private func prepareSimulator(_ device: Device) async throws {
+        if readyDeviceIds.contains(device.id), server.isListening(deviceId: Self.simulatorsId) { return }
+        try startSimulatorListener()
+        try await iosApp.install(on: device.id)
+        knownDevices[device.id] = device
+        readyDeviceIds.insert(device.id)
+    }
+
+    private func startSimulatorListener() throws {
+        guard !server.isListening(deviceId: Self.simulatorsId) else { return }
+        let path = simulatorSocketPath()
+        let token = makeToken()
+        try server.listen(path: path, deviceId: Self.simulatorsId, token: token, namesDevice: true)
+        // where the extensions in the simulators find the socket: the file is the only thing they need from Deckhand
+        let config = try JSONSerialization.data(withJSONObject: ["socket": path, "token": token])
+        let configPath = configPath
+        do {
+            try FileManager.default.createDirectory(atPath: (configPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try config.write(to: URL(fileURLWithPath: configPath), options: .atomic)
+            chmod(configPath, 0o600)
+        } catch {
+            server.stopListening(deviceId: Self.simulatorsId)
+            throw error
+        }
+        ArmedInspector.shared.set("bridge-ios") {
+            unlink(path)
+            unlink(configPath)
+        }
+    }
+
+    private func stopSimulatorListener() {
+        guard server.isListening(deviceId: Self.simulatorsId) else { return }
+        server.stopListening(deviceId: Self.simulatorsId)
+        try? FileManager.default.removeItem(atPath: configPath)
+        ArmedInspector.shared.clear("bridge-ios")
+        for id in readyDeviceIds where knownDevices[id]?.platform == .ios { teardown(id) }
     }
 
     private func prepare(_ device: Device, sdk: AndroidSDK) async throws {
@@ -145,7 +202,7 @@ public final class DeviceSharing {
 
     /// The device is gone or sharing is off: stop listening and take the reverse away.
     private func release(_ id: String) async {
-        if let device = knownDevices[id], let serial = device.serial, let adb = locateSDK()?.adbPath {
+        if let device = knownDevices[id], device.platform == .android, let serial = device.serial, let adb = locateSDK()?.adbPath {
             _ = try? await runner.run(adb, ["-s", serial, "reverse", "--remove", "localabstract:\(DeviceBridgeServer.socketName)"])
         }
         teardown(id)

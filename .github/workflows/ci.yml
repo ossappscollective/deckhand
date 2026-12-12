@@ -23,6 +23,8 @@ jobs:
         run: DeckhandInspector/build.sh
       - name: Build the Android inspector
         run: DeckhandInspectorAndroid/build.sh
+      - name: Build the simulator share app
+        run: DeckhandShareIOS/build.sh
       - name: Build app
         run: xcodebuild -project Deckhand.xcodeproj -scheme Deckhand -destination 'platform=macOS,arch=arm64' build
 

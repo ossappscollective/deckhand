@@ -119,7 +119,7 @@ private struct Bridge {
     let path: String
     let root: URL
 
-    init() throws {
+    init(namesDevice: Bool = false) throws {
         root = try scratch()
         saved = root.appendingPathComponent("Downloads")
         shared = root.appendingPathComponent("Shared")
@@ -130,7 +130,7 @@ private struct Bridge {
         server = DeviceBridgeServer(saveDirectory: { saved }, folders: { [shared] }, copyText: { received.addText($0) })
         server.onReceive = { received.addShare($0, $1) }
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-        try server.listen(path: path, deviceId: "Pixel", token: "secret")
+        try server.listen(path: path, deviceId: "Pixel", token: "secret", namesDevice: namesDevice)
     }
 
     func finish() {
@@ -300,14 +300,118 @@ private func makeSharing(_ runner: MockShellRunner, devices: @escaping @MainActo
 }
 
 @MainActor
-@Test func iosDevicesAndPhonesThatAreNotUsableAreSkipped() async throws {
+@Test func phonesThatAreNotUsableAreSkipped() async throws {
     let directory = try scratch()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = MockShellRunner()
-    let simulator = Device(id: "UDID", name: "iPhone", platform: .ios, osVersion: "iOS 27", state: .running)
     let unauthorized = Device(id: "ABC", name: "Phone", platform: .android, osVersion: "API 35", state: .unavailable, serial: "ABC", isPhysical: true)
-    let sharing = makeSharing(runner, devices: { [simulator, unauthorized] }, directory: directory)
+    let iPhone = Device(id: "0000-UDID", name: "iPhone", platform: .ios, osVersion: "iOS 27", state: .running, isPhysical: true)
+    let sharing = makeSharing(runner, devices: { [unauthorized, iPhone] }, directory: directory)
     await sharing.sync()
     #expect(sharing.readyDeviceIds.isEmpty)
     #expect(runner.commands.isEmpty)
+}
+
+// MARK: iOS simulators
+
+private func makeShareArchive(in directory: URL, content: String = "build 1") throws -> String {
+    let app = directory.appendingPathComponent("src/DeckhandShare.app")
+    try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+    try Data(content.utf8).write(to: app.appendingPathComponent("DeckhandShare"))
+    let zip = directory.appendingPathComponent("DeckhandShareIOS.zip")
+    try? FileManager.default.removeItem(at: zip)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    process.arguments = ["-c", "-k", "--keepParent", app.path, zip.path]
+    try process.run()
+    process.waitUntilExit()
+    return zip.path
+}
+
+private let iPhone17 = Device(id: "1EB2", name: "iPhone 17", platform: .ios, osVersion: "iOS 27", state: .running)
+
+@MainActor
+private func makeSimulatorSharing(_ runner: MockShellRunner, directory: URL, archive: String?, devices: @escaping @MainActor () -> [Device] = { [iPhone17] },
+                                  enabled: @escaping @Sendable () -> Bool = { true }) -> DeviceSharing {
+    let server = DeviceBridgeServer(saveDirectory: { directory }, folders: { [] }, copyText: { _ in })
+    let app = IOSShareApp(runner: runner, bundled: { archive }, supportDirectory: directory.appendingPathComponent("ios").path)
+    return DeviceSharing(server: server, runner: runner, locateSDK: { nil }, helperAPK: { nil }, devices: devices, isEnabled: enabled,
+                         socketDirectory: directory.path, makeToken: { "tok" }, iosApp: app,
+                         configPath: directory.appendingPathComponent("config/ios.json").path)
+}
+
+@MainActor
+@Test func aRunningSimulatorGetsTheShareAppAndTheFileThatSaysWhereDeckhandIs() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runner = MockShellRunner()
+    // not on the simulator yet
+    runner.responses["/usr/bin/xcrun simctl get_app_container 1EB2 com.deckhand.share"] = .failure(ShellError(command: "simctl", exitCode: 2, stderr: "No such file"))
+    let sharing = makeSimulatorSharing(runner, directory: directory, archive: try makeShareArchive(in: directory))
+    await sharing.sync()
+    #expect(sharing.readyDeviceIds == ["1EB2"])
+    #expect(sharing.error == nil)
+    let installs = runner.commands.filter { $0.hasPrefix("/usr/bin/xcrun simctl install 1EB2 ") }
+    #expect(installs.count == 1 && installs[0].hasSuffix("/DeckhandShare.app"))
+    #expect(runner.commands.contains("/usr/bin/xcrun simctl launch 1EB2 com.deckhand.share --register"))
+    let config = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("config/ios.json"))) as? [String: String]
+    #expect(config?["token"] == "tok" && config?["socket"] == sharing.simulatorSocketPath())
+    #expect(FileManager.default.fileExists(atPath: sharing.simulatorSocketPath()))
+    sharing.stop()
+    #expect(!FileManager.default.fileExists(atPath: sharing.simulatorSocketPath()))
+    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("config/ios.json").path))
+}
+
+@MainActor
+@Test func theShareAppIsInstalledAgainOnlyWhenItChangedOrWentMissing() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runner = MockShellRunner()
+    let archive = try makeShareArchive(in: directory)
+    let app = IOSShareApp(runner: runner, bundled: { archive }, supportDirectory: directory.appendingPathComponent("ios").path)
+    try await app.install(on: "1EB2")
+    try await app.install(on: "1EB2")
+    #expect(runner.commands.filter { $0.contains("simctl install") }.count == 1)
+    // another build
+    let newer = try makeShareArchive(in: directory, content: "build 2")
+    let upgraded = IOSShareApp(runner: runner, bundled: { newer }, supportDirectory: directory.appendingPathComponent("ios").path)
+    try await upgraded.install(on: "1EB2")
+    #expect(runner.commands.filter { $0.contains("simctl install") }.count == 2)
+    // an erased simulator
+    runner.responses["/usr/bin/xcrun simctl get_app_container 1EB2 com.deckhand.share"] = .failure(ShellError(command: "simctl", exitCode: 2, stderr: ""))
+    try await upgraded.install(on: "1EB2")
+    #expect(runner.commands.filter { $0.contains("simctl install") }.count == 3)
+}
+
+@MainActor
+@Test func aBuildWithoutTheShareAppSaysSo() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let sharing = makeSimulatorSharing(MockShellRunner(), directory: directory, archive: nil)
+    await sharing.sync()
+    #expect(sharing.readyDeviceIds.isEmpty)
+    #expect(sharing.error?.contains("no share app for iOS simulators") == true)
+}
+
+@MainActor
+@Test func theSimulatorSocketGoesWhenTheLastSimulatorDoes() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runner = MockShellRunner()
+    nonisolated(unsafe) var present = [iPhone17]
+    let sharing = makeSimulatorSharing(runner, directory: directory, archive: try makeShareArchive(in: directory), devices: { present })
+    await sharing.sync()
+    #expect(FileManager.default.fileExists(atPath: sharing.simulatorSocketPath()))
+    present = []
+    await sharing.sync()
+    #expect(sharing.readyDeviceIds.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: sharing.simulatorSocketPath()))
+}
+
+@Test func theSocketOfAllSimulatorsNamesTheSimulatorOfEachRequest() throws {
+    let bridge = try Bridge(namesDevice: true)
+    defer { bridge.finish() }
+    let client = try Client(path: bridge.path)
+    try client.request(["op": .string("text"), "size": .int(2), "device": .string("1EB2")], body: Data("hi".utf8))
+    #expect(bridge.received.all.first?.1 == "1EB2")
 }

@@ -59,9 +59,10 @@ struct DeckhandApp: App {
             helperAPK: { Bundle.main.path(forResource: "DeckhandHelper", ofType: "apk") },
             devices: {
                 var seen: Set<String> = []
-                return (list.androidDevices + list.physicalDevices.filter { $0.platform == .android }).filter { seen.insert($0.id).inserted }
+                return (list.androidDevices + list.iosDevices + list.physicalDevices.filter { $0.platform == .android }).filter { seen.insert($0.id).inserted }
             },
-            isEnabled: { Preferences.shareWithMac }))
+            isEnabled: { Preferences.shareWithMac },
+            iosApp: IOSShareApp(bundled: { Bundle.main.path(forResource: "DeckhandShareIOS", ofType: "zip") })))
     }
 
     var body: some Scene {
