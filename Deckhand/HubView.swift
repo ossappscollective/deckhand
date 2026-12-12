@@ -23,8 +23,11 @@ struct HubView: View {
     @Environment(MCPController.self) private var mcp
     @Environment(NetworkViewModel.self) private var network
     @State private var dropTargeted = false
-    /// How much of the window the tools column takes, as a share: resizing the window scales both columns.
-    @AppStorage("hubInspectorFraction") private var inspectorFraction = 0.38
+    /// The width the tools column gets when the window is fitted to the pictures, and where the divider was last dragged.
+    @AppStorage("hubInspectorWidth") private var inspectorWidth = 400.0
+    /// The width the pictures keep while the window is resized: the tools column takes the growth and gives up room first.
+    /// Nil until the window is fitted or the divider dragged; the column's own width is used then.
+    @State private var preferredMirror: CGFloat?
     @State private var dragStartWidth: CGFloat?
     @State private var creating: Platform?
     /// Whether the window shows the app library in place of a device.
@@ -541,7 +544,7 @@ struct HubView: View {
     private func detailWidth(forStage width: CGFloat) -> CGFloat {
         showInspector
             ? WindowSizing.detailWidth(pictureHeight: width, aspect: 1, showsInspector: true,
-                                       inspectorFraction: CGFloat(inspectorFraction), inspectorMinimum: inspectorMin)
+                                       inspectorWidth: CGFloat(inspectorWidth), inspectorMinimum: inspectorMin)
             : width
     }
 
@@ -572,6 +575,7 @@ struct HubView: View {
         guard let fit, let target = windowSize(forStage: fit.size, sidebarChange: sidebarChange, keepsHeight: keepsHeight),
               windowFit.setSize(width: target.width, height: keepsHeight ? nil : target.height, duration: Self.panelDuration)
         else { return false }
+        preferredMirror = fit.size.width
         if pins {
             let detail = detailWidth(forStage: fit.size.width)
             pinnedSplit = PinnedSplit(mirror: fit.size.width, inspector: showInspector ? max(detail - fit.size.width, 0) : 0)
@@ -742,14 +746,16 @@ struct HubView: View {
     /// Height of the button strip under the picture; it is part of the column but not of the picture.
     static let barHeight: CGFloat = 46
 
-    /// The mirror takes what the tools column leaves; the column is a share of the window that never gets narrower
-    /// than its content needs.
+    /// The mirror keeps its width and the tools column takes what the window gains or loses, down to what its content
+    /// needs; after that the mirror shrinks.
     private func splitWidths(total: CGFloat) -> (mirror: CGFloat, inspector: CGFloat) {
         guard showMirror else { return (0, total) }
         if let pinnedSplit { return (pinnedSplit.mirror, pinnedSplit.inspector) }
         guard showInspector else { return (total, 0) }
-        let inspector = min(max(total * inspectorFraction, inspectorMin), max(total - Self.mirrorMin, inspectorMin))
-        return (total - inspector, inspector)
+        let preferred = preferredMirror ?? total - max(CGFloat(inspectorWidth), inspectorMin)
+        let split = WindowSizing.split(total: total, preferredMirror: preferred, mirrorMinimum: Self.mirrorMin,
+                                       inspectorMinimum: inspectorMin)
+        return (split.mirror, split.inspector)
     }
 
     private static let mirrorMin: CGFloat = 220
@@ -765,7 +771,8 @@ struct HubView: View {
                             let start = dragStartWidth ?? inspector
                             dragStartWidth = start
                             let width = min(max(start - value.translation.width, inspectorMin), max(total - Self.mirrorMin, inspectorMin))
-                            inspectorFraction = Double(width / total)
+                            inspectorWidth = Double(width)
+                            preferredMirror = total - width
                         }
                         .onEnded { _ in dragStartWidth = nil })
             }
