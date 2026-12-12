@@ -548,7 +548,8 @@ struct DeckhandMCPTests {
                                                             "speed_kmh": 36, "speed_factor": 2])
         #expect(!started.isError, "\(started.text)")
         #expect(started.text.hasPrefix("Playing route 3.2 km, 2 min"))
-        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl location SIM-1 set 48.8584,2.2945"))
+        // the first fix of a moving route is a short run that ends on the start, so that the simulator has a heading
+        #expect(harness.runner.commands.contains { $0.hasPrefix("/usr/bin/xcrun simctl location SIM-1 start --speed=20") && $0.hasSuffix(" 48.8584,2.2945") })
         #expect(harness.location.playback == .playing)
         #expect(harness.location.speedFactor == 2)
         let status = try await harness.call("route_playback", ["action": "status"])

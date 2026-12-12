@@ -335,7 +335,9 @@ public final class DeviceToolsViewModel {
         case .openURL(let url): try await tools.openURL(device, url); return "Opened URL"
         case .share(let content, let app): try await tools.share(device, content, app: app); return "Shared \(content.kind)"
         case .install(let source): try await tools.install(device, source: source); return "Installed app"
-        case .location(let latitude, let longitude): try await tools.setLocation(device, latitude: latitude, longitude: longitude); return "Location set"
+        case .location(let latitude, let longitude):
+            try await tools.setLocation(device, sample: LocationSample(point: GeoPoint(latitude: latitude, longitude: longitude)))
+            return "Location set"
         case .rotate: try await tools.rotate(device); didRotate?(device, true); return nil
         case .rotateLeft: try await tools.rotate(device, clockwise: false); didRotate?(device, false); return nil
         case .animations(let enabled): try await tools.setAnimations(device, enabled: enabled); return enabled ? "Animations on" : "Animations off"
