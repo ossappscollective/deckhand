@@ -235,6 +235,11 @@ public final class LocationViewModel {
                 return
             }
         }
+        if let sdk = locateSDK() {
+            for device in devices where device.platform == .android {
+                await EmulatorTools(runner: runner, sdk: sdk).releaseLocation(device)
+            }
+        }
         lastSent = nil
         say(ios.isEmpty ? "Android keeps its last position: set another one" : "Location cleared")
     }

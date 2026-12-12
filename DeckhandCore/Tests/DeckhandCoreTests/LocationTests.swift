@@ -442,16 +442,62 @@ private let simulator = Device(id: "UDID-1", name: "iPhone 16 Pro", platform: .i
 private let emulator = Device(id: "Pixel_8", name: "Pixel_8", platform: .android, osVersion: "API 35", state: .running, serial: "emulator-5554")
 private let adbCommand = "/sdk/platform-tools/adb -s emulator-5554"
 
-@Test func anEmulatorIsToldItsSpeedInKnotsAndItsHeight() async throws {
+private func emulatorTools(_ runner: MockShellRunner, helper: HelperLocationState = HelperLocationState()) -> EmulatorTools {
+    EmulatorTools(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd", namer: .live, temporaryDirectory: "/tmp", helperLocation: helper)
+}
+
+private let helperAnswer = "Broadcasting: Intent { act=com.deckhand.helper.SET_LOCATION }\nBroadcast completed: result=1"
+
+@Test func anEmulatorWithoutTheHelperIsToldItsSpeedInKnotsAndItsHeight() async throws {
     let runner = MockShellRunner()
-    let tools = EmulatorTools(runner: runner, sdk: AndroidSDK(root: "/sdk"))
+    let tools = emulatorTools(runner)
     try await tools.setLocation(emulator, sample: LocationSample(point: GeoPoint(latitude: 48.8584, longitude: 2.2945, elevation: 35), speed: 10, bearing: 90))
     try await tools.setLocation(emulator, sample: LocationSample(point: GeoPoint(latitude: 48.8584, longitude: 2.2945)))
     try await tools.setLocation(emulator, sample: LocationSample(point: GeoPoint(latitude: 0.00001, longitude: -0.5, elevation: 12.34)))
-    #expect(runner.commands == [
+    // the helper is tried once, and not again while it is known not to be there
+    #expect(runner.commands.count == 4)
+    #expect(runner.commands[0].hasPrefix("\(adbCommand) shell appops set com.deckhand.helper android:mock_location allow; am broadcast"))
+    #expect(Array(runner.commands.dropFirst()) == [
         "\(adbCommand) emu geo fix 2.2945 48.8584 35 10 19.44",
         "\(adbCommand) emu geo fix 2.2945 48.8584",
         "\(adbCommand) emu geo fix -0.5 0.00001 12.3"])
+}
+
+@Test func anEmulatorWithTheHelperGetsTheBearingToo() async throws {
+    let runner = MockShellRunner()
+    let sample = LocationSample(point: GeoPoint(latitude: 48.8584, longitude: 2.2945, elevation: 35), speed: 10, bearing: 90)
+    let command = AndroidHelper.locationCommand(for: sample)
+    #expect(command == "appops set com.deckhand.helper android:mock_location allow; am broadcast --receiver-foreground "
+        + "-n com.deckhand.helper/.LocationReceiver -a com.deckhand.helper.SET_LOCATION --ed latitude 48.8584 --ed longitude 2.2945 "
+        + "--ed altitude 35 --ed speed 10 --ed bearing 90")
+    runner.responses["\(adbCommand) shell \(command)"] = .success(helperAnswer)
+    let tools = emulatorTools(runner)
+    try await tools.setLocation(emulator, sample: sample)
+    try await tools.setLocation(emulator, sample: sample)
+    #expect(runner.commands == ["\(adbCommand) shell \(command)", "\(adbCommand) shell \(command)"])
+    #expect(AndroidHelper.locationCommand(for: LocationSample(point: GeoPoint(latitude: -1, longitude: -2))).hasSuffix("--ed latitude -1 --ed longitude -2"))
+}
+
+@Test func theHelperIsTriedAgainAfterAWhile() async throws {
+    let state = HelperLocationState(retryAfter: 30)
+    let start = Date(timeIntervalSince1970: 1000)
+    #expect(state.shouldTry("emulator-5554", now: start))
+    state.record("emulator-5554", worked: false, now: start)
+    #expect(!state.shouldTry("emulator-5554", now: start.addingTimeInterval(10)))
+    #expect(state.shouldTry("emulator-5555", now: start.addingTimeInterval(10)))
+    #expect(state.shouldTry("emulator-5554", now: start.addingTimeInterval(31)))
+    state.record("emulator-5554", worked: true, now: start.addingTimeInterval(31))
+    #expect(state.shouldTry("emulator-5554", now: start.addingTimeInterval(32)))
+}
+
+@Test func releasingTheLocationTellsTheHelperAndOnlyIfItIsThere() async throws {
+    let runner = MockShellRunner()
+    let state = HelperLocationState()
+    await emulatorTools(runner, helper: state).releaseLocation(emulator)
+    #expect(runner.commands == ["\(adbCommand) shell \(AndroidHelper.clearLocationCommand)"])
+    state.record("emulator-5554", worked: false)
+    await emulatorTools(runner, helper: state).releaseLocation(emulator)
+    #expect(runner.commands.count == 1)
 }
 
 @Test func aSimulatorThatMovesIsToldWhichWayItGoes() async throws {
@@ -502,7 +548,8 @@ private struct Rig {
     let model = rig.model()
     model.setTargets([simulator, emulator])
     await model.setPoint(paris)
-    #expect(Set(rig.runner.commands) == [
+    // the emulator is first asked to take it through the helper, which the mock runner does not have
+    #expect(Set(rig.runner.commands.filter { !$0.contains(" shell appops ") }) == [
         "/usr/bin/xcrun simctl location UDID-1 set 48.8584,2.2945",
         "\(adbCommand) emu geo fix 2.2945 48.8584"])
     #expect(model.pin == paris)

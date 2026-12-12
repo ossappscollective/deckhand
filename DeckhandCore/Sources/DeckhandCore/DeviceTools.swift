@@ -453,6 +453,7 @@ public struct EmulatorTools: Sendable {
     private let namer: CaptureNamer
     private let temporaryDirectory: String
     private let locateBundletool: @Sendable () -> String?
+    private let helperLocation: HelperLocationState
     /// How long a phone's recorder is given to finish its file when it is stopped.
     var phoneRecordingSettle: Duration = .seconds(1.5)
 
@@ -461,7 +462,9 @@ public struct EmulatorTools: Sendable {
     }
 
     init(runner: any ShellRunner, sdk: AndroidSDK, avdHome: String, namer: CaptureNamer, temporaryDirectory: String,
-         locateBundletool: @escaping @Sendable () -> String? = EmulatorTools.defaultBundletool) {
+         locateBundletool: @escaping @Sendable () -> String? = EmulatorTools.defaultBundletool,
+         helperLocation: HelperLocationState = .shared) {
+        self.helperLocation = helperLocation
         self.runner = runner
         self.sdk = sdk
         self.avdHome = avdHome
@@ -731,9 +734,17 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["emu", "geo", "fix", Geo.format(longitude), Geo.format(latitude)])
     }
 
-    /// A fix with a height and a speed, which is what a navigation app reads. The console takes the speed in knots, and a
-    /// height and a count of satellites before it; it has no bearing, so an app that wants one works it out from the moves.
+    /// A fix with a height, a speed and a bearing, which is what a navigation app reads. The helper app gives all three; without
+    /// it the console takes a speed in knots, and a height and a count of satellites before it, and has no bearing, so an app that
+    /// wants one works it out from the moves.
     public func setLocation(_ device: Device, sample: LocationSample) async throws {
+        let serial = try serial(of: device)
+        if helperLocation.shouldTry(serial) {
+            let output = (try? await adb(device, ["shell", AndroidHelper.locationCommand(for: sample)])) ?? ""
+            let worked = AndroidHelper.tookLocation(output)
+            helperLocation.record(serial, worked: worked)
+            if worked { return }
+        }
         var arguments = ["emu", "geo", "fix", Geo.format(sample.point.longitude), Geo.format(sample.point.latitude)]
         if let speed = sample.speed {
             arguments += [Geo.format(sample.point.elevation ?? 0, digits: 1), "10", Geo.format(Geo.knots(fromMetresPerSecond: speed), digits: 2)]
@@ -741,6 +752,12 @@ public struct EmulatorTools: Sendable {
             arguments.append(Geo.format(elevation, digits: 1))
         }
         try await adb(device, arguments)
+    }
+
+    /// Takes the position the helper gave back, so that the emulator's own is used again. Nothing happens without the helper.
+    public func releaseLocation(_ device: Device) async {
+        guard let serial = device.serial, helperLocation.shouldTry(serial) else { return }
+        _ = try? await adb(device, ["shell", AndroidHelper.clearLocationCommand])
     }
 
     /// Turns the screen a quarter turn through the window manager, which every app obeys. (The emulator's own
