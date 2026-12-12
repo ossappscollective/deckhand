@@ -36,15 +36,28 @@ private let chrome = CGSize(width: 0, height: 52)
 
 @Test func theWindowWidthForAPictureWithoutTheToolsColumnIsThePicturesWidth() {
     #expect(WindowSizing.detailWidth(pictureHeight: 800, aspect: 0.5, showsInspector: false,
-                                     inspectorFraction: 0.38, inspectorMinimum: 340) == 400)
+                                     inspectorWidth: 400, inspectorMinimum: 340) == 400)
 }
 
-@Test func withTheToolsColumnThePictureKeepsItsWidthAfterTheSplit() {
-    for (fraction, minimum) in [(0.38, 340.0), (0.38, 640.0), (0.5, 340.0)] {
-        let total = WindowSizing.detailWidth(pictureHeight: 800, aspect: 0.5, showsInspector: true,
-                                             inspectorFraction: fraction, inspectorMinimum: minimum)
-        // the same split as the window: the column is a share of the width, never narrower than its content
-        let inspector = max(total * fraction, minimum)
-        #expect(abs((total - inspector) - 400) < 0.001)
-    }
+@Test func withTheToolsColumnTheWindowAddsItsWidthToThePicture() {
+    #expect(WindowSizing.detailWidth(pictureHeight: 800, aspect: 0.5, showsInspector: true,
+                                     inspectorWidth: 400, inspectorMinimum: 340) == 800)
+    #expect(WindowSizing.detailWidth(pictureHeight: 800, aspect: 0.5, showsInspector: true,
+                                     inspectorWidth: 400, inspectorMinimum: 640) == 1040)
+}
+
+@Test func aGrowingWindowGivesTheExtraToTheToolsColumn() {
+    let small = WindowSizing.split(total: 800, preferredMirror: 400, mirrorMinimum: 220, inspectorMinimum: 340)
+    let big = WindowSizing.split(total: 1000, preferredMirror: 400, mirrorMinimum: 220, inspectorMinimum: 340)
+    #expect(small.mirror == 400 && small.inspector == 400)
+    #expect(big.mirror == 400 && big.inspector == 600)
+}
+
+@Test func aShrinkingWindowTakesFromTheToolsColumnBeforeThePicture() {
+    let column = WindowSizing.split(total: 740, preferredMirror: 400, mirrorMinimum: 220, inspectorMinimum: 340)
+    #expect(column.mirror == 400 && column.inspector == 340)
+    let picture = WindowSizing.split(total: 600, preferredMirror: 400, mirrorMinimum: 220, inspectorMinimum: 340)
+    #expect(picture.mirror == 260 && picture.inspector == 340)
+    let least = WindowSizing.split(total: 500, preferredMirror: 400, mirrorMinimum: 220, inspectorMinimum: 340)
+    #expect(least.mirror == 220)
 }

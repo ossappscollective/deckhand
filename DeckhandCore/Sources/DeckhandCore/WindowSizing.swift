@@ -23,13 +23,21 @@ public enum WindowSizing {
     }
 
     /// The width of the detail area at which a picture `pictureHeight` tall (and `aspect` wide per height) has no bars
-    /// beside it. With the tools column showing, it is a share (`inspectorFraction`) of the area but never narrower than
-    /// `inspectorMinimum`, which is how the window lays it out.
+    /// beside it. With the tools column showing, it comes on top: `inspectorWidth`, but never narrower than
+    /// `inspectorMinimum`.
     public static func detailWidth(pictureHeight: CGFloat, aspect: CGFloat, showsInspector: Bool,
-                                   inspectorFraction: CGFloat, inspectorMinimum: CGFloat) -> CGFloat {
+                                   inspectorWidth: CGFloat, inspectorMinimum: CGFloat) -> CGFloat {
         let picture = pictureHeight * aspect
-        guard showsInspector else { return picture }
-        let proportional = picture / (1 - inspectorFraction)
-        return proportional * inspectorFraction >= inspectorMinimum ? proportional : picture + inspectorMinimum
+        return showsInspector ? picture + max(inspectorWidth, inspectorMinimum) : picture
+    }
+
+    /// How a detail area `total` wide divides between the picture and the tools column. The picture keeps `preferredMirror`
+    /// (its width when the window was last fitted or the divider last dragged), so a window that grows gives the extra to the
+    /// tools column, and one that shrinks takes from the column down to `inspectorMinimum` before the picture gives up
+    /// anything, down to `mirrorMinimum`.
+    public static func split(total: CGFloat, preferredMirror: CGFloat, mirrorMinimum: CGFloat,
+                             inspectorMinimum: CGFloat) -> (mirror: CGFloat, inspector: CGFloat) {
+        let mirror = min(max(preferredMirror, mirrorMinimum), max(total - inspectorMinimum, mirrorMinimum))
+        return (mirror, total - mirror)
     }
 }

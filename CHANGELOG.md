@@ -125,6 +125,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Resizing the window with the tools column open gives the room to the tools**: a wider window made the tools column wider and left the pictures as they were (they grew before), and a narrower one takes from the tools column down to the width its content needs, and only then from the pictures
 - **Repairing an emulator's network a second time works**: Repair stopped at its first step once it had been used (the chain it makes in the emulator existed already), so after the Mac moved to another network and slept again the emulator kept sending its lookups to the old DNS server. Repair now replaces the server, tries your Mac's other DNS servers and then public ones when one does not answer, and says which it used
 - **Check** and **Repair** of an emulator's network said "Could not tell" when names did not resolve, which is the case they are for, so Repair never ran: they now find the stuck DNS and put it right
 - **Relaunch** (Apps → ⋯) did nothing on an iOS simulator: the app is now terminated and started again, which the camera banner's Restart button relies on
