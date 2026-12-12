@@ -404,6 +404,19 @@ public struct SimulatorTools: Sendable {
         try await simctl(["location", device.id, "set", "\(Geo.format(latitude)),\(Geo.format(longitude))"])
     }
 
+    /// A fix that moves: `set` has no course, so every fix would read as facing north. A short run of two places ending where
+    /// the device is, going the way it goes, makes the simulator work the course out and report the speed along with it.
+    public func setLocation(_ device: Device, sample: LocationSample) async throws {
+        guard let bearing = sample.bearing, let speed = sample.speed, speed > 0.1 else {
+            try await setLocation(device, latitude: sample.point.latitude, longitude: sample.point.longitude)
+            return
+        }
+        let behind = Geo.destination(from: sample.point, bearing: bearing + 180, distance: max(speed * 0.5, 0.5))
+        try await simctl(["location", device.id, "start", "--speed=\(Geo.format(speed, digits: 2))", "--interval=0.1",
+                          "\(Geo.format(behind.latitude)),\(Geo.format(behind.longitude))",
+                          "\(Geo.format(sample.point.latitude)),\(Geo.format(sample.point.longitude))"])
+    }
+
     public func clearLocation(_ device: Device) async throws {
         try await simctl(["location", device.id, "clear"])
     }
