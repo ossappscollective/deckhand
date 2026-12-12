@@ -545,7 +545,7 @@ public final class LocationViewModel {
     nonisolated static func deliver(_ sample: LocationSample, to device: Device, runner: any ShellRunner, sdk: AndroidSDK?) async throws {
         switch device.platform {
         case .ios:
-            try await SimulatorTools(runner: runner).setLocation(device, latitude: sample.point.latitude, longitude: sample.point.longitude)
+            try await SimulatorTools(runner: runner).setLocation(device, sample: sample)
         case .android:
             guard let sdk else { throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings") }
             try await EmulatorTools(runner: runner, sdk: sdk).setLocation(device, sample: sample)

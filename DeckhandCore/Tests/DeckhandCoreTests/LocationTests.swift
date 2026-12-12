@@ -454,6 +454,24 @@ private let adbCommand = "/sdk/platform-tools/adb -s emulator-5554"
         "\(adbCommand) emu geo fix -0.5 0.00001 12.3"])
 }
 
+@Test func aSimulatorThatMovesIsToldWhichWayItGoes() async throws {
+    let runner = MockShellRunner()
+    let tools = SimulatorTools(runner: runner)
+    let point = GeoPoint(latitude: 48.8584, longitude: 2.2945)
+    try await tools.setLocation(simulator, sample: LocationSample(point: point, speed: 10, bearing: 90))
+    try await tools.setLocation(simulator, sample: LocationSample(point: point, speed: 0, bearing: 90))
+    try await tools.setLocation(simulator, sample: LocationSample(point: point))
+    #expect(runner.commands.count == 3)
+    // heading east: the run starts west of the point, at the same latitude, and ends on it
+    let start = runner.commands[0].split(separator: " ").map(String.init)
+    #expect(start.starts(with: ["/usr/bin/xcrun", "simctl", "location", "UDID-1", "start", "--speed=10", "--interval=0.1"]))
+    let from = try #require(GeoPoint.parse(start[start.count - 2])), to = try #require(GeoPoint.parse(start[start.count - 1]))
+    #expect(to == GeoPoint(latitude: 48.8584, longitude: 2.2945))
+    #expect(abs(Geo.bearing(from: from, to: to) - 90) < 0.1)
+    #expect(runner.commands[1] == "/usr/bin/xcrun simctl location UDID-1 set 48.8584,2.2945")
+    #expect(runner.commands[2] == runner.commands[1])
+}
+
 // MARK: View model
 
 @MainActor
