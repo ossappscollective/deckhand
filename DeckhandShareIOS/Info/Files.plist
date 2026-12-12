@@ -16,6 +16,7 @@
         <key>NSExtensionPointIdentifier</key><string>com.apple.fileprovider-nonui</string>
         <key>NSExtensionPrincipalClass</key><string>DeckhandFilesExtension.FileProviderExtension</string>
         <key>NSExtensionFileProviderSupportsEnumeration</key><true/>
+        <key>NSExtensionFileProviderDocumentGroup</key><string>group.com.deckhand.share</string>
     </dict>
 </dict>
 </plist>

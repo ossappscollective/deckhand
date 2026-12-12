@@ -1,16 +1,15 @@
 import FileProvider
 import UIKit
 
-/// The app only carries the two extensions. Deckhand starts it once with `--register` after installing it: that adds the Deckhand
-/// place to the Files app. Opened by hand it says what it is.
+/// The app only carries the two extensions. Deckhand starts it once with `--register` after installing it: that takes away the
+/// Files location of the first versions (a replicated one, which the simulator cannot fill), and ends. Opened by hand it says
+/// what it is.
 @objc(AppDelegate)
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        let domain = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("deckhand"), displayName: "Deckhand")
-        let registering = CommandLine.arguments.contains("--register")
-        NSFileProviderManager.add(domain) { error in
-            if let error { NSLog("Deckhand: could not add the Files location: \(error)") }
-            if registering { exit(error == nil ? 0 : 1) }
+        if CommandLine.arguments.contains("--register") {
+            let old = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("deckhand"), displayName: "Deckhand")
+            NSFileProviderManager.remove(old) { _ in exit(0) }
         }
         return true
     }

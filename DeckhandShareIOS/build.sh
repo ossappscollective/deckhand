@@ -31,15 +31,22 @@ cp build/app "$app/DeckhandShare"
 cp build/share "$app/PlugIns/Share.appex/Share"
 cp build/files "$app/PlugIns/Files.appex/Files"
 cp Info/App.plist "$app/Info.plist"
+# the app icon: actool makes Assets.car and says in a partial plist which icon the app has
+xcrun actool Info/Assets.xcassets --compile "$app" --platform iphonesimulator --minimum-deployment-target "$min" \
+    --app-icon AppIcon --output-partial-info-plist build/icon.plist --target-device iphone --target-device ipad > /dev/null
+/usr/libexec/PlistBuddy -c "Merge build/icon.plist" "$app/Info.plist"
 cp Info/Share.plist "$app/PlugIns/Share.appex/Info.plist"
 cp Info/Files.plist "$app/PlugIns/Files.appex/Info.plist"
 # ad hoc is all a simulator asks; the release workflow signs with the Developer ID instead, so the notary service finds nothing
 # unsigned inside the archive
+# (the Files extension keeps what it opens in an app group, which the signature has to carry)
 for bundle in "$app/PlugIns/Share.appex" "$app/PlugIns/Files.appex" "$app"; do
+    entitlements=
+    [ "$bundle" = "$app/PlugIns/Files.appex" ] && entitlements="--entitlements Info/Files.entitlements"
     if [ -n "${DECKHAND_SHARE_SIGN_IDENTITY:-}" ]; then
-        codesign --force --timestamp --options runtime --sign "$DECKHAND_SHARE_SIGN_IDENTITY" "$bundle"
+        codesign --force --timestamp --options runtime $entitlements --sign "$DECKHAND_SHARE_SIGN_IDENTITY" "$bundle"
     else
-        codesign --force --sign - "$bundle"
+        codesign --force $entitlements --sign - "$bundle"
     fi
 done
 rm -f ../Deckhand/DeckhandShareIOS.zip

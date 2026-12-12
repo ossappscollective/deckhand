@@ -15,7 +15,7 @@ public enum IOSShareAppError: LocalizedError, Equatable, Sendable {
 
 /// The app that gives an iOS simulator Deckhand in its share sheet and in the Files app: a Share extension that sends what is shared
 /// to the Mac, and a File Provider extension that shows the Mac's shared folders. Deckhand carries it zipped, installs it with
-/// `simctl install` and starts it once with `--register`, which adds the place to the Files app. Both extensions talk to Deckhand
+/// `simctl install` and starts it once with `--register`, which takes away the Files place of the first versions. Both extensions talk to Deckhand
 /// through a unix socket (a simulator shares the Mac's filesystem), so nothing else is set up.
 public struct IOSShareApp: Sendable {
     public static let bundleId = "com.deckhand.share"

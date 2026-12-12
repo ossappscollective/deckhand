@@ -4,83 +4,75 @@ import UniformTypeIdentifiers
 /// The Mac's shared folders in the Files app and in every app's document picker, under "Deckhand". Read-only. An item is
 /// named by its path in the shared folders (`/Downloads/photo.png`, `/` for the top); what is listed and the bytes of a file
 /// come from Deckhand over `Link`.
-final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
-    private let domain: NSFileProviderDomain
-
-    required init(domain: NSFileProviderDomain) {
-        self.domain = domain
-        super.init()
+///
+/// This is the extension of the older kind (`NSFileProviderExtension`), not the replicated one: the simulator's fileproviderd
+/// cannot make the items of a replicated extension ("cannotSetMetadata"), the Files app stays empty. Here it asks the
+/// enumerators and shows what they say; a file is put in the extension's storage when someone opens it.
+final class FileProviderExtension: NSFileProviderExtension {
+    override func item(for identifier: NSFileProviderItemIdentifier) throws -> NSFileProviderItem {
+        do { return try Item.stat(identifier) } catch { throw Item.fileProviderError(error) }
     }
 
-    func invalidate() {}
+    /// Where the file of an item is kept once opened: `<storage>/<the identifier, in base 64>/<its name>`.
+    override func urlForItem(withPersistentIdentifier identifier: NSFileProviderItemIdentifier) -> URL? {
+        let name = identifier == .rootContainer ? "Deckhand" : (identifier.rawValue as NSString).lastPathComponent
+        return NSFileProviderManager.default.documentStorageURL
+            .appendingPathComponent(Data(identifier.rawValue.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_"))
+            .appendingPathComponent(name)
+    }
 
-    func item(for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest,
-              completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void) -> Progress {
-        let progress = Progress(totalUnitCount: 1)
+    override func persistentIdentifierForItem(at url: URL) -> NSFileProviderItemIdentifier? {
+        let encoded = url.deletingLastPathComponent().lastPathComponent.replacingOccurrences(of: "_", with: "/")
+        guard let data = Data(base64Encoded: encoded), let raw = String(data: data, encoding: .utf8) else { return nil }
+        return NSFileProviderItemIdentifier(raw)
+    }
+
+    override func providePlaceholder(at url: URL, completionHandler: @escaping (Error?) -> Void) {
         DispatchQueue.global().async {
             do {
-                completionHandler(try Item.stat(identifier), nil)
+                guard let identifier = self.persistentIdentifierForItem(at: url) else { throw NSFileProviderError(.noSuchItem) }
+                let item = try Item.stat(identifier)
+                let placeholder = NSFileProviderManager.placeholderURL(for: url)
+                try FileManager.default.createDirectory(at: placeholder.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try NSFileProviderManager.writePlaceholder(at: placeholder, withMetadata: item)
+                completionHandler(nil)
             } catch {
-                completionHandler(nil, Item.fileProviderError(error))
+                completionHandler(Item.fileProviderError(error))
             }
-            progress.completedUnitCount = 1
         }
-        return progress
     }
 
-    func fetchContents(for itemIdentifier: NSFileProviderItemIdentifier, version requestedVersion: NSFileProviderItemVersion?,
-                       request: NSFileProviderRequest,
-                       completionHandler: @escaping (URL?, NSFileProviderItem?, Error?) -> Void) -> Progress {
-        let progress = Progress(totalUnitCount: 1)
-        let manager = NSFileProviderManager(for: domain)
+    override func startProvidingItem(at url: URL, completionHandler: @escaping (Error?) -> Void) {
         DispatchQueue.global().async {
             do {
-                let item = try Item.stat(itemIdentifier)
-                let directory = try manager?.temporaryDirectoryURL() ?? FileManager.default.temporaryDirectory
-                let target = directory.appendingPathComponent(UUID().uuidString + "-" + item.filename)
-                FileManager.default.createFile(atPath: target.path, contents: nil)
-                let handle = try FileHandle(forWritingTo: target)
+                guard let identifier = self.persistentIdentifierForItem(at: url) else { throw NSFileProviderError(.noSuchItem) }
+                let path = Item.path(of: identifier)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: url.path, contents: nil)
+                let handle = try FileHandle(forWritingTo: url)
                 defer { try? handle.close() }
                 let link = try Link()
-                let reply = try link.request(["op": "read", "path": item.path])
+                let reply = try link.request(["op": "read", "path": path])
                 let size = reply["size"] as? Int ?? 0
                 try link.read(exactly: size) { try handle.write(contentsOf: $0) }
-                completionHandler(target, item, nil)
+                completionHandler(nil)
             } catch {
-                completionHandler(nil, nil, Item.fileProviderError(error))
+                try? FileManager.default.removeItem(at: url)
+                completionHandler(Item.fileProviderError(error))
             }
-            progress.completedUnitCount = 1
         }
-        return progress
     }
 
-    func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
+    override func stopProvidingItem(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        providePlaceholder(at: url) { _ in }
+    }
+
+    override func itemChanged(at url: URL) {}
+
+    override func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier) throws -> NSFileProviderEnumerator {
         if containerItemIdentifier == .workingSet { return WorkingSetEnumerator() }
-        if containerItemIdentifier == .trashContainer { throw NSFileProviderError(.noSuchItem) }
         return FolderEnumerator(containerItemIdentifier)
-    }
-
-    // The Mac's folders cannot be changed from the device.
-
-    func createItem(basedOn itemTemplate: NSFileProviderItem, fields: NSFileProviderItemFields, contents url: URL?,
-                    options: NSFileProviderCreateItemOptions = [], request: NSFileProviderRequest,
-                    completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void) -> Progress {
-        completionHandler(nil, [], false, NSFileProviderError(.cannotSynchronize))
-        return Progress()
-    }
-
-    func modifyItem(_ item: NSFileProviderItem, baseVersion version: NSFileProviderItemVersion, changedFields: NSFileProviderItemFields,
-                    contents newContents: URL?, options: NSFileProviderModifyItemOptions = [], request: NSFileProviderRequest,
-                    completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void) -> Progress {
-        completionHandler(nil, [], false, NSFileProviderError(.cannotSynchronize))
-        return Progress()
-    }
-
-    func deleteItem(identifier: NSFileProviderItemIdentifier, baseVersion version: NSFileProviderItemVersion,
-                    options: NSFileProviderDeleteItemOptions = [], request: NSFileProviderRequest,
-                    completionHandler: @escaping (Error?) -> Void) -> Progress {
-        completionHandler(NSFileProviderError(.cannotSynchronize))
-        return Progress()
     }
 }
 
@@ -162,6 +154,8 @@ final class Item: NSObject, NSFileProviderItem {
         mime = ""
     }
 
+    private static let undated: TimeInterval = 1_000_000_000
+
     static func path(of identifier: NSFileProviderItemIdentifier) -> String { identifier == .rootContainer ? "/" : identifier.rawValue }
 
     static func identifier(of path: String) -> NSFileProviderItemIdentifier { path == "/" ? .rootContainer : NSFileProviderItemIdentifier(path) }
@@ -184,9 +178,12 @@ final class Item: NSObject, NSFileProviderItem {
     var parentItemIdentifier: NSFileProviderItemIdentifier { Item.identifier(of: parentPath) }
     var filename: String { name }
     var contentType: UTType { isDirectory ? .folder : (UTType(mimeType: mime) ?? UTType(filenameExtension: (name as NSString).pathExtension) ?? .data) }
+    var typeIdentifier: String { contentType.identifier }
     var capabilities: NSFileProviderItemCapabilities { isDirectory ? [.allowsReading, .allowsContentEnumerating] : [.allowsReading] }
     var documentSize: NSNumber? { isDirectory ? nil : NSNumber(value: size) }
-    var contentModificationDate: Date? { modified > 0 ? Date(timeIntervalSince1970: TimeInterval(modified) / 1000) : nil }
+    /// A folder at the top has no date of its own, and the system refuses an item without one ("cannotSetMetadata").
+    var contentModificationDate: Date? { Date(timeIntervalSince1970: modified > 0 ? TimeInterval(modified) / 1000 : Item.undated) }
+    var creationDate: Date? { contentModificationDate }
     var itemVersion: NSFileProviderItemVersion {
         let version = Data("\(size)-\(modified)".utf8)
         return NSFileProviderItemVersion(contentVersion: version, metadataVersion: version)
