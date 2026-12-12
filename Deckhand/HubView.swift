@@ -360,7 +360,7 @@ struct HubView: View {
             ApkLibraryView()
         } else if let device = selected {
             GeometryReader { geometry in
-                let split = splitWidths(total: geometry.size.width)
+                let split = splitWidths(total: geometry.size.width, height: geometry.size.height)
                 HStack(spacing: 0) {
                     if showMirror {
                         StageView(devices: stageDevices, workspace: workspace, mirrors: mirrors,
@@ -748,11 +748,16 @@ struct HubView: View {
 
     /// The mirror keeps its width and the tools column takes what the window gains or loses, down to what its content
     /// needs; after that the mirror shrinks.
-    private func splitWidths(total: CGFloat) -> (mirror: CGFloat, inspector: CGFloat) {
+    private func splitWidths(total: CGFloat, height: CGFloat) -> (mirror: CGFloat, inspector: CGFloat) {
         guard showMirror else { return (0, total) }
         if let pinnedSplit { return (pinnedSplit.mirror, pinnedSplit.inspector) }
         guard showInspector else { return (total, 0) }
-        let preferred = preferredMirror ?? total - max(CGFloat(inspectorWidth), inspectorMin)
+        // wider than the pictures need at this height, the stage would only show black bars: the tools column gets that room
+        let cells = StageView.layout(of: stageDevices, workspace: workspace, mirrors: mirrors, tools: tools,
+                                     in: CGSize(width: 10_000, height: height)).cells
+        let natural = (cells.map(\.frame.maxX).max() ?? 0) - (cells.map(\.frame.minX).min() ?? 0)
+        let preferred = min(preferredMirror ?? total - max(CGFloat(inspectorWidth), inspectorMin),
+                            natural > 0 ? natural : .infinity)
         let split = WindowSizing.split(total: total, preferredMirror: preferred, mirrorMinimum: Self.mirrorMin,
                                        inspectorMinimum: inspectorMin)
         return (split.mirror, split.inspector)
