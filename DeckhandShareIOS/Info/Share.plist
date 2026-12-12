@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.deckhand.share.share</string>
+    <key>CFBundleName</key><string>Deckhand</string>
+    <key>CFBundleDisplayName</key><string>Deckhand</string>
+    <key>CFBundleExecutable</key><string>Share</string>
+    <key>CFBundlePackageType</key><string>XPC!</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
+    <key>MinimumOSVersion</key><string>16.0</string>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
+        <key>NSExtensionPrincipalClass</key><string>DeckhandShareExtension.ShareViewController</string>
+        <key>NSExtensionAttributes</key>
+        <dict>
+            <!-- everything: an app that is only ever installed in a simulator needs no App Store rule -->
+            <key>NSExtensionActivationRule</key><string>TRUEPREDICATE</string>
+        </dict>
+    </dict>
+</dict>
+</plist>

@@ -49,9 +49,9 @@ public struct DeviceProxySetup: Sendable {
     private let statePath: String
     /// The small VPN app that points an Android device at the proxy; without it the global proxy setting is used.
     private let helperAPK: String?
-    public static let helperPackage = "com.deckhand.helper"
+    public static let helperPackage = AndroidHelper.package
     /// `versionCode` of the bundled helper: a device with an older one gets the new build.
-    public static let helperVersion = 3
+    public static let helperVersion = AndroidHelper.version
 
     public init(runner: any ShellRunner = ProcessShellRunner(), sdk: AndroidSDK?, authority: CertificateAuthority,
                 helperAPK: String? = nil,
@@ -290,15 +290,7 @@ public struct DeviceProxySetup: Sendable {
     }
 
     private func installHelperIfNeeded(_ device: Device, apk: String) async throws {
-        let installed = (try? await adb(device, ["shell", "dumpsys", "package", Self.helperPackage])) ?? ""
-        if let range = installed.range(of: #"versionCode=(\d+)"#, options: .regularExpression),
-           let version = Int(installed[range].dropFirst("versionCode=".count)), version >= Self.helperVersion { return }
-        do {
-            _ = try await adb(device, ["install", "-r", "-g", apk])
-        } catch {
-            // an APK signed with another key (a build from another machine) cannot replace the installed one
-            _ = try? await adb(device, ["uninstall", Self.helperPackage])
-            _ = try await adb(device, ["install", "-g", apk])
-        }
+        guard let sdk, let serial = device.serial else { throw DeviceProxySetupError.unsupported("Android SDK not found — set path in Settings") }
+        try await AndroidHelper(runner: runner, adbPath: sdk.adbPath, apk: apk).installIfNeeded(serial: serial)
     }
 }

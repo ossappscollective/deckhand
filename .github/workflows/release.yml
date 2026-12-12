@@ -280,6 +280,10 @@ jobs:
           # the Android inspector (a dex and native libraries, built with the SDK's NDK) goes in zipped for the same reason
           DeckhandInspectorAndroid/build.sh
           test -s Deckhand/DeckhandAndroidInspector.zip
+          # the app that gives simulators Deckhand in the share sheet and in Files, zipped and signed the same way
+          if [ "$SIGNING" = true ]; then export DECKHAND_SHARE_SIGN_IDENTITY="$SIGNING_IDENTITY"; fi
+          DeckhandShareIOS/build.sh
+          test -s Deckhand/DeckhandShareIOS.zip
           if [ "$SIGNING" = true ]; then
             signing_args=(
               CODE_SIGN_STYLE=Manual

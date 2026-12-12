@@ -157,6 +157,7 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @AppStorage(Preferences.menuBarIndicatorKey) private var indicator = MenuBarIndicator.iconAndCount
+    @AppStorage(Preferences.shareWithMacKey) private var sharesWithMac = true
     let center: InstallRequestCenter
     let list: DeviceListViewModel
     let router: HubRouter
@@ -176,9 +177,10 @@ struct MenuBarLabel: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in checkEmulatorNetworks() }
         .task { installTrayMenu() }
         .task { onLaunch() }
-        .task(id: indicator) {
-            // the popover refreshes the list only while it is open; the indicator needs it up to date all the time
-            guard indicator != .never else { return }
+        .task(id: "\(indicator.rawValue)-\(sharesWithMac)") {
+            // the popover refreshes the list only while it is open; the indicator needs it up to date all the time, and so does
+            // sharing with the Mac, which sets up a device when it comes up
+            guard indicator != .never || sharesWithMac else { return }
             while !Task.isCancelled {
                 await list.refresh()
                 try? await Task.sleep(for: .seconds(5))
