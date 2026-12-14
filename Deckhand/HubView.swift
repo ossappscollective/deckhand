@@ -188,10 +188,11 @@ struct HubView: View {
             tools.onScreenshotCaptured = { ScreenshotThumbnail.shared.show(path: $0) }
         }
         .onChange(of: workspace.stage) { old, stage in
+            // before the mirrors of devices that left are dropped: the pictures they had are what the others keep
+            resizeWindow(forStageFrom: old, to: stage)
             mirrors.keep(Set(stage))
             // a device added later must not be hit by an action that was meant for the ones that were there
             toolScope = .focused
-            growWindow(forDevicesAddedTo: old, making: stage)
         }
         .onChange(of: list.iosDevices + list.androidDevices + list.physicalDevices) { _, devices in
             Task { await network.deviceListChanged(devices) }
@@ -560,10 +561,12 @@ struct HubView: View {
 
     /// Gives the window the size at which `devices` have pictures `pictureHeight` tall and no room to spare, when the screen
     /// has room for it. With `mayShrink`, pictures too big for the screen get as tall as it allows. `pins` holds the picture and
-    /// the tools column at the widths they will end with while the window changes. True when the window was resized.
+    /// the tools column at the widths they will end with while the window changes; pictures that would end shorter than
+    /// `leastPictureHeight` leave the window as it is. True when the window was resized.
     @discardableResult
     private func fitWindow(to devices: [Device], arrangement: StageArrangement, pictureHeight: CGFloat, mayShrink: Bool,
-                           keepsHeight: Bool = false, sidebarChange: CGFloat = 0, pins: Bool = false) -> Bool {
+                           leastPictureHeight: CGFloat = 0, keepsHeight: Bool = false, sidebarChange: CGFloat = 0,
+                           pins: Bool = false) -> Bool {
         guard showMirror, creating == nil, !devices.isEmpty, pictureHeight > 0, windowFit.isResizable,
               let largest = windowFit.largestSize else { return false }
         let items = StageView.items(of: devices, mirrors: mirrors, tools: tools)
@@ -572,7 +575,8 @@ struct HubView: View {
             windowSize(forStage: stage, sidebarChange: sidebarChange, keepsHeight: keepsHeight)
                 .map { $0.width <= largest.width && $0.height <= largest.height } ?? false
         }
-        guard let fit, let target = windowSize(forStage: fit.size, sidebarChange: sidebarChange, keepsHeight: keepsHeight),
+        guard let fit, fit.pictureHeight >= leastPictureHeight,
+              let target = windowSize(forStage: fit.size, sidebarChange: sidebarChange, keepsHeight: keepsHeight),
               windowFit.setSize(width: target.width, height: keepsHeight ? nil : target.height, duration: Self.panelDuration)
         else { return false }
         preferredMirror = fit.size.width
@@ -629,16 +633,27 @@ struct HubView: View {
     }
 
     /// Devices added to the stage get room of their own: the window grows, so the pictures that were there keep their size,
-    /// when the screen has room for it. When it has not, the window stays and the pictures shrink to share it.
-    private func growWindow(forDevicesAddedTo old: [String], making new: [String]) {
-        guard showMirror, !old.isEmpty, new.count > old.count, Set(old).isSubset(of: Set(new)) else { return }
+    /// when the screen has room for it. A window as tall as the screen has no room for the header the panes get, so then the
+    /// pictures give up that height (and a little more) and the window still grows in width. When even that does not fit,
+    /// the window stays and the pictures shrink to share it. Devices taken off give their room back the same way, so adding
+    /// and removing one again and again leaves the window as it was.
+    private func resizeWindow(forStageFrom old: [String], to new: [String]) {
+        guard showMirror, !old.isEmpty, !new.isEmpty, new.count != old.count,
+              Set(new).isSubset(of: Set(old)) || Set(old).isSubset(of: Set(new)) else { return }
         let before = old.compactMap { list.device(id: $0) }
         let size = windowFit.stageSize
         guard before.count == old.count, size.width > 0, size.height > 0 else { return }
         let layout = StageView.layout(of: before, workspace: workspace, mirrors: mirrors, tools: tools, in: size)
-        fitWindow(to: new.compactMap { list.device(id: $0) }, arrangement: workspace.arrangement,
-                  pictureHeight: layout.pictureHeight, mayShrink: false)
+        let devices = new.compactMap { list.device(id: $0) }
+        guard devices.count == new.count else { return }
+        guard !fitWindow(to: devices, arrangement: workspace.arrangement, pictureHeight: layout.pictureHeight, mayShrink: false),
+              new.count > old.count else { return }
+        fitWindow(to: devices, arrangement: workspace.arrangement, pictureHeight: layout.pictureHeight, mayShrink: true,
+                  leastPictureHeight: layout.pictureHeight * Self.leastGrownHeight)
     }
+
+    /// How much of their height the pictures may give up for the window to grow rather than stay.
+    private static let leastGrownHeight: CGFloat = 0.85
 
     private var logMode: PanelMode { PanelMode(rawValue: logModeRaw) ?? .hidden }
 

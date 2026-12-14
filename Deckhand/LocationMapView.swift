@@ -20,6 +20,18 @@ struct LocationMapState: Equatable {
     var focus: LocationViewModel.MapFocus?
 }
 
+/// The map's web view. The map would take every scroll of the wheel or trackpad to zoom, which leaves no way to scroll the tools
+/// column past it: a plain scroll goes to the column, and zooming with the scroll takes ⌘ (pinching and the buttons still zoom).
+private final class MapWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) {
+            super.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
+    }
+}
+
 /// The map of the Location tool: MapLibre in a web view, on OpenFreeMap's vector tiles. The page (in `LocationMap/`) draws what it is
 /// told and reports clicks, drags and moves; what they mean is decided here.
 struct LocationMapView: NSViewRepresentable {
@@ -31,7 +43,7 @@ struct LocationMapView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(context.coordinator, name: "deckhand")
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = MapWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView
