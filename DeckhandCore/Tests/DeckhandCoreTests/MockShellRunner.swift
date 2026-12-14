@@ -4,6 +4,7 @@ import Foundation
 final class MockShellRunner: ShellRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var storedResponses: [String: Result<String, ShellError>] = [:]
+    private var storedSequences: [String: [Result<String, ShellError>]] = [:]
     private var storedDelays: [String: Duration] = [:]
     private var storedCommands: [String] = []
     private var liveByCommand: [String: Int] = [:]
@@ -12,6 +13,13 @@ final class MockShellRunner: ShellRunner, @unchecked Sendable {
     var responses: [String: Result<String, ShellError>] {
         get { lock.withLock { storedResponses } }
         set { lock.withLock { storedResponses = newValue } }
+    }
+
+    /// Answers a command in order, one per call, repeating the last: lets a test change what a
+    /// command says after a number of polls without a timer.
+    var sequences: [String: [Result<String, ShellError>]] {
+        get { lock.withLock { storedSequences } }
+        set { lock.withLock { storedSequences = newValue } }
     }
 
     var delays: [String: Duration] {
@@ -35,7 +43,12 @@ final class MockShellRunner: ShellRunner, @unchecked Sendable {
             let live = (liveByCommand[key] ?? 0) + 1
             liveByCommand[key] = live
             peakByCommand[key] = max(peakByCommand[key] ?? 0, live)
-            return (storedResponses[key], storedDelays[key])
+            var response = storedResponses[key]
+            if var queue = storedSequences[key], !queue.isEmpty {
+                response = queue.count > 1 ? queue.removeFirst() : queue[0]
+                storedSequences[key] = queue
+            }
+            return (response, storedDelays[key])
         }
         if let delay {
             try? await Task.sleep(for: delay)

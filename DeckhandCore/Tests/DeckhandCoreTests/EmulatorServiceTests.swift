@@ -98,16 +98,13 @@ private func makeWaitingService(_ runner: MockShellRunner, shutdownTimeout: Dura
 
 @Test func coldBootWaitsForEmulatorToDetachBeforeRelaunching() async throws {
     let runner = MockShellRunner()
-    let service = makeWaitingService(runner, shutdownTimeout: .seconds(5))
-    runner.responses["/sdk/platform-tools/adb devices"] =
-        .success("List of devices attached\nemulator-5554\tdevice\n")
-
-    let detach = Task {
-        try? await Task.sleep(for: .milliseconds(100))
-        runner.responses["/sdk/platform-tools/adb devices"] = .success("List of devices attached\n")
-    }
+    let service = makeWaitingService(runner, shutdownTimeout: .seconds(60))
+    runner.sequences["/sdk/platform-tools/adb devices"] = [
+        .success("List of devices attached\nemulator-5554\tdevice\n"),
+        .success("List of devices attached\nemulator-5554\tdevice\n"),
+        .success("List of devices attached\n")
+    ]
     try await service.coldBoot(makeRunningDevice())
-    await detach.value
 
     let polls = runner.commands.filter { $0 == "/sdk/platform-tools/adb devices" }.count
     #expect(polls > 1)
