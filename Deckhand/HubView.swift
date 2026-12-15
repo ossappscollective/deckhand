@@ -9,6 +9,7 @@ struct HubView: View {
     @Environment(HubRouter.self) private var router
     @Environment(InstallRequestCenter.self) private var installs
     @AppStorage("hubShowsMirror") private var showMirror = true
+    @AppStorage(Preferences.keepOnTopKey) private var keepOnTop = false
     @AppStorage("hubShowsInspector") private var showInspector = true
     @AppStorage("hubLogMode") private var logModeRaw = PanelMode.hidden.rawValue
     @AppStorage("hubLogHeight") private var logHeight = 280.0
@@ -74,13 +75,19 @@ struct HubView: View {
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
             // beside the sidebar's own button, on the title's left, so it is there whether or not the sidebar shows
-            ToolbarItem(placement: .navigation) {
+            ToolbarItemGroup(placement: .navigation) {
                 Button(action: fitWindowToStage) {
                     Label("Fit Window to Devices", systemImage: "rectangle.arrowtriangle.2.inward")
                 }
                 .help("Resize the window to the devices on the view, so the pictures keep their size and no black margin is left")
                 .disabled(!showMirror || creating != nil || stageDevices.isEmpty)
+                Toggle(isOn: $keepOnTop) {
+                    Label("Keep on Top", systemImage: keepOnTop ? "pin.fill" : "pin")
+                }
+                .toggleStyle(.button)
+                .help("Keep the Deckhand window above the windows of other apps (⌥⌘P)")
             }
+
             ToolbarItem {
                 Menu {
                     Button("New iOS Simulator…") { creating = .ios }
@@ -175,6 +182,7 @@ struct HubView: View {
             showingLibrary = false
         }
         .background(WindowAccessor { windowFit.attach($0) })
+        .onChange(of: keepOnTop, initial: true) { _, on in windowFit.keepsOnTop = on }
         // a panel shown or hidden: the window takes the width at the same time, so the picture keeps its size
         .onChange(of: columnVisibility) { old, new in sidebarChanged(from: old, to: new) }
         .animation(Self.panelAnimation, value: animatedLayout)

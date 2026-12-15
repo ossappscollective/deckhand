@@ -10,6 +10,7 @@ nonisolated enum Preferences {
     static let recordingFormatKey = "recordingFormat"
     static let makeGIFKey = "makeGIFWithRecordings"
     static let showPhysicalDevicesKey = "showPhysicalDevices"
+    static let keepOnTopKey = "keepWindowOnTop"
     static let syncClipboardKey = "syncClipboard"
     static let keepCameraReadyKey = "keepCameraReady"
     static let logBufferKey = "logBufferLines"

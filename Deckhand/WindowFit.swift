@@ -22,6 +22,10 @@ final class WindowFit {
     var barHeight: CGFloat = 0
     /// Whether a drag of a corner keeps the picture's shape.
     var keepsShape = false
+    /// Whether the window stays above the windows of other apps (a floating window), for a mirror kept in sight beside an IDE.
+    var keepsOnTop = false {
+        didSet { applyLevel() }
+    }
     /// Width of the sidebar when it is showing, as last measured.
     private(set) var sidebarWidth: CGFloat = 240
     private var animatingUntil = Date.distantPast
@@ -75,6 +79,7 @@ final class WindowFit {
         guard let window else { return }
         if self.window !== window {
             self.window = window
+            applyLevel()
             proxy = nil
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = NotificationCenter.default.addObserver(
@@ -88,6 +93,10 @@ final class WindowFit {
             }
         }
         installDelegate(on: window)
+    }
+
+    private func applyLevel() {
+        window?.level = keepsOnTop ? .floating : .normal
     }
 
     /// Wraps the window's delegate (SwiftUI's) so that it still gets everything it had.
