@@ -461,7 +461,7 @@ final class MirrorController {
     }
 
     /// Baguette's H.264 stream: up to 60 fps instead of a screenshot every few hundred milliseconds.
-    private func startSimulatorStream(_ device: Device, executable: String) {
+    private func startSimulatorStream(_ device: Device, executable: String, fallback: ((Device) -> Void)? = nil) {
         let session = SimulatorMirrorSession(executable: executable, udid: device.id)
         simStream = session
         engine = "baguette"
@@ -478,7 +478,8 @@ final class MirrorController {
                 if self.state == .live {
                     self.state = .failed(message ?? "The stream ended")
                 } else {
-                    self.startSimulatorPolling(device)   // Baguette could not stream: fall back to screenshots
+                    // Baguette could not stream: a simulator falls back to screenshots, a phone to what macOS shows of it
+                    if let fallback { fallback(device) } else { self.startSimulatorPolling(device) }
                 }
             }
         })
@@ -545,7 +546,20 @@ final class MirrorController {
 
     // MARK: Physical iOS
 
+    /// A phone on a cable: Baguette streams its screen and takes touches through CoreDevice (the phone has to be unlocked, with its
+    /// developer disk image mounted). Without Baguette, or when it cannot, macOS shows the screen of the phone and nothing touches it.
     private func startIOSDevice(_ device: Device) {
+        guard let executable = SimulatorInputSession.locate() else {
+            inputNotice = "View only. To touch the phone: \(OptionalTool.baguette.installCommand)"
+            missingTool = .baguette
+            startIOSDeviceCapture(device)
+            return
+        }
+        startSimulatorInput(device)
+        startSimulatorStream(device, executable: executable, fallback: { [weak self] in self?.startIOSDeviceCapture($0) })
+    }
+
+    private func startIOSDeviceCapture(_ device: Device) {
         // macOS exposes the screen of a USB-connected iOS device as a capture device once this is switched on
         var address = CMIOObjectPropertyAddress(
             mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyAllowScreenCaptureDevices),

@@ -99,6 +99,9 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     #expect(!DeviceTool.animations(enabled: true).isSupported(for: phone))
     #expect(!DeviceTool.showTaps(enabled: true).isSupported(for: phone))
     #expect(!DeviceTool.shell.isSupported(for: phone))
+    // devicectl answers a turn with success and the phone stays as its sensors hold it: a phone is turned by hand
+    #expect(!DeviceTool.rotate.isSupported(for: phone))
+    #expect(!DeviceTool.rotateLeft.isSupported(for: phone))
     // not every iPhone can simulate its status bar
     #expect(!DeviceTool.statusBar(clean: true).isSupported(for: phone))
     #expect(DeviceTool.launch(app: "x").isSupported(for: phone))
@@ -106,7 +109,7 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
 
 @Test func anIPhoneTakesWhatDevicectlCanDo() {
     for tool in [DeviceTool.appearance(dark: true), .openURL("x"), .location(latitude: 0, longitude: 0), .clearLocation,
-                 .rotate, .rotateLeft, .stopApp(app: "x"), .reboot, .screenshot, .install("x")] {
+                 .stopApp(app: "x"), .reboot, .screenshot, .install("x")] {
         #expect(tool.isSupported(for: phone), "\(tool)")
     }
 }
@@ -118,8 +121,6 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     try await tools.openURL(phone, "https://example.com")
     try await tools.setLocation(phone, latitude: 48.85, longitude: 2.35)
     try await tools.clearLocation(phone)
-    try await tools.rotate(phone)
-    try await tools.rotate(phone, clockwise: false)
     try await tools.reboot(phone)
     let prefix = "/usr/bin/xcrun devicectl device"
     #expect(runner.commands == [
@@ -127,8 +128,6 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
         "\(prefix) process openURL --device 0000-UDID https://example.com",
         "\(prefix) simulate location coordinate --device 0000-UDID --latitude 48.85 --longitude 2.35",
         "\(prefix) simulate location clear --device 0000-UDID",
-        "\(prefix) orientation rotate --device 0000-UDID right",
-        "\(prefix) orientation rotate --device 0000-UDID left",
         "\(prefix) reboot --device 0000-UDID"])
 }
 

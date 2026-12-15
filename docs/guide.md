@@ -15,7 +15,8 @@ The cask is `Casks/deckhand.rb` in this repository, and the release workflow rew
 
 - macOS 26 or later
 - Xcode (for `xcrun simctl` — iOS section)
-- Android SDK with `emulator` and `platform-tools` (Android section)
+- Android SDK with `platform-tools` (`adb`) for Android phones, and the `emulator` for virtual devices. `brew install --cask android-platform-tools` is enough for a phone: Deckhand finds the `adb` on your PATH or in Homebrew's folders when no SDK is set
+- [Baguette](https://github.com/tddworks/baguette) (`brew install baguette`, 0.6 or later) to touch an iOS simulator or a real iPhone, and to read their screens
 
 > [!IMPORTANT]
 > Each platform section degrades independently. No Xcode? The iOS section shows a hint while Android keeps working — and vice versa. Neither toolchain is required for the app to launch.
@@ -344,9 +345,10 @@ Shown in their own section of the sidebar (Settings → Physical devices turns i
 
 | | Android phone | iPhone or iPad |
 | --- | --- | --- |
-| Picture | scrcpy at full speed (`brew install scrcpy`), else `adb` screen recording | the screen as a USB capture device (cable, phone unlocked, camera access for Deckhand in Privacy & Security); with no cable a screenshot every moment, a few pictures a second |
-| Touch, swipe, keys, typing, clipboard | yes (scrcpy; without it `adb input`, one finger, ASCII text) | no: Apple gives no way to touch a real iPhone from a Mac |
-| Rotate | yes | yes (`devicectl device orientation`), and the picture shows what the phone then does |
+| Picture | scrcpy at full speed (`brew install scrcpy`), else `adb` screen recording | Baguette's live stream of the phone (up to 60 fps; the phone shows that the Mac is watching); without Baguette, or when it cannot, the screen as a USB capture device (camera access for Deckhand in Privacy & Security), and with no cable a screenshot every moment |
+| Touch, swipe | yes (scrcpy; without it `adb input`, one finger) | yes, with Baguette: touches and swipes (an edge swipe from the bottom goes Home) through CoreDevice. The phone has to be unlocked, awake, on a cable, with its developer disk image mounted (Xcode does it, or `xcrun devicectl device info ddiServices --device <udid>`) |
+| Keys, typing, buttons, clipboard | yes | no: the phone takes touches only, so type on its own keyboard |
+| Rotate | yes | no: `devicectl` answers a turn with success and the phone stays as its sensors hold it, so turn the phone by hand |
 
 **The tools**
 
@@ -366,7 +368,7 @@ Shown in their own section of the sidebar (Settings → Physical devices turns i
 | Design (mock-up, grid) | yes | the tile is there; it was made for simulators and emulators and is not tried on a phone |
 | Camera, battery, SMS and calls, Face ID | no (an emulator has them) | no |
 
-**What an assistant can do** (MCP): everything the tables give: `screenshot`, `install_app`, `launch_app`, `stop_app`, `open_url`, `set_appearance`, `set_location`, `rotate`, `reboot`, recordings; on an Android phone also `ui_tree`, `tap`, `swipe`, `type_text`, `adb_shell`, logs and network capture. `ui_tree`, `tap` and the other input tools do not work on an iPhone: it cannot be read or touched.
+**What an assistant can do** (MCP): everything the tables give: `screenshot`, `ui_tree` (an iPhone's accessibility tree, through Baguette, in a couple of seconds), `tap`, `tap_element`, `swipe`, `install_app`, `launch_app`, `stop_app`, `open_url`, `set_appearance`, `set_location`, `reboot`, recordings; on an Android phone also `type_text`, `press_key`, `rotate`, `adb_shell`, logs and network capture. `type_text`, `press_key` and `rotate` do not work on an iPhone: it takes touches only.
 
 **Limits worth knowing.** Not every iPhone can do everything `devicectl` offers: an iPhone 12 cannot simulate its status bar, for instance, and a tool the phone lacks says so (“This phone does not support …”). A simulated location stays on an iPhone until you clear it with Clear Location, so clear it before you put the phone down. Reboot restarts a real phone. Nothing erases or starts a phone from Deckhand, on purpose.
 

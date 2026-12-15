@@ -347,8 +347,6 @@ public final class DeviceToolsViewModel {
         case .openURL(let url): try await tools.openURL(device, url); return "Opened URL"
         case .location(let latitude, let longitude): try await tools.setLocation(device, latitude: latitude, longitude: longitude); return "Location set"
         case .clearLocation: try await tools.clearLocation(device); return "Location cleared"
-        case .rotate: try await tools.rotate(device); return nil
-        case .rotateLeft: try await tools.rotate(device, clockwise: false); return nil
         case .reboot: try await tools.reboot(device); return "Rebooting"
         default: return nil
         }

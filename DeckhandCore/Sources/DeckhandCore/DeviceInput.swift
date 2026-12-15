@@ -68,7 +68,8 @@ public enum DeviceInputEvent: Sendable {
 }
 
 /// Touch, keys and text for a running device, with no mirror open: `adb shell input` for Android, and Baguette's input
-/// process for a simulator (one for each, kept while the simulator runs, because starting one costs about a second).
+/// process for a simulator or an iPhone on a cable (one for each, kept while it runs, because starting one costs about a second;
+/// an iPhone takes touches only).
 /// Coordinates are screen pixels, the space of `DeviceScreen`'s pictures.
 public final class DeviceInput: @unchecked Sendable {
     private let runner: any ShellRunner
@@ -107,13 +108,12 @@ public final class DeviceInput: @unchecked Sendable {
             } else {
                 try await android(device).tap(x: x, y: y)
             }
-        case (.ios, false):
+        case (.ios, _):
             let (session, size) = try await simulator(device)
             session.touch(.down, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
             try await Task.sleep(for: hold)
             session.touch(.up, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
             try await settle(session)
-        case (.ios, true): throw Self.noInput
         }
         noted(device, .tap(x: x, y: y, hold: hold, began: began))
     }
@@ -123,7 +123,7 @@ public final class DeviceInput: @unchecked Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             try await android(device).swipe(from: from, to: to, duration: duration)
-        case (.ios, false):
+        case (.ios, _):
             let (session, size) = try await simulator(device)
             let width = Double(size.width), height = Double(size.height)
             // a drag is a finger that moves: the steps are what scrolling and flicking measure their speed from
@@ -137,7 +137,6 @@ public final class DeviceInput: @unchecked Sendable {
             }
             session.touch(.up, x: Double(to.x), y: Double(to.y), width: width, height: height)
             try await settle(session)
-        case (.ios, true): throw Self.noInput
         }
         noted(device, .swipe(from: from, to: to, duration: duration, began: began))
     }
@@ -149,12 +148,12 @@ public final class DeviceInput: @unchecked Sendable {
                 throw MCPToolError("Android's input command types ASCII only. Put the text in the field some other way.")
             }
             try await android(device).type(text)
+        case (.ios, true): throw Self.noKeys
         case (.ios, false):
             let (session, _) = try await simulator(device)
             // Baguette types US-ASCII; anything else goes through the pasteboard
             if text.unicodeScalars.allSatisfy({ $0.isASCII }) { session.type(text) } else { session.paste(text) }
             try await settle(session)
-        case (.ios, true): throw Self.noInput
         }
         noted(device, .type(text))
     }
@@ -163,6 +162,7 @@ public final class DeviceInput: @unchecked Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             try await android(device).press(keyCode: key.androidCode)
+        case (.ios, true): throw Self.noKeys
         case (.ios, false):
             guard key != .back else {
                 throw MCPToolError("iOS has no Back key. Tap the app's own back button, or swipe in from the left edge.")
@@ -185,7 +185,6 @@ public final class DeviceInput: @unchecked Sendable {
             case .back: break
             }
             try await settle(session)
-        case (.ios, true): throw Self.noInput
         }
         noted(device, .key(key))
     }
@@ -202,8 +201,9 @@ public final class DeviceInput: @unchecked Sendable {
         ended.forEach { $0.stop() }
     }
 
-    private static let noInput = MCPToolError(
-        "Apple gives no way to touch a real iPhone or iPad from the Mac. Use a simulator.")
+    private static let noKeys = MCPToolError(
+        "A real iPhone or iPad takes touches only (through Baguette): no keys, buttons or typing from the Mac. Tap its on-screen keyboard, "
+        + "or use a simulator. Text can be put on its pasteboard.")
 
     private func android(_ device: Device) throws -> AndroidInput {
         guard let sdk = locateSDK() else {
@@ -216,7 +216,7 @@ public final class DeviceInput: @unchecked Sendable {
     }
 
     private func simulator(_ device: Device) async throws -> (SimulatorInputSession, ScreenSize) {
-        guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Touching a simulator") }
+        guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Touching a simulator or an iPhone") }
         let size = try await screen.size(of: device)
         if let session = lock.withLock({ sessions[device.id] }), session.isAlive { return (session, size) }
         let session = SimulatorInputSession(executable: baguette, udid: device.id, runner: runner)
@@ -228,6 +228,6 @@ public final class DeviceInput: @unchecked Sendable {
     /// Baguette answers each gesture on its own time; a short wait lets the app react before the next call looks.
     private func settle(_ session: SimulatorInputSession) async throws {
         try await Task.sleep(for: .milliseconds(80))
-        if let failure = session.failure { throw MCPToolError("The simulator did not take the input: \(failure)") }
+        if let failure = session.failure { throw MCPToolError("The device did not take the input: \(failure)") }
     }
 }

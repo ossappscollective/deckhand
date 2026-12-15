@@ -90,7 +90,7 @@ public enum DeviceTool: Sendable, Equatable {
         switch (device.platform, self) {
         case (.ios, .screenshot), (.ios, .startRecording), (.ios, .stopRecording), (.ios, .install),
              (.ios, .launch), (.ios, .uninstall), (.ios, .stopApp), (.ios, .appearance), (.ios, .openURL), (.ios, .location),
-             (.ios, .clearLocation), (.ios, .rotate), (.ios, .rotateLeft), (.ios, .reboot): return true
+             (.ios, .clearLocation), (.ios, .reboot): return true
         case (.ios, _): return false
         case (.android, .location), (.android, .revealStorage): return false
         case (.android, _): return isSupported(on: .android)
@@ -1032,10 +1032,6 @@ public struct PhysicalIOSTools: Sendable {
 
     public func clearLocation(_ device: Device) async throws {
         try await devicectl(["simulate", "location", "clear", "--device", device.id])
-    }
-
-    public func rotate(_ device: Device, clockwise: Bool = true) async throws {
-        try await devicectl(["orientation", "rotate", "--device", device.id, clockwise ? "right" : "left"])
     }
 
     public func reboot(_ device: Device) async throws {

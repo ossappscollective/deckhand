@@ -4,7 +4,8 @@ extension DeckhandMCP {
     func environmentTools() -> [MCPTool] {
         [
             MCPTool(name: "set_location",
-                    description: "Sets the device's GPS position. Not for a real iPhone or Android phone.",
+                    description: "Sets the device's GPS position: a simulator, an emulator or a real iPhone (clear_location puts its real one back). "
+                        + "Not for an Android phone.",
                     properties: ["device": Schema.device, "latitude": Schema.number("Degrees, -90 to 90."),
                                  "longitude": Schema.number("Degrees, -180 to 180.")],
                     required: ["latitude", "longitude"]) { arguments in
