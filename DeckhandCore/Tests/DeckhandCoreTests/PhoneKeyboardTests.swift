@@ -86,3 +86,12 @@ import Testing
         #expect(plan.touches.map(\.name) == ["a", "b"] && plan.consumed == 2 && plan.stop == .missing("5"))
     }
 }
+
+@Test func theAutomaticPhoneKeyboardFollowsTheRegionOfTheMac() {
+    #expect(PhoneKeyboardSetting.automatic.resolved(region: "FR") == .frenchAzerty)
+    #expect(PhoneKeyboardSetting.automatic.resolved(region: "US") == .us)
+    #expect(PhoneKeyboardSetting.automatic.resolved(region: nil) == .us)
+    // a layout that was chosen is not second-guessed
+    #expect(PhoneKeyboardSetting.us.resolved(region: "FR") == .us)
+    #expect(PhoneKeyboardSetting.frenchAzerty.resolved(region: "US") == .frenchAzerty)
+}

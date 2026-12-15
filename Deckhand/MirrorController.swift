@@ -718,14 +718,26 @@ final class MirrorController {
         return true
     }
 
-    /// A phone takes touches only, so a key cannot reach it: what is typed on the Mac is typed on the phone's keyboard on its screen,
-    /// key by key (the keyboard is read once, a few seconds, when the typing starts), and ⌘V pastes the Mac's text into the field.
+    /// What is typed on the Mac is typed on the phone through Baguette's keys, or, with an older Baguette that gives a phone touches
+    /// only, on the phone's keyboard on its screen, key by key (read once, a few seconds, when the typing starts). ⌘V pastes the Mac's
+    /// text into the field.
     private func handlePhoneKey(_ event: NSEvent, _ session: SimulatorInputSession, _ device: Device) -> Bool {
         guard let baguette = SimulatorInputSession.locate() else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let text: String
         var isPaste = false
-        if flags.contains(.command) {
+        // the keys a keyboard has that are not text: the arrows, Tab and Escape (a phone with keys of its own takes them)
+        var phoneKeyCode: String?
+        var phoneKeyModifiers: [String] = []
+        let isArrow = (123...126).contains(event.keyCode)
+        if !flags.contains(.control), let code = Self.phoneKeyCodes[event.keyCode],
+           isArrow || flags.isDisjoint(with: [.command, .option]) {
+            phoneKeyCode = code
+            // Shift selects with an arrow, Option moves by a word, Command to the start or end of the line (up and down: of the text)
+            phoneKeyModifiers = [(NSEvent.ModifierFlags.shift, "shift"), (.option, "option"), (.command, "command")]
+                .filter { flags.contains($0.0) }.map(\.1)
+            text = ""
+        } else if flags.contains(.command) {
             guard event.charactersIgnoringModifiers?.lowercased() == "v",
                   let pasted = NSPasteboard.general.string(forType: .string), !pasted.isEmpty else { return false }
             text = pasted
@@ -753,6 +765,12 @@ final class MirrorController {
             let paste: @Sendable (String) async throws -> Void = { piece in
                 try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
             }
+            if let phoneKeyCode {
+                _ = await session.phoneKey(code: phoneKeyCode, modifiers: phoneKeyModifiers)
+                return
+            }
+            // a Baguette with keys for the phone types as a keyboard does, at once
+            if !isPaste, await session.phoneKeys(text) { return }
             self.inputNotice = isPaste ? "Pasting into the phone…" : "Typing on the phone's keyboard…"
             self.phoneTypingUsed = true
             do {
@@ -768,6 +786,11 @@ final class MirrorController {
         }
         return true
     }
+
+    /// Mac key codes of the keys that move or leave a field, by the W3C `KeyboardEvent.code` Baguette sends the phone.
+    private static let phoneKeyCodes: [UInt16: String] = [
+        48: "Tab", 53: "Escape", 123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp"
+    ]
 
     private func scheduleKeyboardRead(_ device: Device) {
         keyboardRead?.cancel()

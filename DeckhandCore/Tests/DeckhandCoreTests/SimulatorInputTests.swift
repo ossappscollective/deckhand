@@ -101,6 +101,112 @@ private func lines(of path: String, expecting count: Int) async throws -> [Strin
     #expect(SimulatorInputSession.locate(exists: { _ in false }) == nil)
 }
 
+@Test func aBaguetteNamedByTheEnvironmentComesFirst() {
+    let environment = ["DECKHAND_BAGUETTE": "/tmp/baguette-build"]
+    #expect(SimulatorInputSession.locate(environment: environment, exists: { _ in true }) == "/tmp/baguette-build")
+    // one that is not there is not used
+    #expect(SimulatorInputSession.locate(environment: environment, exists: { $0 == "/opt/homebrew/bin/baguette" }) == "/opt/homebrew/bin/baguette")
+}
+
+/// A stand-in for a `baguette` that answers every gesture with `answer`.
+private func makeAnsweringBaguette(in directory: String, answer: String) throws -> (path: String, log: String) {
+    let log = directory + "/input.log"
+    let script = directory + "/baguette"
+    try """
+    #!/bin/sh
+    while IFS= read -r line; do
+      echo "$line" >> "\(log)"
+      echo '\(answer)'
+    done
+    """.write(toFile: script, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+    return (script, log)
+}
+
+/// What the stand-in logged, once it has `count` lines (or a second has passed).
+private func linesLogged(in log: String, atLeast count: Int) async -> [String] {
+    for _ in 0..<100 {
+        let lines = (try? String(contentsOfFile: log, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+        if lines.count >= count { return lines }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return (try? String(contentsOfFile: log, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+}
+
+@Test func aPhoneTakesKeysFromABaguetteThatHasThem() async throws {
+    let directory = try tempDirectory()
+    let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":true}")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    try await session.start()
+    defer { session.stop() }
+
+    #expect(await session.phoneKeys("Hello"))
+    #expect(session.phoneKeysAccepted == true)
+    // once known, the next ones are not waited for
+    #expect(await session.phoneKeys("\n"))
+    #expect(await session.phoneKeys("\u{8}"))
+
+    let lines = await linesLogged(in: log, atLeast: 3)
+    #expect(lines.count == 3)
+    #expect(lines[0].contains("\"text\":\"Hello\"") && lines[0].contains("\"type\":\"type\""))
+    #expect(lines[1].contains("\"code\":\"Enter\""))
+    #expect(lines[2].contains("\"code\":\"Backspace\""))
+}
+
+@Test func aPhoneKeyCanBeHeldWithModifiers() async throws {
+    let directory = try tempDirectory()
+    let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":true}")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    try await session.start()
+    defer { session.stop() }
+
+    #expect(await session.phoneKey(code: "ArrowLeft", modifiers: ["shift", "option"]))
+
+    let line = try #require(await linesLogged(in: log, atLeast: 1).first)
+    #expect(line.contains("\"code\":\"ArrowLeft\""))
+    #expect(line.contains("\"modifiers\":[\"shift\",\"option\"]"))
+}
+
+@Test func aBaguetteThatCannotDoKeysOnAPhoneIsAskedOnce() async throws {
+    let directory = try tempDirectory()
+    let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":false,\"error\":\"iPhone cannot do key\"}")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    try await session.start()
+    defer { session.stop() }
+
+    #expect(!(await session.phoneKeys("Hello")))
+    #expect(session.phoneKeysAccepted == false)
+    #expect(!(await session.phoneKeys("again")))
+
+    #expect(await linesLogged(in: log, atLeast: 1).count == 1)
+}
+
+@Test func aPhoneTakesNoKeysForTextTheKeyboardLacks() async throws {
+    let directory = try tempDirectory()
+    let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":true}")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    try await session.start()
+    defer { session.stop() }
+
+    #expect(!(await session.phoneKeys("café")))
+    #expect(session.phoneKeysAccepted == nil)
+    #expect(!FileManager.default.fileExists(atPath: log))
+}
+
+@Test func aBaguetteThatNeverAnswersGivesUpOnPhoneKeys() async throws {
+    let directory = try tempDirectory()
+    let script = directory + "/baguette"
+    try "#!/bin/sh\ncat > /dev/null\n".write(toFile: script, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+    let session = SimulatorInputSession(executable: script, udid: "PHONE")
+    try await session.start()
+    defer { session.stop() }
+
+    let answered = await session.sendAwaitingAnswer(["type": "type", "text": "x"], upTo: .milliseconds(200))
+
+    #expect(!answered)
+}
+
 @Test func keyMapNamesSpecialKeysAndShortcuts() {
     #expect(SimulatorKeyMap.special[36] == "Enter")
     #expect(SimulatorKeyMap.special[51] == "Backspace")
