@@ -47,7 +47,9 @@ public struct EmulatorService: Sendable {
     public func start(_ name: String, muteAudio: Bool? = nil, extraArguments: [String] = []) async throws {
         let typed = launchOptions.arguments(muted: muteAudio) + extraArguments
         // what the person chose for the cameras of this device, unless the launch options say otherwise
-        let cameraArguments = cameraSetup(name).arguments(typed: typed)
+        let setup = cameraSetup(name)
+        // a webcam is named by the label the emulator gives it today
+        let cameraArguments = setup.arguments(typed: typed, webcams: setup.usesWebcam ? await webcams() : [])
         try await runner.launchDetached(sdk.emulatorPath, ["-avd", name] + typed + cameraArguments, failureWindow: launchFailureWindow)
     }
 

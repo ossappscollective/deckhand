@@ -96,11 +96,11 @@ extension DeckhandMCP {
             guard let sdk = locateSDK() else { throw MCPToolError("Android SDK not found — set path in Settings") }
             let webcams = await EmulatorService(runner: runner, sdk: sdk).webcams()
             guard !webcams.isEmpty else { throw MCPToolError("This Mac has no camera the emulator can use.") }
-            guard let wanted = try arguments.optionalString("webcam") else { return AndroidCameraSource(.webcam, value: webcams[0].label) }
-            guard let found = webcams.first(where: { $0.label == wanted || $0.name.localizedCaseInsensitiveContains(wanted) }) else {
+            guard let wanted = try arguments.optionalString("webcam") else { return AndroidCameraSource(.webcam, value: webcams[0].name) }
+            guard let found = AndroidWebcam.resolve(wanted, in: webcams) else {
                 throw MCPToolError("No camera is called “\(wanted)”. There are: " + webcams.map { "\($0.name) (\($0.label))" }.joined(separator: ", "))
             }
-            return AndroidCameraSource(.webcam, value: found.label)
+            return AndroidCameraSource(.webcam, value: found.name)
         case "image", "video", "panorama":
             let path = try arguments.string("path")
             guard FileManager.default.fileExists(atPath: path) else { throw MCPToolError("There is no file at \(path).") }

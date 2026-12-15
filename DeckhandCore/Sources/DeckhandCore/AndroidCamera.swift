@@ -33,7 +33,8 @@ public struct AndroidCameraSource: Codable, Equatable, Sendable {
     }
 
     public var kind: Kind
-    /// For a webcam its label (`webcam0`), for an image, a video or a panorama the path of the file.
+    /// For a webcam its name (`NectarLink Webcam`: the label the emulator gives it, `webcam0`, changes with the cameras that are
+    /// connected), for an image, a video or a panorama the path of the file.
     public var value: String?
 
     public init(_ kind: Kind, value: String? = nil) {
@@ -43,14 +44,17 @@ public struct AndroidCameraSource: Codable, Equatable, Sendable {
 
     public static let asConfigured = AndroidCameraSource(.asConfigured)
 
+    /// The name of the webcam of a webcam source.
+    public var webcamName: String? { kind == .webcam ? value : nil }
+
     /// What follows `-camera-back` or `-camera-front`; nil leaves the device's own setting alone, and so does a source that
-    /// lacks its webcam or its file.
-    public var argument: String? {
+    /// lacks its webcam (it is not connected now) or its file. `webcams` are the cameras connected now.
+    public func argument(webcams: [AndroidWebcam] = []) -> String? {
         switch kind {
         case .asConfigured: nil
         case .emulated: "emulated"
         case .virtualScene: "virtualscene"
-        case .webcam: value ?? "webcam0"
+        case .webcam: AndroidWebcam.resolve(value, in: webcams)?.label
         case .image: value.map { "imagefile:\($0)" }
         case .video: value.map { "videofile:\($0)" }
         case .panorama: value.map { "image360:\($0)" }
@@ -71,12 +75,14 @@ public struct AndroidCameraSetup: Codable, Equatable, Sendable {
     public var isDefault: Bool { self == AndroidCameraSetup() }
 
     /// The arguments for the start of the emulator. A flag that is among `typed` (the user wrote it in the launch options) is theirs.
-    public func arguments(typed: [String] = []) -> [String] {
+    public func arguments(typed: [String] = [], webcams: [AndroidWebcam] = []) -> [String] {
         var result: [String] = []
-        if let back = back.argument, !typed.contains("-camera-back") { result += ["-camera-back", back] }
-        if let front = front.argument, !typed.contains("-camera-front") { result += ["-camera-front", front] }
+        if let back = back.argument(webcams: webcams), !typed.contains("-camera-back") { result += ["-camera-back", back] }
+        if let front = front.argument(webcams: webcams), !typed.contains("-camera-front") { result += ["-camera-front", front] }
         return result
     }
+
+    var usesWebcam: Bool { front.kind == .webcam || back.kind == .webcam }
 }
 
 /// The camera choice of each virtual device, kept where the app keeps its settings.
@@ -106,6 +112,23 @@ public struct AndroidWebcam: Equatable, Sendable, Identifiable {
     public let label: String
     public let name: String
     public var id: String { label }
+
+    public init(label: String, name: String) {
+        self.label = label
+        self.name = name
+    }
+
+    /// The camera a name or a label points to, for what shows it; nil for none given.
+    public static func named(_ value: String?, in webcams: [AndroidWebcam]) -> AndroidWebcam? {
+        value == nil ? nil : resolve(value, in: webcams)
+    }
+
+    /// The camera a choice means: by its label or its name, and with none given the first one.
+    static func resolve(_ value: String?, in webcams: [AndroidWebcam]) -> AndroidWebcam? {
+        guard let value, !value.isEmpty else { return webcams.first }
+        return webcams.first { $0.label == value } ?? webcams.first { $0.name.caseInsensitiveCompare(value) == .orderedSame }
+            ?? webcams.first { $0.name.localizedCaseInsensitiveContains(value) }
+    }
 
     static func parse(_ output: String) -> [AndroidWebcam] {
         output.split(whereSeparator: \.isNewline).compactMap { line in

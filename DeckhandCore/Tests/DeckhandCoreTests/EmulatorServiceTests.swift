@@ -134,13 +134,18 @@ private func makeWaitingService(_ runner: MockShellRunner, shutdownTimeout: Dura
 
 @Test func theCamerasOfADeviceGoToItsStart() async throws {
     let runner = MockShellRunner()
-    let setup = AndroidCameraSetup(front: AndroidCameraSource(.webcam, value: "webcam1"),
+    runner.responses["/sdk/emulator/emulator -webcam-list"] = .success(
+        "Camera 'MacBook Pro Camera' can be specified by label as 'webcam0' or by id as '6C70' and will use pixel format 'NV12'\n"
+        + "Camera 'NectarLink Webcam' can be specified by label as 'webcam1' or by id as '8E6C' and will use pixel format 'BGR4'\n")
+    // the webcam is kept by its name: the label it has can change with the cameras that are connected
+    let setup = AndroidCameraSetup(front: AndroidCameraSource(.webcam, value: "NectarLink Webcam"),
                                    back: AndroidCameraSource(.video, value: "/Users/me/demo.mp4"))
     let service = EmulatorService(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd",
                                   cameraSetup: { $0 == "Pixel_8" ? setup : AndroidCameraSetup() })
     try await service.start("Pixel_8")
     try await service.start("Pixel_9")
     #expect(runner.commands == [
+        "/sdk/emulator/emulator -webcam-list",
         "detached /sdk/emulator/emulator -avd Pixel_8 -camera-back videofile:/Users/me/demo.mp4 -camera-front webcam1",
         "detached /sdk/emulator/emulator -avd Pixel_9"])
 }
@@ -155,14 +160,20 @@ private func makeWaitingService(_ runner: MockShellRunner, shutdownTimeout: Dura
 }
 
 @Test func eachSourceSaysWhatTheEmulatorTakes() {
-    #expect(AndroidCameraSource.asConfigured.argument == nil)
-    #expect(AndroidCameraSource(.emulated).argument == "emulated")
-    #expect(AndroidCameraSource(.virtualScene).argument == "virtualscene")
-    #expect(AndroidCameraSource(.webcam).argument == "webcam0")
-    #expect(AndroidCameraSource(.image, value: "/a.png").argument == "imagefile:/a.png")
-    #expect(AndroidCameraSource(.panorama, value: "/a.jpg").argument == "image360:/a.jpg")
+    let webcams = [AndroidWebcam(label: "webcam0", name: "MacBook Pro Camera"), AndroidWebcam(label: "webcam1", name: "NectarLink Webcam")]
+    #expect(AndroidCameraSource.asConfigured.argument() == nil)
+    #expect(AndroidCameraSource(.emulated).argument() == "emulated")
+    #expect(AndroidCameraSource(.virtualScene).argument() == "virtualscene")
+    #expect(AndroidCameraSource(.webcam).argument(webcams: webcams) == "webcam0")
+    #expect(AndroidCameraSource(.webcam, value: "NectarLink Webcam").argument(webcams: webcams) == "webcam1")
+    #expect(AndroidCameraSource(.webcam, value: "nectarlink").argument(webcams: webcams) == "webcam1")
+    #expect(AndroidCameraSource(.webcam, value: "webcam0").argument(webcams: webcams) == "webcam0")
+    // a camera that is not connected leaves the device as it is set up
+    #expect(AndroidCameraSource(.webcam, value: "Unplugged").argument(webcams: webcams) == nil)
+    #expect(AndroidCameraSource(.image, value: "/a.png").argument() == "imagefile:/a.png")
+    #expect(AndroidCameraSource(.panorama, value: "/a.jpg").argument() == "image360:/a.jpg")
     // a file source without its file leaves the camera as it is
-    #expect(AndroidCameraSource(.video).argument == nil)
+    #expect(AndroidCameraSource(.video).argument() == nil)
     #expect(AndroidCameraSetup().isDefault)
 }
 

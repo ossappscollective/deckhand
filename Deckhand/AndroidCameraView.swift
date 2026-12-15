@@ -42,42 +42,55 @@ struct AndroidCameraView: View {
 
     // MARK: Sources
 
+    private static let webcamTag = "webcam:"
+
+    /// One menu for both cameras: what the emulator makes itself, each camera of this Mac by its name, the scene, and files.
     private func sourceRow(_ title: String, _ source: Binding<AndroidCameraSource>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
-                Picker("", selection: Binding(get: { source.wrappedValue.kind }, set: { choose($0, in: source) })) {
-                    ForEach(AndroidCameraSource.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+                Picker("", selection: Binding(get: { tag(of: source.wrappedValue) }, set: { choose($0, in: source) })) {
+                    Text(AndroidCameraSource.Kind.asConfigured.title).tag(AndroidCameraSource.Kind.asConfigured.rawValue)
+                    Text(AndroidCameraSource.Kind.emulated.title).tag(AndroidCameraSource.Kind.emulated.rawValue)
+                    Divider()
+                    ForEach(webcams) { Text($0.name).tag(Self.webcamTag + $0.name) }
+                    // a camera that was chosen and is not connected now
+                    if case let name? = source.wrappedValue.webcamName, !webcams.contains(where: { $0.name == name }) {
+                        Text("\(name) (not connected)").tag(Self.webcamTag + name)
+                    }
+                    if webcams.isEmpty && source.wrappedValue.kind != .webcam { Text("No camera of this Mac found").tag("none").disabled(true) }
+                    Divider()
+                    ForEach([AndroidCameraSource.Kind.virtualScene, .image, .video, .panorama], id: \.self) {
+                        Text($0.title).tag($0.rawValue)
+                    }
                 }
                 .labelsHidden().controlSize(.small)
             }
-            switch source.wrappedValue.kind {
-            case .webcam:
-                if webcams.isEmpty {
-                    Hint("No camera of this Mac that the emulator can use.").padding(.leading, 44)
-                } else {
-                    Picker("", selection: Binding(get: { source.wrappedValue.value ?? webcams[0].label },
-                                                  set: { source.wrappedValue.value = $0 })) {
-                        ForEach(webcams) { Text($0.name).tag($0.label) }
-                    }
-                    .labelsHidden().controlSize(.small).padding(.leading, 44)
-                }
-            case .image, .video, .panorama:
+            if source.wrappedValue.kind.needsFile {
                 HStack {
                     ToolButton(title: "Choose File…", systemImage: "doc") { chooseFile(for: source) }
                     Text(source.wrappedValue.value.map { ($0 as NSString).lastPathComponent } ?? "Nothing chosen yet")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 .padding(.leading, 44)
-            default:
-                EmptyView()
             }
         }
     }
 
-    private func choose(_ kind: AndroidCameraSource.Kind, in source: Binding<AndroidCameraSource>) {
+    private func tag(of source: AndroidCameraSource) -> String {
+        guard source.kind == .webcam else { return source.kind.rawValue }
+        // a camera is kept by its name; one kept by the label of an older choice is found by it
+        let name = AndroidWebcam.named(source.value, in: webcams)?.name ?? source.value ?? webcams.first?.name ?? ""
+        return Self.webcamTag + name
+    }
+
+    private func choose(_ tag: String, in source: Binding<AndroidCameraSource>) {
+        if tag.hasPrefix(Self.webcamTag) {
+            source.wrappedValue = AndroidCameraSource(.webcam, value: String(tag.dropFirst(Self.webcamTag.count)))
+            return
+        }
+        guard let kind = AndroidCameraSource.Kind(rawValue: tag) else { return }
         var next = AndroidCameraSource(kind)
-        if kind == .webcam { next.value = webcams.first?.label }
         // the file of an image is not the file of a video
         if kind.needsFile, kind == source.wrappedValue.kind { next.value = source.wrappedValue.value }
         source.wrappedValue = next
