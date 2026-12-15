@@ -14,6 +14,7 @@ final class MirrorStage {
         if let controller = controllers[device.id] { return controller }
         let controller = MirrorController()
         controller.orientationProvider = { [weak tools] in tools?.orientation(of: $0) ?? .portrait }
+        controller.showsTapsProvider = { [weak tools] in tools?.showsTaps(on: $0) ?? false }
         controller.onInput = { [weak self] input in
             guard let flows = self?.flows else { return }
             switch input {
