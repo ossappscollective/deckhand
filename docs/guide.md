@@ -347,7 +347,7 @@ Shown in their own section of the sidebar (Settings → Physical devices turns i
 | --- | --- | --- |
 | Picture | scrcpy at full speed (`brew install scrcpy`), else `adb` screen recording | Baguette's live stream of the phone (up to 60 fps; the phone shows that the Mac is watching); without Baguette, or when it cannot, the screen as a USB capture device (camera access for Deckhand in Privacy & Security), and with no cable a screenshot every moment |
 | Touch, swipe | yes (scrcpy; without it `adb input`, one finger) | yes, with Baguette: touches and swipes (an edge swipe from the bottom goes Home) through CoreDevice. The phone has to be unlocked, awake, on a cable, with its developer disk image mounted (Xcode does it, or `xcrun devicectl device info ddiServices --device <udid>`) |
-| Keys, typing, buttons, clipboard | yes | no: the phone takes touches only, so type on its own keyboard |
+| Keys, typing, buttons, clipboard | yes | no: the phone takes touches only, so type on its own keyboard. The strip under the mirror has Home, App Switcher, Notifications and Control Center, which are swipes from the edges of the screen (it is no use on an iPhone with a Home button), and Screenshot and the recording in its menu |
 | Rotate | yes | no: `devicectl` answers a turn with success and the phone stays as its sensors hold it, so turn the phone by hand |
 
 **The tools**

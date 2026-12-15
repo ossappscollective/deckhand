@@ -533,6 +533,35 @@ final class MirrorController {
         }
     }
 
+    /// What a phone with no buttons does with its edges.
+    enum PhoneGesture { case home, appSwitcher, controlCenter, notifications }
+
+    /// The buttons a phone does not give Baguette are swipes from its edges: up from the bottom goes Home (slowly and held, to the app
+    /// switcher), down from the top right is Control Center, down from the top left the notifications.
+    func perform(_ gesture: PhoneGesture) {
+        guard let simInput, let size = frameSize, size.width > 0, size.height > 0 else { return }
+        let (width, height) = (Double(size.width), Double(size.height))
+        Task {
+            func drag(from: (x: Double, y: Double), to: (x: Double, y: Double), steps: Int, step: Duration, hold: Duration = .zero) async {
+                simInput.touch(.down, x: from.x * width, y: from.y * height, width: width, height: height)
+                for index in 1...steps {
+                    let fraction = Double(index) / Double(steps)
+                    simInput.touch(.move, x: (from.x + (to.x - from.x) * fraction) * width,
+                                   y: (from.y + (to.y - from.y) * fraction) * height, width: width, height: height)
+                    try? await Task.sleep(for: step)
+                }
+                if hold > .zero { try? await Task.sleep(for: hold) }
+                simInput.touch(.up, x: to.x * width, y: to.y * height, width: width, height: height)
+            }
+            switch gesture {
+            case .home: await drag(from: (0.5, 0.995), to: (0.5, 0.55), steps: 12, step: .milliseconds(15))
+            case .appSwitcher: await drag(from: (0.5, 0.995), to: (0.5, 0.62), steps: 24, step: .milliseconds(25), hold: .milliseconds(500))
+            case .controlCenter: await drag(from: (0.9, 0.005), to: (0.9, 0.45), steps: 14, step: .milliseconds(15))
+            case .notifications: await drag(from: (0.2, 0.005), to: (0.2, 0.45), steps: 14, step: .milliseconds(15))
+            }
+        }
+    }
+
     func press(_ button: SimulatorInputSession.Button) {
         if let known = DeviceKey(button: button) { onInput?(.key(known)) }
         simInput?.press(button)
