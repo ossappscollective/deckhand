@@ -90,10 +90,26 @@ private func makeWaitingService(_ runner: MockShellRunner, shutdownTimeout: Dura
     let (service, runner) = makeService()
     try await service.coldBoot(makeRunningDevice())
     #expect(runner.commands == [
+        "/bin/ps -axo args=",
         "/sdk/platform-tools/adb -s emulator-5554 emu kill",
         "/sdk/platform-tools/adb devices",
         "detached /sdk/emulator/emulator -avd Pixel_9_Pro -no-snapshot-load"
     ])
+}
+
+@Test func aRestartKeepsAnEmulatorWithoutAWindowWithoutOne() async throws {
+    let (service, runner) = makeService()
+    runner.responses["/bin/ps -axo args="] = .success("""
+        /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd Pixel_9 -no-window
+        /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd Pixel_9_Pro -no-audio -gpu host -no-window
+        """)
+    try await service.coldBoot(makeRunningDevice())
+    #expect(runner.commands.last == "detached /sdk/emulator/emulator -avd Pixel_9_Pro -no-snapshot-load -no-window")
+
+    // the same name as the start of another one's is not the same device
+    runner.responses["/bin/ps -axo args="] = .success("/sdk/emulator/qemu/x -avd Pixel_9_Pro_2 -no-window\n/sdk/emulator/qemu/x -avd Pixel_9_Pro -gpu host\n")
+    try await service.coldBoot(makeRunningDevice())
+    #expect(runner.commands.last == "detached /sdk/emulator/emulator -avd Pixel_9_Pro -no-snapshot-load")
 }
 
 @Test func coldBootWaitsForEmulatorToDetachBeforeRelaunching() async throws {

@@ -6,6 +6,7 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **A camera for Android emulators**: the **Camera** tile of an emulator chooses what its back and front cameras show: the emulator's own software camera, each camera of this Mac by its name, a picture, a looping video, a panorama or the virtual scene (a room with posters), and **Restart to Apply** starts the emulator again with it. Deckhand remembers the choice of each device and starts it that way from then on (a camera typed in the launch options wins). Pictures can hang on the wall and the table of the virtual scene at once, with no restart. MCP: `set_emulator_camera` and `set_virtual_scene_image`.
 - **More tools work on a whole group of devices**: with **All** chosen in the tools column, **Apps** (launch, stop, relaunch or clear the data of an app by its id), **Share**, **Notifications** (a notification of the system on Android, a push for an app on a simulator) and **Tools** (reboot) now act on every device, where they were for one device only.
 - **A tile that only one platform has says so**: Share and APK Library carry the Android robot, and so do the rows of the Display card that only one platform has (Animations, Status bar).
 - **Connect any assistant to the MCP server**: Settings › MCP has a menu with Claude Code (now with `--scope user`, so it works in every project), Codex, opencode, Gemini CLI, Cursor, VS Code and Claude Desktop, with the command or the file entry for each and where it goes.
@@ -133,6 +134,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Restarting an Android emulator from the Camera tile (or a cold boot) opened its window when it had run without one**: it comes back without a window.
 - **An Android phone is found with adb alone**: with only `brew install --cask android-platform-tools`, Deckhand said "Android SDK not found" whatever path was set. An SDK is anything with adb now, the adb on the PATH or in Homebrew's folders is found when no path is set, and no emulator means no virtual devices instead of an error.
 - **A real Android phone's helper app no longer flashes on the screen**: slowing its network, or starting and stopping its capture, opened the Deckhand helper app and closed it again at each command. The commands now go to an activity with no window.
 - **Requests that failed when a simulator's network went back to No Limit**: Deckhand closed its proxy before it put the Mac's proxy setting back, so what the simulator's apps still sent to it (an open connection, a request on its way) failed until they noticed. The setting goes back first now, and the proxy answers for a moment longer.
