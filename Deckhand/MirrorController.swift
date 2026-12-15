@@ -568,13 +568,41 @@ final class MirrorController {
                 }
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            self?.state = .failed("Connect the device with a USB cable and unlock it to mirror its screen")
+            // no USB capture (a cable, an unlocked phone): a picture every moment instead, from the screenshot of devicectl
+            self?.startPhonePolling(device)
         }
     }
 
+    /// The screen of a phone macOS offers as a capture device. Its id is not the phone's UDID (it was, once), so the name tells which.
     private nonisolated static func captureDevice(for device: Device) -> AVCaptureDevice? {
         let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: .muxed, position: .unspecified)
-        return discovery.devices.first { $0.uniqueID == device.id }
+        let found = discovery.devices
+        return found.first { $0.uniqueID == device.id } ?? found.first { $0.localizedName == device.name }
+    }
+
+    private func startPhonePolling(_ device: Device) {
+        engine = "screenshots"
+        let tools = PhysicalIOSTools(runner: ProcessShellRunner())
+        pollTask = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    let data = try await tools.captureFrame(device)
+                    if let image = NSImage(data: data) {
+                        self?.show(image: image)
+                        failures = 0
+                    }
+                } catch {
+                    failures += 1
+                    if failures >= 3 {
+                        self?.state = .failed("The screen of this phone cannot be read: " + ErrorMessage.friendly(error)
+                                              + ". A USB cable gives a live picture; the phone has to be unlocked.")
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
     }
 
     private func attach(_ capture: AVCaptureDevice) {

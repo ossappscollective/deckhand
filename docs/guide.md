@@ -333,7 +333,42 @@ An assistant can do anything a person can do here, including `adb shell`, erase 
 
 ### Physical devices
 
-Shown in their own section (Settings → Physical devices turns it off). Android phones need USB debugging enabled and authorised; iPhones and iPads must be paired in Xcode. Real devices have no start/stop, no emulator console and no simulator switches, so only the tools that make sense are offered: install, apps, screenshot, logs, shell, reboot (Android), recording (iOS).
+Shown in their own section of the sidebar (Settings → Physical devices turns it off). A phone is not started, stopped or erased from here, and has no emulator console, so what is offered is what a real device can do. What follows is exactly that.
+
+**Before anything works**
+
+- **Android phone:** turn on *USB debugging* (Developer options) and accept the prompt on the phone; a phone on Wi-Fi works once `adb connect` has it (its serial is `ip:port`). A phone that says *Unauthorized* has not accepted the prompt, and one that says *Offline* needs its cable again.
+- **iPhone or iPad:** pair it with this Mac (plug it in, tap *Trust*), turn on *Developer Mode* (Settings › Privacy & Security), and have Xcode 27 or later installed: Deckhand drives the phone through `xcrun devicectl`. A phone that is not paired is listed as unavailable with the reason. Some commands need the phone unlocked.
+
+**The screen**
+
+| | Android phone | iPhone or iPad |
+| --- | --- | --- |
+| Picture | scrcpy at full speed (`brew install scrcpy`), else `adb` screen recording | the screen as a USB capture device (cable, phone unlocked, camera access for Deckhand in Privacy & Security); with no cable a screenshot every moment, a few pictures a second |
+| Touch, swipe, keys, typing, clipboard | yes (scrcpy; without it `adb input`, one finger, ASCII text) | no: Apple gives no way to touch a real iPhone from a Mac |
+| Rotate | yes | yes (`devicectl device orientation`), and the picture shows what the phone then does |
+
+**The tools**
+
+| Tool | Android phone | iPhone or iPad |
+| --- | --- | --- |
+| Apps | list, launch, stop, clear data, uninstall | list, launch, stop, uninstall |
+| Install | `.apk`, `.apkm`, `.xapk`, `.apks`, `.aab`, a link, the APK Library | a signed `.ipa` or `.app`, or an archive with one, a link |
+| Open URL | yes | yes |
+| Share to an app | yes | no |
+| Location | no (an Android phone lets only an app that is its mock-location app do it) | yes (`devicectl device simulate location`; Clear Location puts the real one back) |
+| Display | dark and light, rotate, animations, show taps (a dot in the mirror, and the system's dots for a finger) | dark and light, rotate |
+| Network | slow down, capture and decode through Deckhand's proxy, with the helper app and its VPN | slow down and capture once the phone's Wi-Fi proxy points at Deckhand (the steps are shown; the certificate is installed by hand) |
+| Notifications, permissions, language | yes | no |
+| Capture | screenshot, recording (MP4, three minutes at a time), GIF | screenshot, recording (`.mov`) |
+| Tools | logs, shell, scrcpy, reboot | reboot |
+| Flows, views, app data (debuggable apps) | yes | no |
+| Design (mock-up, grid) | yes | the tile is there; it was made for simulators and emulators and is not tried on a phone |
+| Camera, battery, SMS and calls, Face ID | no (an emulator has them) | no |
+
+**What an assistant can do** (MCP): everything the tables give: `screenshot`, `install_app`, `launch_app`, `stop_app`, `open_url`, `set_appearance`, `set_location`, `rotate`, `reboot`, recordings; on an Android phone also `ui_tree`, `tap`, `swipe`, `type_text`, `adb_shell`, logs and network capture. `ui_tree`, `tap` and the other input tools do not work on an iPhone: it cannot be read or touched.
+
+**Limits worth knowing.** Not every iPhone can do everything `devicectl` offers: an iPhone 12 cannot simulate its status bar, for instance, and a tool the phone lacks says so (“This phone does not support …”). A simulated location stays on an iPhone until you clear it with Clear Location, so clear it before you put the phone down. Reboot restarts a real phone. Nothing erases or starts a phone from Deckhand, on purpose.
 
 ### Install links
 

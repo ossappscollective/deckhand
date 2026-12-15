@@ -106,7 +106,7 @@ extension DeckhandMCP {
                 return .text("Pressed \(name) on \(device.name).")
             },
             MCPTool(name: "rotate",
-                    description: "Turns the device's screen a quarter turn. A simulator needs Baguette for this.",
+                    description: "Turns the device's screen a quarter turn. A simulator needs Baguette for this; an iPhone is turned through devicectl.",
                     properties: ["device": Schema.device,
                                  "direction": Schema.string("Default clockwise.", options: ["clockwise", "counterclockwise"])]) { arguments in
                 let device = try await device(arguments)

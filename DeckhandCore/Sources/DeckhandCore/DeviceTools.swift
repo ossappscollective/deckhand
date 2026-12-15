@@ -89,7 +89,8 @@ public enum DeviceTool: Sendable, Equatable {
         guard device.isPhysical else { return isSupported(on: device.platform) }
         switch (device.platform, self) {
         case (.ios, .screenshot), (.ios, .startRecording), (.ios, .stopRecording), (.ios, .install),
-             (.ios, .launch), (.ios, .uninstall): return true
+             (.ios, .launch), (.ios, .uninstall), (.ios, .stopApp), (.ios, .appearance), (.ios, .openURL), (.ios, .location),
+             (.ios, .clearLocation), (.ios, .rotate), (.ios, .rotateLeft), (.ios, .reboot): return true
         case (.ios, _): return false
         case (.android, .location), (.android, .revealStorage): return false
         case (.android, _): return isSupported(on: .android)
@@ -1003,12 +1004,70 @@ public struct PhysicalIOSTools: Sendable {
         try await devicectl(["process", "launch", "--device", device.id, "--terminate-existing", app])
     }
 
+    /// Quits an app: the process that is the app's own executable (not its extensions) is looked up, as `devicectl` ends a process by
+    /// its number.
+    public func terminate(_ device: Device, app: String) async throws {
+        let apps = try await devicectl(["info", "apps", "--device", device.id, "-j", "-", "--omit-deprecated-fields-in-json", "--include-all-apps"])
+        guard let bundle = DeviceCtlParser.appURLs(json: apps)[app] else {
+            throw ShellError(command: "devicectl", exitCode: 1, stderr: "\(app) is not installed on \(device.name)")
+        }
+        let processes = try await devicectl(["info", "processes", "--device", device.id, "-j", "-", "--omit-deprecated-fields-in-json"])
+        guard let pid = DeviceCtlParser.processID(ofAppAt: bundle, json: processes) else { return }
+        try await devicectl(["process", "terminate", "--device", device.id, "--pid", String(pid)])
+    }
+
+    public func setAppearance(_ device: Device, dark: Bool) async throws {
+        try await devicectl(["settings", "appearance", "--device", device.id, "--mode", dark ? "dark" : "light"])
+    }
+
+    public func openURL(_ device: Device, _ url: String) async throws {
+        try await devicectl(["process", "openURL", "--device", device.id, url])
+    }
+
+    /// Makes the phone believe it is there (it keeps believing until `clearLocation`, which needs a developer-mode phone).
+    public func setLocation(_ device: Device, latitude: Double, longitude: Double) async throws {
+        try await devicectl(["simulate", "location", "coordinate", "--device", device.id,
+                             "--latitude", Geo.format(latitude), "--longitude", Geo.format(longitude)])
+    }
+
+    public func clearLocation(_ device: Device) async throws {
+        try await devicectl(["simulate", "location", "clear", "--device", device.id])
+    }
+
+    public func rotate(_ device: Device, clockwise: Bool = true) async throws {
+        try await devicectl(["orientation", "rotate", "--device", device.id, clockwise ? "right" : "left"])
+    }
+
+    public func reboot(_ device: Device) async throws {
+        try await devicectl(["reboot", "--device", device.id])
+    }
+
+    /// One picture of the screen, for a mirror that has no USB capture to take it from.
+    public func captureFrame(_ device: Device) async throws -> Data {
+        let path = "\(temporaryDirectory)/deckhand-frame-\(device.id).png"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        _ = try await withDeadline(.seconds(10), "devicectl capture") {
+            try await devicectl(["capture", "screenshot", "--device", device.id, "--destination", path])
+        }
+        return try Data(contentsOf: URL(fileURLWithPath: path))
+    }
+
     public func uninstall(_ device: Device, app: String) async throws {
         try await devicectl(["uninstall", "app", "--device", device.id, app])
     }
 
+    /// `devicectl` says what a phone cannot do with "The capability “X” is not supported by this device": an older phone lacks some.
     @discardableResult
     private func devicectl(_ arguments: [String]) async throws -> String {
-        try await runner.run(xcrun, ["devicectl", "device"] + arguments)
+        do {
+            return try await runner.run(xcrun, ["devicectl", "device"] + arguments)
+        } catch let error as ShellError {
+            if let range = error.stderr.range(of: #"capability “([^”]+)” is not supported by this device"#, options: .regularExpression) {
+                let capability = error.stderr[range].split(separator: "“").last?.split(separator: "”").first ?? "That"
+                throw ShellError(command: error.command, exitCode: error.exitCode,
+                                 stderr: "This phone does not support “\(capability)”: its iOS or its model lacks it.")
+            }
+            throw error
+        }
     }
 }

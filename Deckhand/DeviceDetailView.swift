@@ -350,8 +350,10 @@ private struct AppRow: View {
                     Button("Relaunch") { run(.relaunch(app: app.id)) }
                 }
                 Button("Stop") { run(.stopApp(app: app.id)) }
-                Button("Clear Data") { run(.clearData(app: app.id)) }
-                if device.platform == .ios {
+                if DeviceTool.clearData(app: app.id).isSupported(for: device) {
+                    Button("Clear Data") { run(.clearData(app: app.id)) }
+                }
+                if device.platform == .ios, !device.isPhysical {
                     Button("Show Data Folder") { run(.revealAppData(app: app.id)) }
                 }
                 Divider()

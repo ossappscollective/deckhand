@@ -96,8 +96,59 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     #expect(DeviceTool.rotate.isSupported(for: android))
     #expect(DeviceTool.screenshot.isSupported(for: android))
     #expect(DeviceTool.install("x").isSupported(for: android))
-    #expect(!DeviceTool.appearance(dark: true).isSupported(for: phone))
+    #expect(!DeviceTool.animations(enabled: true).isSupported(for: phone))
+    #expect(!DeviceTool.showTaps(enabled: true).isSupported(for: phone))
+    #expect(!DeviceTool.shell.isSupported(for: phone))
+    // not every iPhone can simulate its status bar
+    #expect(!DeviceTool.statusBar(clean: true).isSupported(for: phone))
     #expect(DeviceTool.launch(app: "x").isSupported(for: phone))
+}
+
+@Test func anIPhoneTakesWhatDevicectlCanDo() {
+    for tool in [DeviceTool.appearance(dark: true), .openURL("x"), .location(latitude: 0, longitude: 0), .clearLocation,
+                 .rotate, .rotateLeft, .stopApp(app: "x"), .reboot, .screenshot, .install("x")] {
+        #expect(tool.isSupported(for: phone), "\(tool)")
+    }
+}
+
+@Test func physicalIOSCommandsAreDevicectlCommands() async throws {
+    let runner = MockShellRunner()
+    let tools = PhysicalIOSTools(runner: runner)
+    try await tools.setAppearance(phone, dark: true)
+    try await tools.openURL(phone, "https://example.com")
+    try await tools.setLocation(phone, latitude: 48.85, longitude: 2.35)
+    try await tools.clearLocation(phone)
+    try await tools.rotate(phone)
+    try await tools.rotate(phone, clockwise: false)
+    try await tools.reboot(phone)
+    let prefix = "/usr/bin/xcrun devicectl device"
+    #expect(runner.commands == [
+        "\(prefix) settings appearance --device 0000-UDID --mode dark",
+        "\(prefix) process openURL --device 0000-UDID https://example.com",
+        "\(prefix) simulate location coordinate --device 0000-UDID --latitude 48.85 --longitude 2.35",
+        "\(prefix) simulate location clear --device 0000-UDID",
+        "\(prefix) orientation rotate --device 0000-UDID right",
+        "\(prefix) orientation rotate --device 0000-UDID left",
+        "\(prefix) reboot --device 0000-UDID"])
+}
+
+@Test func anAppOfAPhoneIsQuitThroughItsOwnProcess() async throws {
+    let runner = MockShellRunner()
+    let apps = """
+        {"result":{"apps":[{"bundleIdentifier":"com.example","url":"file:///private/var/containers/Bundle/Application/ABC/example.app/"}]}}
+        """
+    let processes = """
+        {"result":{"runningProcesses":[
+          {"executable":"file:///private/var/containers/Bundle/Application/ABC/example.app/Extensions/Share.appex/Share","processIdentifier":11},
+          {"executable":"file:///private/var/containers/Bundle/Application/ABC/example.app/example","processIdentifier":42},
+          {"executable":"file:///usr/libexec/logd","processIdentifier":35}]}}
+        """
+    let prefix = "/usr/bin/xcrun devicectl device"
+    runner.responses["\(prefix) info apps --device 0000-UDID -j - --omit-deprecated-fields-in-json --include-all-apps"] = .success(apps)
+    runner.responses["\(prefix) info processes --device 0000-UDID -j - --omit-deprecated-fields-in-json"] = .success(processes)
+    try await PhysicalIOSTools(runner: runner).terminate(phone, app: "com.example")
+    #expect(runner.commands.last == "\(prefix) process terminate --device 0000-UDID --pid 42")
+    await #expect(throws: ShellError.self) { try await PhysicalIOSTools(runner: runner).terminate(phone, app: "com.other") }
 }
 
 @MainActor
@@ -131,4 +182,19 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     let vm = DeviceListViewModel(runner: MockShellRunner()) { AndroidSDK(root: "/sdk") }
     await vm.perform(.start, on: phone)
     #expect(vm.rowErrors[phone.id]?.contains("Physical devices") == true)
+}
+
+@Test func aCapabilityThePhoneLacksIsSaidPlainly() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun devicectl device reboot --device 0000-UDID"] = .failure(ShellError(
+        command: "devicectl", exitCode: 1,
+        stderr: "ERROR: The capability “Reboot Device” is not supported by this device. (com.apple.dt.CoreDeviceError error 1001 (0x3E9))"))
+    do {
+        try await PhysicalIOSTools(runner: runner).reboot(phone)
+        Issue.record("it should have thrown")
+    } catch let error as ShellError {
+        #expect(error.stderr == "This phone does not support “Reboot Device”: its iOS or its model lacks it.")
+    } catch {
+        Issue.record("\(error)")
+    }
 }
