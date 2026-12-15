@@ -51,8 +51,13 @@ extension FocusedValues {
 /// The Device menu. Where the iOS Simulator has a shortcut for the same thing, it is the same one.
 struct DeviceCommands: Commands {
     @FocusedValue(\.hubActions) private var actions
+    @AppStorage(Preferences.keepOnTopKey) private var keepOnTop = false
 
     var body: some Commands {
+        CommandGroup(after: .windowArrangement) {
+            Toggle("Keep on Top", isOn: $keepOnTop)
+                .keyboardShortcut("p", modifiers: [.command, .option])
+        }
         CommandMenu("Device") {
             item("Home", .home, "h", [.command, .shift])
             item("App Switcher", .appSwitcher, "h", [.command, .control])
