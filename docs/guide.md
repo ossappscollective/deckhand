@@ -37,11 +37,11 @@ Click a device to open its page, or open its **⋯** menu for the quick actions 
 | Screenshot / record | `simctl io` | `screencap` / emulator console `screenrecord` |
 | Dark / light | `simctl ui appearance` | `cmd uimode night` |
 | Open URL | `simctl openurl` | `am start -a VIEW` |
-| Share | none | `am start -a SEND` |
+| Share | none (the Deckhand share sheet takes a file from a simulator to the Mac: see Share with this Mac) | `am start -a SEND` |
 | Install | `simctl install` | `adb install -r`; `.apkm` / `.xapk` split bundles through `adb install-multiple`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
-| Apps | `simctl listapps`, launch, terminate, uninstall, show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
+| Apps | `simctl listapps`, launch, terminate, uninstall, clear data (the app's data folder), show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
 | Location | `simctl location set` | `emu geo fix` (position, height and speed) |
-| Extras | clean 9:41 status bar | rotate, animations, show taps, reboot, shell |
+| Extras | clean 9:41 status bar, rotate, show taps (a dot in the mirror), reboot | rotate, animations, show taps, reboot, shell |
 | Logs | `log stream` in a terminal | `logcat` in a terminal |
 
 Shell and Logs open in the terminal chosen in Settings → Terminal: Terminal, iTerm2, Ghostty, kitty, WezTerm, Alacritty, Warp, or any other app that opens a `.command` file.
@@ -163,7 +163,13 @@ Deckhand looks for this: when the Mac wakes it looks a name up from inside every
 
 ### Slow network
 
-The **Network** menu of the Network panel slows the selected device down, with the Network Link Conditioner presets (Wi-Fi, LTE, 3G, Edge, Very Bad Network, Offline) or a custom latency, download and upload speed. An Android emulator is slowed by the emulator itself (`adb emu network speed` and `delay`, airplane mode for Offline), so all its traffic is affected and it works without capturing. Simulators and phones are slowed through the proxy: every request pays the latency, the transfer is limited to the speed, and Offline fails each connection (recorded as a failed request). That needs capturing, so choosing a speed starts it for that device (the sidebar shows the red record button) and a message says so; choosing No Limit ends it again, unless you started the capturing yourself, and stopping the capture ends the slowdown. Only traffic that goes through the macOS proxy is slowed: apps that ignore the system proxy or use raw sockets are not. The menu shows the active preset in orange. The **Network** section of the tools panel has the same presets and custom values, for a device whose Network panel is closed.
+The **Network** menu of the Network panel slows the selected device down, with the Network Link Conditioner presets (Wi-Fi, LTE, 3G, Edge, Very Bad Network, Offline) or a custom latency, download and upload speed. An Android emulator is slowed by the emulator itself (`adb emu network speed` and `delay`, airplane mode for Offline), so all its traffic is affected and it works without capturing. Simulators and phones are slowed through the proxy: every request pays the latency, the transfer is limited to the speed, and Offline fails each connection (recorded as a failed request). That needs capturing, so choosing a speed starts it for that device (the sidebar shows the red record button) and a message says so; choosing No Limit ends it again, unless you started the capturing yourself, and stopping the capture ends the slowdown. Only traffic that goes through the macOS proxy is slowed: apps that ignore the system proxy, use HTTP/3 (QUIC), bring a networking stack of their own (a game or a map engine) or use raw sockets are not; an Android emulator is slowed whatever the app does. The menu shows the active preset in orange. The **Network** section of the tools panel has the same presets and custom values, for a device whose Network panel is closed.
+
+**Rotate and Show taps.** Rotate turns a simulator (through Baguette) or an Android device a quarter turn and the mirror with it; it reads the shape of a simulator's screen first, so a simulator turned in Simulator.app is turned back and not left alone. An Android emulator streams its screen in the shape it always has, so the mirror asks the emulator how it holds it (every second) and stands the picture upright, also when an app turns it by itself. **Show taps** (Display) draws a dot under the pointer in the mirror while the picture is pressed, for recordings of the window; on Android it also switches on the system's dots, which show a finger on a phone and not the touches Deckhand sends.
+
+**A tile with the Android robot or the Apple logo** is a tool that only that platform has (Share and APK Library: Android; Camera: iOS).
+
+**All devices.** With **All** chosen above the tools, a tool acts on every running device: Install, Open URL, Location, Display, Network, Capture and, with one id or one text for all of them, Apps (launch, stop, relaunch, clear data), Share, Notifications and Tools (reboot). The list of apps, Permissions, APK Library, Camera, Face ID or Emulator, Design and the device's own settings are for one device.
 
 ### Keyboard, clipboard and drag & drop
 
@@ -285,20 +291,19 @@ MCP: `play_route` (waypoints or a GPX file, profile, speed, speed factor, repeat
 
 Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
 
-Connect a client from the same tab:
+Connect a client from the same tab: pick the assistant (Claude Code, Codex, opencode, Gemini CLI, Cursor, VS Code or Claude Desktop) and **Copy** gives the command or the file entry for it, with the token, and the tab says where it goes. For Claude Code that is
 
 ```bash
-# Claude Code: the tab's "Copy Claude Code Command" button
-claude mcp add --transport http deckhand http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+claude mcp add --scope user --transport http deckhand http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
 ```
 
-"Copy JSON Config" gives the `mcpServers` entry (`url` and `headers`) for Cursor and other clients that speak HTTP. A client that only speaks stdio, such as Claude Desktop, can go through `mcp-remote`: `npx -y mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`.
+`--scope user` makes Deckhand available in every project; leave it out for the current one. Any other client that speaks Streamable HTTP takes the same address and `Authorization` header; one that only speaks stdio goes through `mcp-remote`: `npx -y mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`.
 
 The server is part of the app and works on the same devices and models as the window: a device an assistant boots, a capture it starts or a recording it makes shows there, and the other way round. Deckhand has to be running.
 
 | Area | Tools |
 | --- | --- |
-| Devices | `list_devices`, `device_start` (window, headless or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
+| Devices | `list_devices`, `device_start` (headless unless a window is asked for, or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `share_to_app`, `send_file` |
 | Environment | `set_location`, `clear_location`, `play_route`, `route_playback`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
@@ -309,6 +314,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
 | Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
+| Sharing | `received_from_devices` (what devices shared to the Mac), `shared_folders` (the Mac folders devices can open); `send_file` and `share_to_app` put something on a device, and `share_to_app` with `com.deckhand.helper` shares from an Android device to the Mac |
 | Camera | `camera_start`, `camera_stop` (iOS simulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |
 

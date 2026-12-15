@@ -6,6 +6,8 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **More tools work on a whole group of devices**: with **All** chosen in the tools column, **Apps** (launch, stop, relaunch or clear the data of an app by its id), **Share**, **Notifications** (a notification of the system on Android, a push for an app on a simulator) and **Tools** (reboot) now act on every device, where they were for one device only.
+- **A tile that only one platform has says so**: Share and APK Library carry the Android robot, and so do the rows of the Display card that only one platform has (Animations, Status bar).
 - **Connect any assistant to the MCP server**: Settings › MCP has a menu with Claude Code (now with `--scope user`, so it works in every project), Codex, opencode, Gemini CLI, Cursor, VS Code and Claude Desktop, with the command or the file entry for each and where it goes.
 - MCP tools `received_from_devices` (what devices shared to the Mac: the text, or the path of the file) and `shared_folders` (the Mac folders the devices can open).
 - **iOS simulators: Show taps, Reboot and Clear Data**, which were Android only. Show taps draws a dot under the pointer in the mirror (the mirror of an Android device draws it too, and the system's own dots stay on for a finger on a phone). Reboot shuts a simulator down and boots it again; Clear Data quits the app and empties its data folder.
