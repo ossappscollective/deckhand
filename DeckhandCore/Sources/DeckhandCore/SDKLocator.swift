@@ -12,6 +12,9 @@ public struct AndroidSDK: Sendable, Equatable {
     }
 
     public var systemImagesPath: String { root + "/system-images" }
+
+    /// Whether the emulator is there: an SDK of `platform-tools` alone drives phones and has no virtual devices.
+    public var hasEmulator: Bool { FileManager.default.isExecutableFile(atPath: emulatorPath) }
 }
 
 extension AndroidSDK {
@@ -24,31 +27,63 @@ extension AndroidSDK {
     }
 }
 
+/// Finds the Android tools. What Deckhand needs is `platform-tools/adb`, which is all a phone asks for; the emulator is only for
+/// virtual devices, so an SDK without one (`brew install --cask android-platform-tools`) is an SDK. A full SDK is not preferred to
+/// the first that has adb: the order is the person's setting, the environment, Android Studio's folder, and then an `adb` on the PATH
+/// or in Homebrew's folders.
 public struct SDKLocator: Sendable {
     private let override: String?
     private let environment: [String: String]
     private let home: String
     private let isExecutable: @Sendable (String) -> Bool
+    private let resolveLinks: @Sendable (String) -> String
 
     public init(override: String?,
                 environment: [String: String] = ProcessInfo.processInfo.environment,
                 home: String = NSHomeDirectory(),
-                isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) {
+                isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+                resolveLinks: @escaping @Sendable (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }) {
         self.override = override
         self.environment = environment
         self.home = home
         self.isExecutable = isExecutable
+        self.resolveLinks = resolveLinks
     }
 
     public func locate() -> AndroidSDK? {
         candidates()
             .map(AndroidSDK.init(root:))
-            .first { isExecutable($0.emulatorPath) && isExecutable($0.adbPath) }
+            .first { isExecutable($0.adbPath) }
     }
 
     private func candidates() -> [String] {
-        [override, environment["ANDROID_HOME"], environment["ANDROID_SDK_ROOT"], home + "/Library/Android/sdk"]
+        let folders = [override.map(Self.root(ofChosen:)), environment["ANDROID_HOME"], environment["ANDROID_SDK_ROOT"],
+                       home + "/Library/Android/sdk"]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
+        return folders + adbOnThePath()
+    }
+
+    /// A person may choose the `platform-tools` folder itself.
+    static func root(ofChosen path: String) -> String {
+        var trimmed = path
+        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+        return trimmed.hasSuffix("/platform-tools") ? String(trimmed.dropLast("/platform-tools".count)) : path
+    }
+
+    /// The SDK an `adb` of the PATH (or of Homebrew) belongs to: its link is followed to the `platform-tools` it lives in.
+    private func adbOnThePath() -> [String] {
+        let path = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let folders = path + ["/opt/homebrew/bin", "/usr/local/bin"]
+        var roots: [String] = []
+        for folder in folders {
+            let adb = folder + "/adb"
+            guard isExecutable(adb) else { continue }
+            let real = resolveLinks(adb)
+            guard real.hasSuffix("/platform-tools/adb") else { continue }
+            let root = String(real.dropLast("/platform-tools/adb".count))
+            if !roots.contains(root) { roots.append(root) }
+        }
+        return roots
     }
 }

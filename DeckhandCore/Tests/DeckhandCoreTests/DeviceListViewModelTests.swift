@@ -55,6 +55,21 @@ private func emptyAndroid(_ runner: MockShellRunner) {
 }
 
 @MainActor
+@Test func anSdkWithoutAnEmulatorHasNoVirtualDevicesAndNoError() async throws {
+    // platform-tools alone: a phone is driven with adb, and `emulator` is not there to be asked
+    let root = NSTemporaryDirectory() + "deckhand-pt-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: root + "/platform-tools", withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let (vm, runner) = makeViewModel(sdkRoot: root)
+    emptySimctl(runner)
+    runner.responses["\(root)/emulator/emulator -list-avds"] = .failure(ShellError(command: "emulator", exitCode: 127, stderr: "no such file"))
+    runner.responses["\(root)/platform-tools/adb devices"] = .success("List of devices attached\n")
+    await vm.refresh()
+    #expect(vm.androidError == nil)
+    #expect(vm.androidDevices.isEmpty)
+}
+
+@MainActor
 @Test func iosFailureDoesNotBlockAndroid() async {
     let (vm, runner) = makeViewModel()
     runner.responses["/usr/bin/xcrun simctl list devices --json"] =
