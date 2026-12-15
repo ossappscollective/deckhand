@@ -21,11 +21,17 @@ public final class DeviceSharing {
         public var deviceName: String
         public var summary: String
         public var date: Date
+        /// Where a file was saved on this Mac.
+        public var path: String?
+        /// A text, as far as the first 100 000 characters.
+        public var text: String?
     }
 
     public private(set) var readyDeviceIds: Set<String> = []
     public private(set) var error: String?
     public private(set) var lastReceived: Received?
+    /// The last things devices shared, newest first.
+    public private(set) var history: [Received] = []
 
     private let server: DeviceBridgeServer
     private let runner: any ShellRunner
@@ -217,11 +223,18 @@ public final class DeviceSharing {
 
     private func note(_ share: ReceivedShare, from deviceId: String) {
         let summary: String
+        var received = Received(deviceName: knownDevices[deviceId]?.name ?? "a device", summary: "", date: .now)
         switch share {
-        case .text(let text): summary = "text (\(text.count) characters)"
-        case .file(let url): summary = url.lastPathComponent
+        case .text(let text):
+            summary = "text (\(text.count) characters)"
+            received.text = String(text.prefix(100_000))
+        case .file(let url):
+            summary = url.lastPathComponent
+            received.path = url.path
         }
-        lastReceived = Received(deviceName: knownDevices[deviceId]?.name ?? "a device", summary: summary, date: .now)
+        received.summary = summary
+        lastReceived = received
+        history = Array(([received] + history).prefix(20))
     }
 
     /// For quitting, when nothing can be awaited.

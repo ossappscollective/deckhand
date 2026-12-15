@@ -19,10 +19,13 @@ public struct DeckhandMCP: Sendable {
     let flows: FlowRecordingViewModel
     let hierarchy: AndroidHierarchy?
     let location: LocationViewModel?
+    let sharing: DeviceSharing?
+    let sharedFolders: @Sendable () -> [URL]
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
                 flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil, location: LocationViewModel? = nil,
+                sharing: DeviceSharing? = nil, sharedFolders: @escaping @Sendable () -> [URL] = { [] },
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -42,6 +45,8 @@ public struct DeckhandMCP: Sendable {
         self.flows = flows
         self.hierarchy = hierarchy
         self.location = location
+        self.sharing = sharing
+        self.sharedFolders = sharedFolders
         let (screen, input, services) = (screen, input, services)
         Task { @MainActor in
             flows.attach(screen: screen, input: input, reader: hierarchy, launch: { app, device in
@@ -55,6 +60,9 @@ public struct DeckhandMCP: Sendable {
         Deckhand drives iOS Simulators, Android emulators and attached phones on this Mac.
 
         Start with list_devices; every other tool takes a device from it (id, serial or name). Boot one with device_start.
+        Run simulators and emulators headless: device_start opens no window by default (mode "headless"), so nothing takes the
+        focus of the person at the Mac, who can still watch the device in Deckhand's own window. Ask for mode "window" only when
+        the person wants to see it in the Simulator app or the emulator's window.
         To work on the screen: screenshot shows it, ui_tree lists what is on it with the pixel position of each element,
         tap_element taps one by its label (tap, swipe, type_text and press_key take pixel coordinates of the screenshot).
         Look again after each action: screens change. get_logs reads the device log, and network_start with
@@ -78,6 +86,7 @@ public struct DeckhandMCP: Sendable {
         all += networkTools()
         all += cameraTools()
         all += apkTools()
+        all += sharingTools()
         return MCPServer(name: "deckhand", version: version, instructions: Self.instructions, tools: all, gate: gate)
     }
 

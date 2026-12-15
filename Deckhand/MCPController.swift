@@ -86,22 +86,11 @@ final class MCPController {
 
     var endpoint: String { "http://127.0.0.1:\(port)\(MCPEndpoint.path)" }
 
-    var claudeCodeCommand: String {
-        "claude mcp add --transport http deckhand \(endpoint) --header \"Authorization: Bearer \(token)\""
-    }
+    /// What to paste into `client` to connect it, with the real token.
+    func snippet(for client: MCPClient) -> String { client.snippet(endpoint: endpoint, token: token) }
 
-    var jsonConfig: String {
-        """
-        {
-          "mcpServers": {
-            "deckhand": {
-              "url": "\(endpoint)",
-              "headers": { "Authorization": "Bearer \(token)" }
-            }
-          }
-        }
-        """
-    }
+    /// The same with a placeholder for the token, to show on the screen.
+    func preview(for client: MCPClient) -> String { client.snippet(endpoint: endpoint, token: "<token>") }
 
     /// Gives the server what it drives. The app calls it once its models exist.
     func attach(_ mcp: DeckhandMCP) {
