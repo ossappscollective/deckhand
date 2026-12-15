@@ -675,6 +675,7 @@ final class MirrorController {
     /// Handles a key typed while the mirror has focus. Returns false when the key is not for the device.
     func handleKey(_ event: NSEvent) -> Bool {
         guard supportsInput else { return false }
+        if let device, device.platform == .ios, device.isPhysical, let simInput { return handlePhoneKey(event, simInput, device) }
         if let simInput { return handleSimulatorKey(event, simInput) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) {
@@ -695,6 +696,31 @@ final class MirrorController {
               characters.unicodeScalars.allSatisfy({ $0.value >= 32 && !(0xF700...0xF8FF).contains($0.value) && $0.value != 127 })
         else { return false }
         type(characters)
+        return true
+    }
+
+    /// A phone takes touches only, so a key cannot reach it; what can is ⌘V: the Mac's text is pasted into the field that has the focus.
+    private func handlePhoneKey(_ event: NSEvent, _ session: SimulatorInputSession, _ device: Device) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "v",
+              let text = NSPasteboard.general.string(forType: .string), !text.isEmpty,
+              let baguette = SimulatorInputSession.locate() else {
+            inputNotice = "A phone takes touches only: ⌘V pastes the Mac's text into the field that has the focus."
+            return false
+        }
+        inputNotice = "Pasting into the phone…"
+        let token = generation
+        Task { [weak self] in
+            let runner = ProcessShellRunner()
+            let screen = DeviceScreen(runner: runner, streamer: ProcessByteStreamer(), locateBaguette: { baguette },
+                                      reader: nil, locateSDK: { Preferences.locateSDK() })
+            do {
+                try await PhonePaste.paste(text, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
+                if self?.generation == token { self?.inputNotice = nil }
+            } catch {
+                if self?.generation == token { self?.inputNotice = ErrorMessage.friendly(error) }
+            }
+        }
         return true
     }
 

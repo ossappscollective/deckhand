@@ -84,7 +84,9 @@ extension DeckhandMCP {
                 return .text("Swiped (\(from.x), \(from.y)) to (\(to.x), \(to.y)) on \(device.name).")
             },
             MCPTool(name: "type_text",
-                    description: "Types text into the field that has the focus: tap the field first. Android takes ASCII only.",
+                    description: "Types text into the field that has the focus: tap the field first. Android takes ASCII only. On a real iPhone the text "
+                        + "is pasted (it is put on the phone's pasteboard and Paste is tapped in the field's menu): it takes several seconds, "
+                        + "the field has to have the focus, and the phone may ask to allow the paste.",
                     properties: ["device": Schema.device, "text": Schema.string("What to type.")],
                     required: ["text"]) { arguments in
                 let device = try await device(arguments)

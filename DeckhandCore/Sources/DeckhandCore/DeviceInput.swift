@@ -148,7 +148,11 @@ public final class DeviceInput: @unchecked Sendable {
                 throw MCPToolError("Android's input command types ASCII only. Put the text in the field some other way.")
             }
             try await android(device).type(text)
-        case (.ios, true): throw Self.noKeys
+        case (.ios, true):
+            // a phone takes touches only: the text goes through its pasteboard and the Paste of a field's menu
+            let (session, _) = try await simulator(device)
+            guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Typing on an iPhone") }
+            try await PhonePaste.paste(text, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
         case (.ios, false):
             let (session, _) = try await simulator(device)
             // Baguette types US-ASCII; anything else goes through the pasteboard
@@ -202,8 +206,8 @@ public final class DeviceInput: @unchecked Sendable {
     }
 
     private static let noKeys = MCPToolError(
-        "A real iPhone or iPad takes touches only (through Baguette): no keys, buttons or typing from the Mac. Tap its on-screen keyboard, "
-        + "or use a simulator. Text can be put on its pasteboard.")
+        "A real iPhone or iPad takes touches only (through Baguette): no keys or buttons from the Mac. type_text works (it pastes into "
+        + "the field that has the focus); for Return or Backspace tap the on-screen keyboard.")
 
     private func android(_ device: Device) throws -> AndroidInput {
         guard let sdk = locateSDK() else {

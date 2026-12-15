@@ -376,16 +376,47 @@ public struct DeviceScreen: Sendable {
         return override ?? physical
     }
 
+    private static let readings = ReadingGate()
+
     private func simulatorTree(_ device: Device, pixels: ScreenSize? = nil) async throws -> ScreenTree {
         guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading the screen of a simulator or an iPhone") }
-        let json = try await withDeadline(.seconds(20), "baguette describe-ui") {
-            try await runner.run(baguette, ["describe-ui", "--udid", device.id])
+        // one read of a device at a time: a phone answers two at once with neither, and the deadline of the one that waits starts late
+        let json = try await Self.readings.one(at: device.id) {
+            try await withDeadline(.seconds(20), "baguette describe-ui") {
+                try await runner.run(baguette, ["describe-ui", "--udid", device.id])
+            }
         }
         guard let tree = BaguetteTreeParser.parse(json, fallbackPixels: pixels) else {
             throw ShellError(command: "baguette describe-ui", exitCode: 1,
                              stderr: "Baguette did not describe the screen: \(json.prefix(200))")
         }
         return tree
+    }
+}
+
+/// Lets one reading of a device's screen run at a time, in the order they were asked for.
+actor ReadingGate {
+    private var busy: Set<String> = []
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func one<T: Sendable>(at id: String, _ work: @Sendable () async throws -> T) async throws -> T {
+        if busy.contains(id) {
+            await withCheckedContinuation { waiting[id, default: []].append($0) }
+        } else {
+            busy.insert(id)
+        }
+        defer { next(id) }
+        return try await work()
+    }
+
+    private func next(_ id: String) {
+        if var queue = waiting[id], !queue.isEmpty {
+            queue.removeFirst().resume()
+            waiting[id] = queue
+        } else {
+            busy.remove(id)
+            waiting[id] = nil
+        }
     }
 }
 

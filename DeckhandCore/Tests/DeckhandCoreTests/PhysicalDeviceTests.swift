@@ -197,3 +197,84 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
         Issue.record("\(error)")
     }
 }
+
+@Suite struct PhonePasteTests {
+    private func element(_ role: String, _ label: String?, traits: [String] = []) -> ScreenElement {
+        ScreenElement(role: role, label: label, x: 10, y: 10, width: 100, height: 40, interactive: true, traits: traits)
+    }
+
+    private func tree(_ elements: [ScreenElement]) -> ScreenTree {
+        ScreenTree(size: ScreenSize(width: 1170, height: 2532), app: nil, elements: elements)
+    }
+
+    @Test func theFocusedFieldIsTheOneToPasteInto() {
+        let focused = element("TextField", "Email", traits: ["focused"])
+        #expect(PhonePaste.field(in: tree([element("TextField", "Name"), focused, element("Button", "Go")])) == focused)
+    }
+
+    @Test func aLoneFieldIsTheOneEvenWithoutFocus() {
+        let only = element("SearchField", "Search")
+        #expect(PhonePaste.field(in: tree([element("Button", "Go"), only])) == only)
+        // two fields and no focus: it cannot be told which
+        #expect(PhonePaste.field(in: tree([element("TextField", "A"), element("TextField", "B")])) == nil)
+        #expect(PhonePaste.field(in: tree([element("Button", "Go")])) == nil)
+    }
+
+    @Test func pasteIsFoundInTheLanguageOfThePhone() {
+        let field = element("TextField", "Search", traits: ["focused"])
+        for label in ["Paste", "Coller", "Einfügen", "Pegar", "粘贴", "붙여넣기", "COLLER"] {
+            #expect(PhonePaste.pasteItem(in: tree([element("Button", "Select"), element("Button", label)]), near: field) != nil, "\(label)")
+        }
+        // the pill of newer iOS lists Paste as plain text: it counts next to the field and not elsewhere on the page
+        let pill = ScreenElement(role: "StaticText", label: "Coller", x: 60, y: field.y - 200, width: 200, height: 44)
+        #expect(PhonePaste.pasteItem(in: tree([pill]), near: field) == pill)
+        let farAway = ScreenElement(role: "StaticText", label: "Paste", x: 60, y: field.y + 2000, width: 200, height: 44)
+        #expect(PhonePaste.pasteItem(in: tree([farAway]), near: field) == nil)
+        #expect(PhonePaste.pasteItem(in: tree([element("Button", "Copy")]), near: field) == nil)
+        #expect(PhonePaste.isAllowPaste("Autoriser le collage"))
+        #expect(!PhonePaste.isAllowPaste("Don't Allow Paste"))
+    }
+}
+
+private actor Counter {
+    var running = 0
+    var peak = 0
+    var order: [Int] = []
+    func enter(_ id: Int) { running += 1; peak = max(peak, running); order.append(id) }
+    func leave() { running -= 1 }
+}
+
+@Test func readingsOfOneDeviceTakeTurnsAndTheOthersDoNot() async throws {
+    let gate = ReadingGate()
+    let counter = Counter()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for id in 0..<4 {
+            group.addTask {
+                try await gate.one(at: "phone") {
+                    await counter.enter(id)
+                    try await Task.sleep(for: .milliseconds(30))
+                    await counter.leave()
+                }
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await group.waitForAll()
+    }
+    #expect(await counter.peak == 1)
+    #expect(await counter.order == [0, 1, 2, 3])
+
+    let other = Counter()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for id in ["a", "b"] {
+            group.addTask {
+                try await gate.one(at: id) {
+                    await other.enter(0)
+                    try await Task.sleep(for: .milliseconds(50))
+                    await other.leave()
+                }
+            }
+        }
+        try await group.waitForAll()
+    }
+    #expect(await other.peak == 2)
+}
