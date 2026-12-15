@@ -79,6 +79,7 @@ public final class DeviceInput: @unchecked Sendable {
     private let lock = NSLock()
     private var sessions: [String: SimulatorInputSession] = [:]
     private var observer: (@Sendable (Device, DeviceInputEvent) -> Void)?
+    private let phoneTyper = PhoneKeyboardTyper()
 
     /// Told of every tap, swipe, text and key that went through and worked: what a recording of an AI's session is made of.
     public func observe(_ handler: (@Sendable (Device, DeviceInputEvent) -> Void)?) {
@@ -109,6 +110,7 @@ public final class DeviceInput: @unchecked Sendable {
                 try await android(device).tap(x: x, y: y)
             }
         case (.ios, _):
+            if device.isPhysical { await phoneTyper.forget(device) }
             let (session, size) = try await simulator(device)
             session.touch(.down, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
             try await Task.sleep(for: hold)
@@ -124,6 +126,7 @@ public final class DeviceInput: @unchecked Sendable {
         case (.android, _):
             try await android(device).swipe(from: from, to: to, duration: duration)
         case (.ios, _):
+            if device.isPhysical { await phoneTyper.forget(device) }
             let (session, size) = try await simulator(device)
             let width = Double(size.width), height = Double(size.height)
             // a drag is a finger that moves: the steps are what scrolling and flicking measure their speed from
@@ -149,10 +152,14 @@ public final class DeviceInput: @unchecked Sendable {
             }
             try await android(device).type(text)
         case (.ios, true):
-            // a phone takes touches only: the text goes through its pasteboard and the Paste of a field's menu
+            // a phone takes touches only: the text is typed by touching the keys of its keyboard (read once), and what the keys do not
+            // have (an emoji, a letter the keyboard lacks) goes through the pasteboard and the Paste of the field's menu
             let (session, _) = try await simulator(device)
             guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Typing on an iPhone") }
-            try await PhonePaste.paste(text, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
+            let (runner, screen) = (self.runner, self.screen)
+            try await phoneTyper.type(text, on: device, session: session, screen: screen, paste: { piece in
+                try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
+            })
         case (.ios, false):
             let (session, _) = try await simulator(device)
             // Baguette types US-ASCII; anything else goes through the pasteboard
@@ -166,7 +173,16 @@ public final class DeviceInput: @unchecked Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             try await android(device).press(keyCode: key.androidCode)
-        case (.ios, true): throw Self.noKeys
+        case (.ios, true):
+            // the keys of its keyboard are what a phone has: Return and Backspace through them, nothing else
+            guard key == .enter || key == .backspace else { throw Self.noKeys }
+            let (session, _) = try await simulator(device)
+            let (runner, screen) = (self.runner, self.screen)
+            guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Pressing a key on an iPhone") }
+            try await phoneTyper.type(key == .enter ? "\n" : "\u{8}", on: device, session: session, screen: screen,
+                                      paste: { piece in
+                try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
+            })
         case (.ios, false):
             guard key != .back else {
                 throw MCPToolError("iOS has no Back key. Tap the app's own back button, or swipe in from the left edge.")
@@ -195,6 +211,7 @@ public final class DeviceInput: @unchecked Sendable {
 
     /// Ends the input process of a device, or of all of them (when Deckhand quits).
     public func stop(_ device: Device? = nil) {
+        if let device, device.isPhysical { Task { await InputSessionPool.shared.end(device.id) } }
         let ended = lock.withLock { () -> [SimulatorInputSession] in
             guard let device else {
                 defer { sessions = [:] }
@@ -206,8 +223,8 @@ public final class DeviceInput: @unchecked Sendable {
     }
 
     private static let noKeys = MCPToolError(
-        "A real iPhone or iPad takes touches only (through Baguette): no keys or buttons from the Mac. type_text works (it pastes into "
-        + "the field that has the focus); for Return or Backspace tap the on-screen keyboard.")
+        "A real iPhone or iPad takes touches only (through Baguette): no keys or buttons from the Mac, except Return and Backspace, which "
+        + "touch the on-screen keyboard (it has to be up). type_text works the same way.")
 
     private func android(_ device: Device) throws -> AndroidInput {
         guard let sdk = locateSDK() else {
@@ -222,6 +239,8 @@ public final class DeviceInput: @unchecked Sendable {
     private func simulator(_ device: Device) async throws -> (SimulatorInputSession, ScreenSize) {
         guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Touching a simulator or an iPhone") }
         let size = try await screen.size(of: device)
+        // a phone has one input process for everything that touches it: the mirror's too
+        if device.isPhysical { return (try await InputSessionPool.shared.session(for: device.id, executable: baguette, runner: runner), size) }
         if let session = lock.withLock({ sessions[device.id] }), session.isAlive { return (session, size) }
         let session = SimulatorInputSession(executable: baguette, udid: device.id, runner: runner)
         try await session.start()
