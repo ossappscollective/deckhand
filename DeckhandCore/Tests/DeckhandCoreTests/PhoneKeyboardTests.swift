@@ -95,3 +95,12 @@ import Testing
     #expect(PhoneKeyboardSetting.us.resolved(region: "FR") == .us)
     #expect(PhoneKeyboardSetting.frenchAzerty.resolved(region: "US") == .frenchAzerty)
 }
+
+@Test func aShortcutUsesTheKeyThatTypesTheLetterOnThePhonesLayout() {
+    #expect(PhoneKeyboardSetting.us.keyCode(forLetter: "a", region: "FR") == "KeyA")
+    #expect(PhoneKeyboardSetting.frenchAzerty.keyCode(forLetter: "a", region: "US") == "KeyQ")
+    #expect(PhoneKeyboardSetting.frenchAzerty.keyCode(forLetter: "z", region: nil) == "KeyW")
+    #expect(PhoneKeyboardSetting.frenchAzerty.keyCode(forLetter: "c", region: nil) == "KeyC")
+    #expect(PhoneKeyboardSetting.automatic.keyCode(forLetter: "A", region: "FR") == "KeyQ")
+    #expect(PhoneKeyboardSetting.us.keyCode(forLetter: "1", region: nil) == nil)
+}

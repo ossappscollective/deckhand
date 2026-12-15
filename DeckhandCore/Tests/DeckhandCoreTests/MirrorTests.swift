@@ -118,3 +118,15 @@ private final class FrameCounter: @unchecked Sendable {
         "/sdk/platform-tools/adb -s S shell input swipe 1 2 3 4 250",
         "/sdk/platform-tools/adb -s S shell input keyevent 3"])
 }
+
+@Test func androidKeysWithModifiersAreKeyCombinations() async throws {
+    let runner = MockShellRunner()
+    let input = AndroidInput(runner: runner, sdk: AndroidSDK(root: "/sdk"), serial: "S")
+    try await input.press(keyCode: 29, meta: 0x1000)            // Ctrl A: select all
+    try await input.press(keyCode: 21, meta: 0x1 | 0x1000)      // Shift Ctrl Left: select a word
+    try await input.press(keyCode: 20, meta: 0)                 // no modifier: a plain key
+    #expect(runner.commands == [
+        "/sdk/platform-tools/adb -s S shell input keycombination 113 29",
+        "/sdk/platform-tools/adb -s S shell input keycombination 59 113 21",
+        "/sdk/platform-tools/adb -s S shell input keyevent 20"])
+}

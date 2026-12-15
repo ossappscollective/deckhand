@@ -144,3 +144,22 @@ private let listAppsWithFiles = """
     _ = try await tools.pushFile(emulator, path: directory)
     #expect(runner.commands.first == "\(adb) push \(directory) /sdcard/Download/")
 }
+
+@Test func scrcpyPressesTheModifiersOfAKeyAsKeysOfTheirOwn() {
+    // Shift and Left: Shift down, Left down and up with Shift held, Shift up
+    let messages = ScrcpyControl.keyPress(code: 21, meta: 0x1)
+    #expect(messages == [
+        ScrcpyControl.key(code: 59, action: 0, meta: 0x41),
+        ScrcpyControl.key(code: 21, action: 0, meta: 0x41),
+        ScrcpyControl.key(code: 21, action: 1, meta: 0x41),
+        ScrcpyControl.key(code: 59, action: 1, meta: 0)])
+    // Shift and Ctrl together come up in the other order
+    let both = ScrcpyControl.keyPress(code: 21, meta: 0x1 | 0x1000)
+    #expect(both.count == 6)
+    #expect(both[1] == ScrcpyControl.key(code: 113, action: 0, meta: 0x3041))
+    #expect(both[4] == ScrcpyControl.key(code: 113, action: 1, meta: 0x41))
+    #expect(both[5] == ScrcpyControl.key(code: 59, action: 1, meta: 0))
+    // no modifier: the key alone
+    #expect(ScrcpyControl.keyPress(code: 20, meta: 0) == [
+        ScrcpyControl.key(code: 20, action: 0), ScrcpyControl.key(code: 20, action: 1)])
+}

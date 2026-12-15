@@ -697,13 +697,22 @@ final class MirrorController {
         if let device, device.platform == .ios, device.isPhysical, let simInput { return handlePhoneKey(event, simInput, device) }
         if let simInput { return handleSimulatorKey(event, simInput) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if !flags.contains(.control),
+           let arrow = AndroidKeyMap.arrow(event.keyCode, shift: flags.contains(.shift), option: flags.contains(.option),
+                                           command: flags.contains(.command)) {
+            press(keyCode: arrow.keyCode, meta: arrow.meta)
+            return true
+        }
         if flags.contains(.command) {
-            switch event.charactersIgnoringModifiers?.lowercased() {
+            let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            switch character {
             case "v": return pasteFromMac()
             case "c": press(keyCode: AndroidKeyMap.copy)
             case "x": press(keyCode: AndroidKeyMap.cut)
-            case "a": press(keyCode: AndroidKeyMap.keyA, meta: AndroidKeyMap.metaCtrl)
-            default: return false
+            default:
+                // the other shortcuts (A select all, Z undo, Shift Z redo…) are Ctrl and the letter
+                guard let letter = AndroidKeyMap.letter(character) else { return false }
+                press(keyCode: letter, meta: AndroidKeyMap.metaCtrl | (flags.contains(.shift) ? AndroidKeyMap.metaShift : 0))
             }
             return true
         }
@@ -734,14 +743,23 @@ final class MirrorController {
            isArrow || flags.isDisjoint(with: [.command, .option]) {
             phoneKeyCode = code
             // Shift selects with an arrow, Option moves by a word, Command to the start or end of the line (up and down: of the text)
-            phoneKeyModifiers = [(NSEvent.ModifierFlags.shift, "shift"), (.option, "option"), (.command, "command")]
-                .filter { flags.contains($0.0) }.map(\.1)
+            phoneKeyModifiers = Self.modifierNames(flags)
             text = ""
         } else if flags.contains(.command) {
-            guard event.charactersIgnoringModifiers?.lowercased() == "v",
-                  let pasted = NSPasteboard.general.string(forType: .string), !pasted.isEmpty else { return false }
-            text = pasted
-            isPaste = true
+            let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if character == "v" {
+                guard let pasted = NSPasteboard.general.string(forType: .string), !pasted.isEmpty else { return false }
+                text = pasted
+                isPaste = true
+            } else if let first = character.first, character.count == 1,
+                      let code = PhoneKeyboardSetting.current.keyCode(forLetter: first) {
+                // the other shortcuts (A, C, X, Z…): the key of the phone's layout that types the letter, with Command
+                phoneKeyCode = code
+                phoneKeyModifiers = Self.modifierNames(flags.subtracting(.option))
+                text = ""
+            } else {
+                return false
+            }
         } else if flags.contains(.control) {
             return false
         } else if event.keyCode == 36 || event.keyCode == 76 {
@@ -787,6 +805,11 @@ final class MirrorController {
         return true
     }
 
+    /// What is held, as Baguette names the modifiers (Shift, Option, Command).
+    private static func modifierNames(_ flags: NSEvent.ModifierFlags) -> [String] {
+        [(NSEvent.ModifierFlags.shift, "shift"), (.option, "option"), (.command, "command")].filter { flags.contains($0.0) }.map(\.1)
+    }
+
     /// Mac key codes of the keys that move or leave a field, by the W3C `KeyboardEvent.code` Baguette sends the phone.
     private static let phoneKeyCodes: [UInt16: String] = [
         48: "Tab", 53: "Escape", 123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp"
@@ -815,6 +838,12 @@ final class MirrorController {
 
     private func handleSimulatorKey(_ event: NSEvent, _ input: SimulatorInputSession) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // an arrow with Shift (select), Option (by a word) or Command (to the end of the line or the text)
+        if !flags.contains(.control), (123...126).contains(event.keyCode), let code = SimulatorKeyMap.special[event.keyCode],
+           !flags.isDisjoint(with: [.shift, .option, .command]) {
+            input.key(code: code, modifiers: Self.modifierNames(flags))
+            return true
+        }
         if flags.contains(.command) {
             let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch character {
@@ -827,7 +856,7 @@ final class MirrorController {
                 input.copy()
             default:
                 guard let code = SimulatorKeyMap.shortcutCode(for: character) else { return false }
-                input.key(code: code, modifiers: ["command"])
+                input.key(code: code, modifiers: flags.contains(.shift) ? ["command", "shift"] : ["command"])   // Shift Z is redo
             }
             return true
         }
@@ -854,7 +883,7 @@ final class MirrorController {
         if let scrcpy {
             scrcpy.press(keyCode: keyCode, meta: meta)
         } else if let input {
-            Task { try? await input.press(keyCode: keyCode) }
+            Task { try? await input.press(keyCode: keyCode, meta: meta) }
         }
     }
 

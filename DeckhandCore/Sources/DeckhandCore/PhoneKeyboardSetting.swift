@@ -36,4 +36,25 @@ public enum PhoneKeyboardSetting: String, CaseIterable, Identifiable, Sendable {
         guard self == .automatic else { return self }
         return region == "FR" ? .frenchAzerty : .us
     }
+
+    /// The key (a W3C `KeyboardEvent.code`) that makes a letter on this layout, for a shortcut: ⌘A is the key that types `a`, which on
+    /// a French phone is the one a US keyboard calls Q.
+    public func keyCode(forLetter letter: Character) -> String? {
+        keyCode(forLetter: letter, region: Locale.current.region?.identifier)
+    }
+
+    func keyCode(forLetter letter: Character, region: String?) -> String? {
+        guard let lower = letter.lowercased().first, ("a"..."z").contains(lower) else { return nil }
+        if resolved(region: region) == .frenchAzerty {
+            switch lower {
+            case "a": return "KeyQ"
+            case "q": return "KeyA"
+            case "z": return "KeyW"
+            case "w": return "KeyZ"
+            case "m": return "Semicolon"
+            default: break
+            }
+        }
+        return "Key" + lower.uppercased()
+    }
 }
