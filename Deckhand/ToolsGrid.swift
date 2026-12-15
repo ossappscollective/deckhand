@@ -91,7 +91,6 @@ enum ToolSection: String, CaseIterable, Hashable {
     var onlyPlatform: Platform? {
         switch self {
         case .share, .library: .android
-        case .camera: .ios
         default: nil
         }
     }

@@ -846,6 +846,13 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["shell", "settings", "put", "system", "show_touches", enabled ? "1" : "0"])
     }
 
+    /// Hangs a picture on the wall or the table of the virtual scene, which the emulator's camera looks at when it is the virtual scene
+    /// (the camera does not have to start again); without a path the emulator's own picture comes back.
+    public func setVirtualSceneImage(_ device: Device, surface: VirtualSceneSurface, path: String?) async throws {
+        let output = try await adb(device, ["emu", "virtualscene-image", surface.rawValue] + (path.map { [$0] } ?? []))
+        if output.contains("KO") { throw ShellError(command: "virtualscene-image", exitCode: 1, stderr: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
     public func reboot(_ device: Device) async throws {
         try await adb(device, ["reboot"])
     }

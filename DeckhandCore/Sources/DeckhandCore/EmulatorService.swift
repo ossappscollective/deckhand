@@ -4,6 +4,7 @@ public struct EmulatorService: Sendable {
     private let runner: any ShellRunner
     private let sdk: AndroidSDK
     private let launchOptions: AndroidLaunchOptions
+    private let cameraSetup: @Sendable (String) -> AndroidCameraSetup
     private let avdHome: String
     private let consoleTimeout: Duration
     private let shutdownTimeout: Duration
@@ -18,10 +19,12 @@ public struct EmulatorService: Sendable {
                 shutdownTimeout: Duration = .seconds(30),
                 shutdownPollInterval: Duration = .milliseconds(500),
                 launchFailureWindow: Duration = .seconds(2),
-                readFile: @escaping @Sendable (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }) {
+                readFile: @escaping @Sendable (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) },
+                cameraSetup: @escaping @Sendable (String) -> AndroidCameraSetup = { _ in AndroidCameraSetup() }) {
         self.runner = runner
         self.sdk = sdk
         self.launchOptions = launchOptions
+        self.cameraSetup = cameraSetup
         self.avdHome = avdHome
         self.consoleTimeout = consoleTimeout
         self.shutdownTimeout = shutdownTimeout
@@ -42,9 +45,15 @@ public struct EmulatorService: Sendable {
 
     /// `muteAudio` overrides the global launch option for this start only.
     public func start(_ name: String, muteAudio: Bool? = nil, extraArguments: [String] = []) async throws {
-        try await runner.launchDetached(sdk.emulatorPath,
-                                        ["-avd", name] + launchOptions.arguments(muted: muteAudio) + extraArguments,
-                                        failureWindow: launchFailureWindow)
+        let typed = launchOptions.arguments(muted: muteAudio) + extraArguments
+        // what the person chose for the cameras of this device, unless the launch options say otherwise
+        let cameraArguments = cameraSetup(name).arguments(typed: typed)
+        try await runner.launchDetached(sdk.emulatorPath, ["-avd", name] + typed + cameraArguments, failureWindow: launchFailureWindow)
+    }
+
+    /// The cameras of this Mac that an emulator can use.
+    public func webcams() async -> [AndroidWebcam] {
+        AndroidWebcam.parse((try? await runner.run(sdk.emulatorPath, ["-webcam-list"])) ?? "")
     }
 
     public func stop(serial: String) async throws {

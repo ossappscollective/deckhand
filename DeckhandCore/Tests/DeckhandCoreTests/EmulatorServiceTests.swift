@@ -129,3 +129,77 @@ private func makeWaitingService(_ runner: MockShellRunner, shutdownTimeout: Dura
     try await service.wipe(device)
     #expect(runner.commands == ["detached /sdk/emulator/emulator -avd Pixel_8 -wipe-data"])
 }
+
+// MARK: Cameras
+
+@Test func theCamerasOfADeviceGoToItsStart() async throws {
+    let runner = MockShellRunner()
+    let setup = AndroidCameraSetup(front: AndroidCameraSource(.webcam, value: "webcam1"),
+                                   back: AndroidCameraSource(.video, value: "/Users/me/demo.mp4"))
+    let service = EmulatorService(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd",
+                                  cameraSetup: { $0 == "Pixel_8" ? setup : AndroidCameraSetup() })
+    try await service.start("Pixel_8")
+    try await service.start("Pixel_9")
+    #expect(runner.commands == [
+        "detached /sdk/emulator/emulator -avd Pixel_8 -camera-back videofile:/Users/me/demo.mp4 -camera-front webcam1",
+        "detached /sdk/emulator/emulator -avd Pixel_9"])
+}
+
+@Test func aCameraTypedInTheLaunchOptionsIsTheirs() async throws {
+    let runner = MockShellRunner()
+    let options = AndroidLaunchOptions(extraArguments: "-camera-back emulated")
+    let service = EmulatorService(runner: runner, sdk: AndroidSDK(root: "/sdk"), launchOptions: options, avdHome: "/avd",
+                                  cameraSetup: { _ in AndroidCameraSetup(front: AndroidCameraSource(.emulated), back: AndroidCameraSource(.virtualScene)) })
+    try await service.start("Pixel_8")
+    #expect(runner.commands == ["detached /sdk/emulator/emulator -avd Pixel_8 -camera-back emulated -camera-front emulated"])
+}
+
+@Test func eachSourceSaysWhatTheEmulatorTakes() {
+    #expect(AndroidCameraSource.asConfigured.argument == nil)
+    #expect(AndroidCameraSource(.emulated).argument == "emulated")
+    #expect(AndroidCameraSource(.virtualScene).argument == "virtualscene")
+    #expect(AndroidCameraSource(.webcam).argument == "webcam0")
+    #expect(AndroidCameraSource(.image, value: "/a.png").argument == "imagefile:/a.png")
+    #expect(AndroidCameraSource(.panorama, value: "/a.jpg").argument == "image360:/a.jpg")
+    // a file source without its file leaves the camera as it is
+    #expect(AndroidCameraSource(.video).argument == nil)
+    #expect(AndroidCameraSetup().isDefault)
+}
+
+@Test func theCameraChoiceIsKeptForEachDevice() throws {
+    let suite = "deckhand-camera-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = AndroidCameraStore(defaults: defaults)
+    #expect(store.setup(for: "Pixel_8").isDefault)
+    let setup = AndroidCameraSetup(back: AndroidCameraSource(.image, value: "/a.png"))
+    store.save(setup, for: "Pixel_8")
+    #expect(store.setup(for: "Pixel_8") == setup)
+    #expect(store.setup(for: "Pixel_9").isDefault)
+    store.save(AndroidCameraSetup(), for: "Pixel_8")
+    #expect(store.setup(for: "Pixel_8").isDefault)
+}
+
+@Test func webcamsAreReadFromTheEmulatorsList() async {
+    let runner = MockShellRunner()
+    runner.responses["/sdk/emulator/emulator -webcam-list"] = .success("""
+        List of web cameras connected to the computer:
+         Camera 'MacBook Pro Camera' can be specified by label as 'webcam0' or by id as '6C70' and will use pixel format 'NV12'
+         Camera 'NectarLink Webcam' can be specified by label as 'webcam1' or by id as '8E6C' and will use pixel format 'BGR4'
+        """)
+    let webcams = await EmulatorService(runner: runner, sdk: AndroidSDK(root: "/sdk")).webcams()
+    #expect(webcams == [AndroidWebcam(label: "webcam0", name: "MacBook Pro Camera"), AndroidWebcam(label: "webcam1", name: "NectarLink Webcam")])
+}
+
+@Test func aPictureForTheVirtualSceneIsHungThroughTheConsole() async throws {
+    let runner = MockShellRunner()
+    let tools = EmulatorTools(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd", namer: CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prepareDirectory: { _ in }), temporaryDirectory: "/tmp")
+    let device = Device(id: "Pixel_8", name: "Pixel_8", platform: .android, osVersion: "API 35", state: .running, serial: "emulator-5554")
+    runner.responses["/sdk/platform-tools/adb -s emulator-5554 emu virtualscene-image wall /a.png"] = .success("OK\n")
+    try await tools.setVirtualSceneImage(device, surface: .wall, path: "/a.png")
+    try await tools.setVirtualSceneImage(device, surface: .table, path: nil)
+    #expect(runner.commands == ["/sdk/platform-tools/adb -s emulator-5554 emu virtualscene-image wall /a.png",
+                                "/sdk/platform-tools/adb -s emulator-5554 emu virtualscene-image table"])
+    runner.responses["/sdk/platform-tools/adb -s emulator-5554 emu virtualscene-image wall /bad.png"] = .success("KO: cannot load\n")
+    await #expect(throws: ShellError.self) { try await tools.setVirtualSceneImage(device, surface: .wall, path: "/bad.png") }
+}

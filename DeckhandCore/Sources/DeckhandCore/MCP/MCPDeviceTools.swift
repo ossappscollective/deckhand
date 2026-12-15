@@ -59,7 +59,7 @@ extension DeckhandMCP {
     }
 
     @MainActor
-    private func run(_ action: DeviceAction, on device: Device) async throws {
+    func run(_ action: DeviceAction, on device: Device) async throws {
         await devices.perform(action, on: device)
         if let failure = devices.rowErrors[device.id] { throw MCPToolError(failure) }
     }
@@ -67,7 +67,7 @@ extension DeckhandMCP {
     /// Polls until the device is up. An emulator is listed as running a while before Android has finished starting, so
     /// it is asked too.
     @MainActor
-    private func waitUntilBooted(_ started: Device, timeout: Duration) async throws -> MCPToolResult {
+    func waitUntilBooted(_ started: Device, timeout: Duration) async throws -> MCPToolResult {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             await devices.refresh()

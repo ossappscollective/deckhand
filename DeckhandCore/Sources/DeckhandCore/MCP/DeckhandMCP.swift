@@ -20,12 +20,13 @@ public struct DeckhandMCP: Sendable {
     let hierarchy: AndroidHierarchy?
     let location: LocationViewModel?
     let sharing: DeviceSharing?
+    let cameraStore: AndroidCameraStore
     let sharedFolders: @Sendable () -> [URL]
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
                 flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil, location: LocationViewModel? = nil,
-                sharing: DeviceSharing? = nil, sharedFolders: @escaping @Sendable () -> [URL] = { [] },
+                sharing: DeviceSharing? = nil, cameraStore: AndroidCameraStore = AndroidCameraStore(), sharedFolders: @escaping @Sendable () -> [URL] = { [] },
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -46,6 +47,7 @@ public struct DeckhandMCP: Sendable {
         self.hierarchy = hierarchy
         self.location = location
         self.sharing = sharing
+        self.cameraStore = cameraStore
         self.sharedFolders = sharedFolders
         let (screen, input, services) = (screen, input, services)
         Task { @MainActor in
