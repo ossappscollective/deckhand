@@ -326,7 +326,7 @@ Shown in their own section (Settings → Physical devices turns it off). Android
 
 ### Install links
 
-`expo-orbit:///download?url=https://…` and `deckhand://install?url=https://…` open the window with a confirmation sheet listing the running devices that can take the build (`.apk`, `.apkm`, `.xapk`, `.apks` or `.aab` for Android, `.tar.gz` for simulators, `.ipa` for iPhones). Nothing is downloaded until you press **Download & Install**. `deckhand://hub` just opens the window. Expo Orbit registers the same `expo-orbit` scheme; choose who gets the links in Settings → Install links.
+`expo-orbit:///download?url=https://…` and `deckhand://install?url=https://…` open the window with a confirmation sheet listing the running devices that can take the build (`.apk`, `.apkm`, `.xapk`, `.apks` or `.aab` for Android, `.tar.gz` for simulators, `.ipa` for iPhones). Each has a box (simulators and emulators are ticked, an iPhone or a phone on a cable is not), so one link can go to several devices; nothing is downloaded until you press **Download & Install**, which closes the sheet and installs on every ticked device at once, with a banner over the window for how it goes. `deckhand://hub` just opens the window. Expo Orbit registers the same `expo-orbit` scheme; choose who gets the links in Settings → Install links.
 
 ### Android hardware options
 

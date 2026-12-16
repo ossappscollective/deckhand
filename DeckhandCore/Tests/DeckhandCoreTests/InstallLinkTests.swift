@@ -30,3 +30,36 @@ private func parse(_ text: String) -> InstallRequest? { URL(string: text).flatMa
     #expect(parse("expo-orbit:///download?url=https://x.dev/app.aab")?.platform == .android)
     #expect(parse("expo-orbit:///download?url=https://x.dev/app.apks")?.platform == .android)
 }
+
+private func device(_ id: String, _ platform: Platform, state: DeviceState = .running, physical: Bool = false) -> Device {
+    Device(id: id, name: id, platform: platform, osVersion: "1", state: state, isPhysical: physical)
+}
+
+private func request(_ file: String, platform: Platform? = nil) -> InstallRequest {
+    InstallRequest(url: URL(string: "https://x.dev/\(file)")!, platform: platform)
+}
+
+@Test func anApkFitsEveryRunningAndroidDeviceAndNothingElse() {
+    let devices = [device("e1", .android), device("e2", .android), device("p", .android, physical: true),
+                   device("off", .android, state: .stopped), device("sim", .ios)]
+    let build = request("app.apk", platform: .android)
+    #expect(build.targets(among: devices).map(\.id) == ["e1", "e2", "p"])
+}
+
+@Test func aSimulatorBuildFitsSimulatorsAndAnIpaFitsPhones() {
+    let devices = [device("sim1", .ios), device("sim2", .ios), device("phone", .ios, physical: true), device("emu", .android)]
+    #expect(request("a.tar.gz", platform: .ios).targets(among: devices).map(\.id) == ["sim1", "sim2"])
+    #expect(request("a.ipa", platform: .ios).targets(among: devices).map(\.id) == ["phone"])
+}
+
+@Test func aBuildOfNoKnownPlatformFitsEveryRunningDevice() {
+    let devices = [device("e", .android), device("s", .ios), device("off", .ios, state: .stopped)]
+    #expect(request("build.zip").targets(among: devices).map(\.id) == ["e", "s"])
+}
+
+@Test func onlyEmulatorsAndSimulatorsAreTickedAtFirst() {
+    let devices = [device("e1", .android), device("e2", .android), device("phone", .android, physical: true)]
+    let build = request("app.apk", platform: .android)
+    #expect(build.preselected(among: devices) == ["e1", "e2"])
+    #expect(build.targets(among: devices).count == 3)
+}

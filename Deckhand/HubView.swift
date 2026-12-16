@@ -222,6 +222,7 @@ struct HubView: View {
         .sheet(item: Binding(get: { installs.pending.map(PendingInstall.init) }, set: { if $0 == nil { installs.pending = nil } })) {
             InstallRequestSheet(request: $0.request) { installs.pending = nil }
         }
+        .overlay(alignment: .top) { InstallProgressBanner() }
         .confirmationDialog(deleting.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { device in
             Button("Delete", role: .destructive) { delete(device) }
@@ -983,21 +984,19 @@ private struct InstallRequestSheet: View {
 
     @Environment(DeviceListViewModel.self) private var list
     @Environment(DeviceToolsViewModel.self) private var tools
-    @State private var targetId: String?
-    @State private var started = false
+    @Environment(InstallRequestCenter.self) private var installs
+    @State private var chosen: Set<String>?
 
     private var targets: [Device] {
-        (list.iosDevices + list.androidDevices + list.physicalDevices).filter { device in
-            guard device.state == .running else { return false }
-            if let platform = request.platform, device.platform != platform { return false }
-            let path = request.url.path.lowercased()
-            if device.platform == .ios {
-                if path.hasSuffix(".ipa") { return device.isPhysical }
-                if path.hasSuffix(".tar.gz") || path.hasSuffix(".tgz") { return !device.isPhysical }
-            }
-            return true
-        }
+        request.targets(among: list.iosDevices + list.androidDevices + list.physicalDevices)
     }
+
+    /// What is ticked: what the user ticked, or the simulators and emulators until then.
+    private var selection: Set<String> {
+        chosen ?? request.preselected(among: targets)
+    }
+
+    private var selected: [Device] { targets.filter { selection.contains($0.id) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1012,35 +1011,92 @@ private struct InstallRequestSheet: View {
             if targets.isEmpty {
                 Hint("No running device can take this build. Start a simulator, emulator or connect a device.")
             } else {
-                Picker("Install on", selection: Binding(get: { selectedTarget?.id }, set: { targetId = $0 })) {
-                    ForEach(targets) { Text("\($0.name) · \($0.osVersion)").tag(Optional($0.id)) }
-                }
-            }
-            if let target = selectedTarget, let message = tools.message(for: target), started {
-                Text(message.text).font(.system(size: 11)).foregroundStyle(message.isError ? Color.red : Color.green)
+                deviceList
             }
             HStack {
+                if targets.count > 2 {
+                    Button("All") { chosen = Set(targets.map(\.id)) }.buttonStyle(.link)
+                    Button("None") { chosen = [] }.buttonStyle(.link)
+                }
                 Spacer()
-                Button(started && !installing ? "Done" : "Cancel", action: onClose)
-                Button("Download & Install", action: install)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(installing || selectedTarget == nil)
+                Button("Cancel", action: onClose).keyboardShortcut(.cancelAction)
+                Button(selected.count > 1 ? "Download & Install on \(selected.count) Devices" : "Download & Install") {
+                    installs.install(request, on: selected, using: tools)
+                    onClose()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(selected.isEmpty)
             }
         }
         .padding(20)
         .frame(width: 460)
-        .onAppear { targetId = targets.first?.id }
     }
 
-    private var selectedTarget: Device? {
-        targets.first { $0.id == targetId } ?? targets.first
+    /// The devices that can take the build, each with a box.
+    private var deviceList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Install on").font(.system(size: 11)).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(targets) { device in
+                        Toggle(isOn: Binding(
+                            get: { selection.contains(device.id) },
+                            set: { on in
+                                var next = selection
+                                if on { next.insert(device.id) } else { next.remove(device.id) }
+                                chosen = next
+                            })) {
+                            HStack(spacing: 6) {
+                                Image(systemName: device.platform == .ios ? "applelogo" : "smartphone").foregroundStyle(.secondary)
+                                Text("\(device.name) · \(device.osVersion)")
+                                if device.isPhysical { Text("on a cable").font(.system(size: 11)).foregroundStyle(.secondary) }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: min(180, CGFloat(targets.count) * 24 + 4))
+        }
+    }
+}
+
+/// What a build that was asked for through a link is doing, over the window: it was installed in the background, on devices that
+/// may not be on the stage, so nothing else tells it.
+private struct InstallProgressBanner: View {
+    @Environment(InstallRequestCenter.self) private var installs
+
+    var body: some View {
+        if !installs.installing.isEmpty {
+            banner(isError: false) {
+                ProgressView().controlSize(.small)
+                Text(installs.installing.count == 1 ? "Installing on \(installs.installing[0].name)…"
+                     : "Installing on \(installs.installing.count) devices…")
+            }
+        } else if let outcome = installs.outcome {
+            banner(isError: outcome.isError) {
+                Image(systemName: outcome.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Text(outcome.text).textSelection(.enabled).lineLimit(4)
+                Button("Dismiss") { installs.dismissOutcome() }.buttonStyle(.link)
+            }
+            .task(id: outcome) {
+                try? await Task.sleep(for: .seconds(outcome.isError ? 12 : 5))
+                if installs.outcome == outcome { installs.dismissOutcome() }
+            }
+        }
     }
 
-    private var installing: Bool { selectedTarget.map { tools.isWorking(on: $0) } ?? false }
-
-    private func install() {
-        guard let device = selectedTarget else { return }
-        started = true
-        Task { await tools.perform(.install(request.url.absoluteString), on: device) }
+    private func banner<Content: View>(isError: Bool, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 8) { content() }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(isError ? Color.white : Color.primary)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .frame(maxWidth: 520)
+            .background(isError ? AnyShapeStyle(Color.red.opacity(0.92)) : AnyShapeStyle(.regularMaterial),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .padding(.top, 8)
     }
 }
