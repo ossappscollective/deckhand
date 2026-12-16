@@ -100,6 +100,8 @@ final class MirrorController {
     private(set) var inputNotice: String?
     /// A program that would improve this mirror and is not installed: scrcpy for Android, Baguette for a simulator.
     private(set) var missingTool: OptionalTool?
+    /// The Baguette of this Mac has no keys for a phone (it touches the on-screen keyboard instead): a newer one types at once.
+    private(set) var phoneNeedsNewerBaguette = false
     private let clipboard = ClipboardSync()
     private var generation = 0
     /// What is feeding the Android picture: "emulator" (its own gRPC server), "scrcpy" or "adb".
@@ -217,6 +219,7 @@ final class MirrorController {
         simFrames = nil
         inputNotice = nil
         missingTool = nil
+        phoneNeedsNewerBaguette = false
         clipboard.stop()
         engine = nil
         screenSize = nil
@@ -784,12 +787,14 @@ final class MirrorController {
                 try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
             }
             if let phoneKeyCode {
-                _ = await session.phoneKey(code: phoneKeyCode, modifiers: phoneKeyModifiers)
+                if await !session.phoneKey(code: phoneKeyCode, modifiers: phoneKeyModifiers) { self.noteMissingPhoneKeys(of: session) }
                 return
             }
             // a Baguette with keys for the phone types as a keyboard does, at once
             if !isPaste, await session.phoneKeys(text) { return }
-            self.inputNotice = isPaste ? "Pasting into the phone…" : "Typing on the phone's keyboard…"
+            self.noteMissingPhoneKeys(of: session)
+            self.inputNotice = isPaste ? "Pasting into the phone…"
+                : self.phoneNeedsNewerBaguette ? "Typing key by key: a newer Baguette types at once…" : "Typing on the phone's keyboard…"
             self.phoneTypingUsed = true
             do {
                 if isPaste {
@@ -803,6 +808,11 @@ final class MirrorController {
             }
         }
         return true
+    }
+
+    /// A phone that refused its keys says that this Baguette has none: the mirror offers the update.
+    private func noteMissingPhoneKeys(of session: SimulatorInputSession) {
+        if session.phoneKeysAccepted == false { phoneNeedsNewerBaguette = true }
     }
 
     /// What is held, as Baguette names the modifiers (Shift, Option, Command).
