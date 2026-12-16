@@ -60,7 +60,7 @@ extension DeckhandMCP {
                 return try await perform(.uninstall(app: name), on: device, ok: "Uninstalled \(name).")
             },
             MCPTool(name: "clear_app_data",
-                    description: "Deletes an app's data and settings and leaves it installed, as on first launch. Android only.",
+                    description: "Deletes an app's data and settings and leaves it installed, as on first launch. On a simulator the keychain and the app group stay.",
                     properties: ["device": Schema.device, "app": app], required: ["app"], destructive: true) { arguments in
                 let device = try await device(arguments)
                 let name = try arguments.string("app")

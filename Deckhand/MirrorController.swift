@@ -30,22 +30,41 @@ final class MirrorController {
     private(set) var simOrientation = SimulatorOrientation.portrait
     /// Where the view finds how the simulator is held, and how it shows a turn.
     var orientationProvider: ((Device) -> SimulatorOrientation)?
+    /// Where the view finds whether to draw a dot under the finger.
+    var showsTapsProvider: ((Device) -> Bool)?
+    var showsTaps: Bool { device.flatMap { showsTapsProvider?($0) } ?? false }
     var rotationAnimator: ((_ clockwise: Bool, _ contentRotation: CGFloat?) -> Void)?
     private let frameState = FrameState()
 
-    /// The picture as shown, which is `frameSize` turned on its side for a simulator held in landscape.
+    /// How the guest of an emulator holds its screen: 0 upright, 1 and 3 turned a quarter, 2 upside down (`Surface.ROTATION_*`).
+    /// The emulator streams the framebuffer, whose shape stays that of the screen when the guest turns: its picture is on its side.
+    private(set) var guestRotation = 0
+    private var rotationTask: Task<Void, Never>?
+
+    /// The picture as shown, which is `frameSize` turned on its side for a screen held in landscape.
     var displaySize: CGSize? {
         guard let size = frameSize else { return nil }
-        return simOrientation == .portrait || device?.platform != .ios ? size : CGSize(width: size.height, height: size.width)
+        return abs(contentRotation) == CGFloat.pi / 2 ? CGSize(width: size.height, height: size.width) : size
     }
 
     /// How much the picture is turned to be upright, counterclockwise in radians.
     var contentRotation: CGFloat {
-        switch simOrientation {
+        if device?.platform == .android { return emulatorContentRotation }
+        return switch simOrientation {
         case .portrait: 0
         case .landscapeRight: .pi / 2
         case .landscapeLeft: -.pi / 2
         }
+    }
+
+    /// The turn that stands an emulator's picture upright: none when the guest is upright or the picture is already in the shape
+    /// of the turned screen (it came from the emulator turned, or from an engine that follows the rotation by itself).
+    private var emulatorContentRotation: CGFloat {
+        guard engine == "emulator", guestRotation % 2 == 1, let frame = frameSize else { return 0 }
+        let naturallyLandscape = screenSize.map { $0.width > $0.height } ?? false
+        let guestIsLandscape = !naturallyLandscape
+        guard guestIsLandscape != (frame.width > frame.height) else { return 0 }
+        return guestRotation == 1 ? CGFloat.pi / 2 : -CGFloat.pi / 2
     }
 
     /// Which way the screen turned, and whether a new frame already shows it: see `present`.
@@ -122,6 +141,11 @@ final class MirrorController {
             rotationAnimator?(clockwise, contentRotation)
             return
         }
+        if engine == "emulator" {
+            // the picture does not turn by itself: ask how the guest holds its screen now, rather than wait for the next look
+            Task { [weak self] in await self?.readGuestRotation() }
+            return
+        }
         frameState.expect(clockwise: clockwise)
         guard engine == "adb" else { return }
         let token = generation
@@ -188,6 +212,9 @@ final class MirrorController {
         dragStart = nil
         pollTask?.cancel()
         pollTask = nil
+        rotationTask?.cancel()
+        rotationTask = nil
+        guestRotation = 0
         captureSession?.stopRunning()
         captureSession = nil
         input = nil
@@ -245,6 +272,7 @@ final class MirrorController {
             missingTool = .scrcpy
             useAdbInput(sdk: sdk, serial: serial)
         }
+        watchGuestRotation(token: token)
         stream.start(onFrame: { [weak self] frame in
             self?.present(frame)
         }, onEnd: { [weak self] message in
@@ -261,6 +289,29 @@ final class MirrorController {
                 }
             }
         })
+    }
+
+    /// Looks at how the guest holds its screen as long as the picture comes from the emulator: an app can turn it by itself.
+    private func watchGuestRotation(token: Int) {
+        rotationTask?.cancel()
+        rotationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.generation == token else { return }
+                await self.readGuestRotation()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func readGuestRotation() async {
+        guard let device, engine == "emulator", let sdk = Preferences.locateSDK(),
+              let turn = try? await EmulatorTools(runner: ProcessShellRunner(), sdk: sdk).currentRotation(device),
+              (0...3).contains(turn), self.device?.id == device.id, engine == "emulator", turn != guestRotation else { return }
+        let clockwise = (turn - guestRotation + 4) % 4 == 3
+        let wasTurned = contentRotation
+        guestRotation = turn
+        syncTouchSize()
+        if contentRotation != wasTurned { rotationAnimator?(clockwise, contentRotation) }
     }
 
     private func startScrcpyControl(sdk: AndroidSDK, serial: String, install: ScrcpyInstall, token: Int) {
@@ -742,8 +793,8 @@ final class MirrorController {
 
     /// Screen size in the orientation currently shown.
     private func deviceSize() -> CGSize? {
-        guard let screen = screenSize else { return frameSize }
-        guard let frame = frameSize else { return CGSize(width: screen.width, height: screen.height) }
+        guard let screen = screenSize else { return displaySize }
+        guard let frame = displaySize else { return CGSize(width: screen.width, height: screen.height) }
         let landscape = frame.width > frame.height
         let shortSide = Double(min(screen.width, screen.height))
         let longSide = Double(max(screen.width, screen.height))

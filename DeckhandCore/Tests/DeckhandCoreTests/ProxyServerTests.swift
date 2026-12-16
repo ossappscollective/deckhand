@@ -439,10 +439,11 @@ private let jsonHandler: UpstreamServer.Handler = { head, body in
     }
 }
 
-@Test func helperAppIsDrivenThroughItsActivity() {
+@Test func helperAppIsDrivenThroughItsWindowlessActivity() {
     let watch = DeviceProxySetup.helperArguments("watch")
-    #expect(watch.starts(with: ["shell", "am", "start", "-n", "com.deckhand.helper/.MainActivity"]))
-    #expect(watch.contains("watch") && watch.contains("8899") && watch.contains("quiet"))
+    // the one that has no window: the screen of the phone does not flash at each command
+    #expect(watch.starts(with: ["shell", "am", "start", "-n", "com.deckhand.helper/.CommandActivity"]))
+    #expect(watch.contains("watch") && watch.contains("8899"))
     #expect(DeviceProxySetup.helperArguments("stop").contains("stop"))
 }
 

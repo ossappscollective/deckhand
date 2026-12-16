@@ -157,12 +157,14 @@ public final class DeviceListViewModel {
     }
 
     private func loadAndroid() async -> ([Device], String?) {
-        guard let service = emulatorService() else {
+        guard let sdk = locateSDK(), let service = emulatorService() else {
             return ([], "Android SDK not found — set path in Settings")
         }
         do {
             return (try await withDeadline(listDeadline, "adb") { try await service.listDevices() }, nil)
         } catch {
+            // adb alone (no emulator installed) is a setup for phones: there are no virtual devices, and that is not an error
+            if !sdk.hasEmulator { return ([], nil) }
             return (androidDevices, friendlyMessage(error))
         }
     }

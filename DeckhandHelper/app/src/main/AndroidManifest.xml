@@ -21,6 +21,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Deckhand's commands over adb (watch, unwatch, start, stop): no window, so the screen does not flash -->
+        <activity
+            android:name=".CommandActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
         <!-- Deckhand in the share sheet: what is shared to it goes to the Mac -->
         <activity
             android:name=".ShareActivity"

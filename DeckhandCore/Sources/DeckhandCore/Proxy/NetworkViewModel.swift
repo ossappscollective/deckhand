@@ -83,6 +83,8 @@ public final class NetworkViewModel {
     @ObservationIgnored private var startedForSlowdown: Set<String> = []
     /// What the proxy applies to each device it inspects.
     private var proxyConditions: [String: NetworkConditions] = [:]
+    /// How long the proxy answers after the Mac's setting was put back.
+    private let proxyReleaseGrace: Duration
     /// The devices in the window; what they sent is what shows.
     @ObservationIgnored private var stageIds: Set<String> = []
     /// What was set on each Android emulator itself.
@@ -109,13 +111,14 @@ public final class NetworkViewModel {
     private static let filtersKey = "networkFilters"
 
     public init(runner: any ShellRunner = ProcessShellRunner(), capacity: Int = 5000, debounce: Duration = .milliseconds(150),
-                defaults: UserDefaults? = nil, systemProxy: SystemProxy = SystemProxy(),
+                proxyReleaseGrace: Duration = .milliseconds(1500), defaults: UserDefaults? = nil, systemProxy: SystemProxy = SystemProxy(),
                 makeAuthority: @escaping @Sendable () throws -> CertificateAuthority = { try CertificateAuthority() },
                 helperAPK: @escaping @Sendable () -> String? = { nil },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.capacity = capacity
         self.debounce = debounce
+        self.proxyReleaseGrace = proxyReleaseGrace
         self.defaults = defaults
         self.systemProxy = systemProxy
         self.makeAuthority = makeAuthority
@@ -216,12 +219,15 @@ public final class NetworkViewModel {
         // the proxy is what slows simulators and phones down: without it there is nothing to apply, nor on its next start
         proxyConditions = [:]
         defer { refreshConditions() }
-        server?.stop()
-        server = nil
+        // The Mac's setting goes back first, and the proxy goes on answering for a moment: a simulator's apps learn of the change a
+        // little later, and what they send to a proxy that is already gone (an open connection, a request that was on its way) fails.
         if isRoutingMac || systemProxy.hasPendingBackup {
             try? await systemProxy.restore()
             isRoutingMac = false
+            if server != nil { try? await Task.sleep(for: proxyReleaseGrace) }
         }
+        server?.stop()
+        server = nil
         if let authority {
             let setup = makeSetup(authority)
             await setup.detachHelpers()

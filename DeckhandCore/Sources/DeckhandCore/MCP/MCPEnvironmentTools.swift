@@ -52,13 +52,14 @@ extension DeckhandMCP {
                 return try await perform(.animations(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
             },
             MCPTool(name: "set_show_taps",
-                    description: "Shows a dot where the screen is touched, for recordings. Android only.",
+                    description: "Shows a dot where the screen is touched, for recordings: in Deckhand\u{2019}s mirror under the pointer (taps made by the "
+                        + "`tap` tool draw none), and on Android the system\u{2019}s own dots for a finger on the device.",
                     properties: ["device": Schema.device, "enabled": Schema.boolean("true to show touches.")],
                     required: ["enabled"]) { arguments in
                 let device = try await device(arguments)
                 return try await perform(.showTaps(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
             },
-            MCPTool(name: "reboot", description: "Restarts an Android device (or emulator) without shutting it down first.",
+            MCPTool(name: "reboot", description: "Restarts an Android device or emulator without shutting it down first, or shuts an iOS simulator down and boots it again.",
                     properties: ["device": Schema.device]) { arguments in
                 let device = try await device(arguments)
                 let result = try await perform(.reboot, on: device, ok: "Rebooting.")

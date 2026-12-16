@@ -926,3 +926,44 @@ private let phoneAdb = "/sdk/platform-tools/adb -s B651C2B2"
     #expect(DeviceTool.share(.file("/tmp/shot.png"), app: nil).activityTitle == "Sharing shot.png")
     #expect(DeviceTool.share(.text("x"), app: nil).activityTitle == nil)
 }
+
+@Test func simulatorRebootShutsDownAndBootsAndWaits() async throws {
+    let runner = MockShellRunner()
+    try await simulatorTools(runner).reboot(sim)
+    #expect(runner.commands == ["/usr/bin/xcrun simctl shutdown UDID-1", "/usr/bin/xcrun simctl boot UDID-1", "/usr/bin/xcrun simctl bootstatus UDID-1"])
+}
+
+@Test func clearingASimulatorAppEmptiesItsDataFolderAndNothingElse() async throws {
+    let root = NSTemporaryDirectory() + "deckhand-clear-\(UUID().uuidString)/Data/Application/ABC"
+    try FileManager.default.createDirectory(atPath: root + "/Documents", withIntermediateDirectories: true)
+    try "x".write(toFile: root + "/Documents/a.txt", atomically: true, encoding: .utf8)
+    try "meta".write(toFile: root + "/.com.apple.mobile_container_manager.metadata.plist", atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(atPath: (root as NSString).deletingLastPathComponent) }
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl get_app_container UDID-1 com.example data"] = .success(root + "\n")
+    try await simulatorTools(runner).clearData(sim, app: "com.example")
+    #expect(runner.commands.first == "/usr/bin/xcrun simctl terminate UDID-1 com.example")
+    #expect((try FileManager.default.contentsOfDirectory(atPath: root)) == [".com.apple.mobile_container_manager.metadata.plist"])
+
+    // a path that is not an app's data folder is never emptied
+    runner.responses["/usr/bin/xcrun simctl get_app_container UDID-1 com.example data"] = .success(NSTemporaryDirectory())
+    await #expect(throws: ShellError.self) { try await simulatorTools(runner).clearData(sim, app: "com.example") }
+}
+
+@Test func showTapsRebootAndClearDataAreForSimulatorsToo() {
+    #expect(DeviceTool.showTaps(enabled: true).isSupported(for: sim))
+    #expect(DeviceTool.showTaps(enabled: true).isSupported(for: avd))
+    #expect(DeviceTool.reboot.isSupported(for: sim))
+    #expect(DeviceTool.clearData(app: "x").isSupported(for: sim))
+    #expect(!DeviceTool.animations(enabled: true).isSupported(for: sim))
+}
+
+@MainActor
+@Test func showingTapsIsRememberedForTheMirror() async {
+    let model = DeviceToolsViewModel(runner: MockShellRunner(), locateSDK: { AndroidSDK(root: "/sdk") })
+    #expect(!model.showsTaps(on: sim))
+    await model.perform(.showTaps(enabled: true), on: sim)
+    #expect(model.showsTaps(on: sim))
+    await model.perform(.showTaps(enabled: false), on: sim)
+    #expect(!model.showsTaps(on: sim))
+}

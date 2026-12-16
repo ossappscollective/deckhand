@@ -23,7 +23,8 @@ import android.widget.TextView
 /**
  * The screen, and the way Deckhand drives the helper over adb:
  * `am start -n com.deckhand.helper/.MainActivity --es command watch --es host 127.0.0.1 --ei port 8899 --ez quiet true`
- * (`unwatch` turns it off; `start` and `stop` bring the VPN up or down once, without watching).
+ * (`unwatch` turns it off; `start` and `stop` bring the VPN up or down once, without watching). Deckhand now sends these to
+ * [CommandActivity], which has no window; this one still takes them for a person's own `am start`, and when the VPN needs consent.
  */
 class MainActivity : Activity() {
     private lateinit var status: StatusView

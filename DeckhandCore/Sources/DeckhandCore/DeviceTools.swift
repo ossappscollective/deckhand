@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 public struct InstalledApp: Identifiable, Sendable, Equatable {
@@ -95,7 +96,7 @@ public enum DeviceTool: Sendable, Equatable {
     public func isSupported(on platform: Platform) -> Bool {
         switch self {
         case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch: platform == .ios
-        case .animations, .showTaps, .reboot, .clearData, .scrcpy, .pushFile, .share: platform == .android
+        case .animations, .scrcpy, .pushFile, .share: platform == .android
         default: true
         }
     }
@@ -332,6 +333,17 @@ public struct SimulatorTools: Sendable {
         return try Data(contentsOf: URL(fileURLWithPath: path))
     }
 
+    /// Whether the screen is held in landscape, told by the shape of a screenshot: a simulator cannot be asked how it is held, and
+    /// it may have been turned elsewhere (in Simulator.app, or before Deckhand started).
+    public func isLandscape(_ device: Device) async throws -> Bool {
+        let data = try await captureFrame(device)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return width > height
+    }
+
     public func openURL(_ device: Device, _ url: String) async throws {
         try await simctl(["openurl", device.id, url])
     }
@@ -398,6 +410,25 @@ public struct SimulatorTools: Sendable {
         let path = try await simctl(["get_app_container", device.id, app, "data"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         try await runner.run("/usr/bin/open", [path])
+    }
+
+    /// Quits the app and empties its data folder (Documents, Library, tmp), which is what Android's clear data does. What the
+    /// system keeps for the app outside it (the keychain, its app group) stays.
+    public func clearData(_ device: Device, app: String) async throws {
+        _ = try? await simctl(["terminate", device.id, app])
+        let path = try await simctl(["get_app_container", device.id, app, "data"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // the folder of a simulator's app, and nothing else, is emptied
+        guard path.contains("/Data/Application/") else { throw ShellError(command: "clear data", exitCode: 1, stderr: "\(app) has no data folder") }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] where !name.hasPrefix(".com.apple.mobile_container_manager") {
+            try FileManager.default.removeItem(atPath: "\(path)/\(name)")
+        }
+    }
+
+    /// Shuts the simulator down and boots it again.
+    public func reboot(_ device: Device) async throws {
+        _ = try? await simctl(["shutdown", device.id])
+        try await simctl(["boot", device.id])
+        try await simctl(["bootstatus", device.id])
     }
 
     public func setLocation(_ device: Device, latitude: Double, longitude: Double) async throws {
@@ -748,7 +779,7 @@ public struct EmulatorTools: Sendable {
     }
 
     /// 0 portrait, 1 turned counterclockwise, 2 upside down, 3 turned clockwise.
-    func currentRotation(_ device: Device) async throws -> Int {
+    public func currentRotation(_ device: Device) async throws -> Int {
         // the display manager's view of the screen, which follows what apps really show (`mRotation` in the window
         // dump does not: its first match is not the default display)
         let display = (try? await adb(device, ["shell", "dumpsys display | grep -m1 -o 'mCurrentOrientation=[0-9]'"])) ?? ""

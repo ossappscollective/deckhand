@@ -103,7 +103,7 @@ struct SettingsView: View {
             Section("Android") {
                 TextField("SDK Path", text: $androidSdkPath,
                           prompt: Text("/Users/you/Library/Android/sdk"))
-                Text("Leave empty to auto-detect from $ANDROID_HOME, $ANDROID_SDK_ROOT, or ~/Library/Android/sdk.")
+                Text("Leave empty to auto-detect from $ANDROID_HOME, $ANDROID_SDK_ROOT, ~/Library/Android/sdk, or the adb on your PATH (Homebrew's too). Phones only need platform-tools/adb; emulators also need the emulator.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

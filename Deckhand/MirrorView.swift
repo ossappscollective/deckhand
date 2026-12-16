@@ -42,6 +42,7 @@ struct MirrorView: NSViewRepresentable {
         view.frameSize = controller.displaySize
         view.acceptsInput = controller.supportsInput
         view.acceptsMultiTouch = controller.supportsMultiTouch
+        view.showsTaps = controller.showsTaps
         view.onActivate = onActivate
         view.onMiddleClick = onMiddleClick
         view.isActivePane = isFocused
@@ -59,6 +60,8 @@ final class MirrorHostView: NSView {
     var onKey: ((NSEvent) -> Bool)?
     var frameSize: CGSize? { didSet { needsLayout = true } }
     var acceptsInput = false
+    /// Whether a dot follows the finger while the picture is pressed ("Show taps").
+    var showsTaps = false { didSet { if !showsTaps { tapMarker.release() } } }
     var onActivate: (() -> Void)?
     var onMiddleClick: (() -> Void)?
     /// Whether this pane has the focus of the stage. It takes the keyboard when it gets it, and gives it up when it loses it.
@@ -76,6 +79,7 @@ final class MirrorHostView: NSView {
     private let differenceLayer = CALayer()
     private var difference: MirrorDifference?
     private let touches = MirrorTouchOverlay()
+    private let tapMarker = MirrorTapMarker()
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var currentSession: AVCaptureSession?
 
@@ -97,6 +101,7 @@ final class MirrorHostView: NSView {
         differenceLayer.zPosition = 100
         layer?.addSublayer(differenceLayer)
         layer?.addSublayer(touches.layer)
+        layer?.addSublayer(tapMarker.layer)
     }
 
     func setDifference(_ new: MirrorDifference?) {
@@ -238,6 +243,7 @@ final class MirrorHostView: NSView {
             return
         }
         pressed = true
+        if showsTaps { tapMarker.press(at: point, in: pictureRect()) }
         onPointer?(.down, point)
     }
 
@@ -256,6 +262,7 @@ final class MirrorHostView: NSView {
             return
         }
         guard pressed, let point = normalizedPoint(for: event, clamped: true) else { return }
+        if showsTaps { tapMarker.press(at: point, in: pictureRect()) }
         onPointer?(.move, point)
     }
 
@@ -271,6 +278,7 @@ final class MirrorHostView: NSView {
         }
         guard pressed else { return }
         pressed = false
+        tapMarker.release()
         if let point = normalizedPoint(for: event, clamped: true) { onPointer?(.up, point) }
     }
 
@@ -473,6 +481,42 @@ final class MirrorHostView: NSView {
         if clamped { return CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1)) }
         guard (0...1).contains(x), (0...1).contains(y) else { return nil }
         return CGPoint(x: x, y: y)
+    }
+}
+
+/// The dot that shows where the screen is touched, as Android's "Show taps" draws it: it is under the pointer while it presses, and
+/// fades out when it lets go.
+final class MirrorTapMarker {
+    let layer = CAShapeLayer()
+    private let diameter: CGFloat = 40
+
+    init() {
+        layer.zPosition = 210
+        layer.opacity = 0
+        layer.path = CGPath(ellipseIn: CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter), transform: nil)
+        layer.fillColor = NSColor.white.withAlphaComponent(0.5).cgColor
+        layer.strokeColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        layer.lineWidth = 2
+    }
+
+    /// `point` is a share of the picture, from its top left.
+    func press(at point: CGPoint, in picture: CGRect) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAllAnimations()
+        layer.transform = CATransform3DIdentity
+        layer.position = CGPoint(x: picture.minX + point.x * picture.width, y: picture.minY + (1 - point.y) * picture.height)
+        layer.opacity = 1
+        CATransaction.commit()
+    }
+
+    func release() {
+        guard layer.opacity > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.35)
+        layer.opacity = 0
+        layer.transform = CATransform3DMakeScale(1.5, 1.5, 1)
+        CATransaction.commit()
     }
 }
 

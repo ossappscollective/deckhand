@@ -46,3 +46,36 @@ private func binaries(_ root: String) -> Set<String> {
                       valid: binaries("/Users/test/Library/Android/sdk")).locate()
     #expect(sdk != nil)
 }
+
+// MARK: Phones only (adb, no emulator)
+
+@Test func anSdkWithAdbAndNoEmulatorIsAnSdk() {
+    let sdk = locator(override: "/opt/homebrew/Caskroom/android-platform-tools/37.0.3", env: [:],
+                      valid: ["/opt/homebrew/Caskroom/android-platform-tools/37.0.3/platform-tools/adb"]).locate()
+    #expect(sdk?.adbPath == "/opt/homebrew/Caskroom/android-platform-tools/37.0.3/platform-tools/adb")
+}
+
+@Test func theChosenFolderMayBePlatformToolsItself() {
+    let sdk = locator(override: "/opt/pt/platform-tools/", env: [:], valid: ["/opt/pt/platform-tools/adb"]).locate()
+    #expect(sdk?.root == "/opt/pt")
+}
+
+@Test func anAdbOnThePathIsFoundByWhereItLives() {
+    let finder = SDKLocator(override: nil, environment: ["PATH": "/usr/bin:/opt/homebrew/bin"], home: "/Users/test",
+                            isExecutable: { $0 == "/opt/homebrew/bin/adb" || $0 == "/opt/homebrew/Caskroom/android-platform-tools/37.0.3/platform-tools/adb" },
+                            resolveLinks: { $0 == "/opt/homebrew/bin/adb" ? "/opt/homebrew/Caskroom/android-platform-tools/37.0.3/platform-tools/adb" : $0 })
+    #expect(finder.locate()?.root == "/opt/homebrew/Caskroom/android-platform-tools/37.0.3")
+}
+
+@Test func anAdbThatIsNotInAPlatformToolsFolderIsNotGuessedAt() {
+    let finder = SDKLocator(override: nil, environment: ["PATH": "/usr/local/bin"], home: "/Users/test",
+                            isExecutable: { $0 == "/usr/local/bin/adb" }, resolveLinks: { $0 })
+    #expect(finder.locate() == nil)
+}
+
+@Test func theSettingsAndTheEnvironmentComeBeforeThePath() {
+    let finder = SDKLocator(override: "/mine", environment: ["PATH": "/opt/homebrew/bin"], home: "/Users/test",
+                            isExecutable: { $0 == "/mine/platform-tools/adb" || $0 == "/opt/homebrew/bin/adb" },
+                            resolveLinks: { _ in "/other/platform-tools/adb" })
+    #expect(finder.locate()?.root == "/mine")
+}

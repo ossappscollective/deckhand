@@ -48,6 +48,15 @@ public final class DeviceToolsViewModel {
     public var onScreenshotCaptured: ((String) -> Void)?
     private var screenshotToCorner = false
     private var orientations: [String: SimulatorOrientation] = [:]
+    /// The devices whose mirror draws a dot where it is touched, for recordings. On Android the system's own touches are on too.
+    public private(set) var tapsShown: Set<String> = []
+
+    public func showsTaps(on device: Device) -> Bool { tapsShown.contains(device.id) }
+
+    private func setTapsShown(_ enabled: Bool, on device: Device) -> String {
+        if enabled { tapsShown.insert(device.id) } else { tapsShown.remove(device.id) }
+        return enabled ? "Showing taps" : "Taps hidden"
+    }
 
     /// How a simulator is held, as far as Deckhand knows: it cannot be asked.
     public func orientation(of device: Device) -> SimulatorOrientation { orientations[device.id] ?? .portrait }
@@ -286,14 +295,22 @@ public final class DeviceToolsViewModel {
         case .clearLocation: try await tools.clearLocation(device); return "Location cleared"
         case .statusBar(let clean): try await tools.setCleanStatusBar(device, clean: clean); return clean ? "Status bar set to 9:41" : "Status bar restored"
         case .rotate, .rotateLeft:
-            // the simulator cannot be asked how it is held: assume what was last set here
+            // the simulator cannot be asked how it is held: assume what was last set here, unless its screen says otherwise (it was
+            // turned in Simulator.app, or before Deckhand started: asking for the turn it already has would change nothing)
             let clockwise = tool == .rotate
-            let next = (orientations[device.id] ?? .portrait).turned(clockwise: clockwise)
+            var held = orientations[device.id] ?? .portrait
+            if let landscape = try? await tools.isLandscape(device), landscape != (held != .portrait) {
+                held = landscape ? .landscapeRight : .portrait
+            }
+            let next = held.turned(clockwise: clockwise)
             try await tools.setOrientation(device, next)
             orientations[device.id] = next
             didRotate?(device, clockwise)
             return nil
-        case .shell, .scrcpy, .animations, .showTaps, .reboot, .clearData, .pushFile, .share: return nil
+        case .showTaps(let enabled): return setTapsShown(enabled, on: device)
+        case .reboot: try await tools.reboot(device); return "Rebooted"
+        case .clearData(let app): try await tools.clearData(device, app: app); return "Cleared data of \(app)"
+        case .shell, .scrcpy, .animations, .pushFile, .share: return nil
         case .logs: try await tools.openLogs(device); return nil
         case .revealStorage: try await tools.revealStorage(device); return nil
         case .launch(let app): try await tools.launch(device, app: app); return nil
@@ -339,7 +356,7 @@ public final class DeviceToolsViewModel {
         case .rotate: try await tools.rotate(device); didRotate?(device, true); return nil
         case .rotateLeft: try await tools.rotate(device, clockwise: false); didRotate?(device, false); return nil
         case .animations(let enabled): try await tools.setAnimations(device, enabled: enabled); return enabled ? "Animations on" : "Animations off"
-        case .showTaps(let enabled): try await tools.setShowTaps(device, enabled: enabled); return enabled ? "Showing taps" : "Taps hidden"
+        case .showTaps(let enabled): try await tools.setShowTaps(device, enabled: enabled); return setTapsShown(enabled, on: device)
         case .reboot: try await tools.reboot(device); return "Rebooting"
         case .shell: try await tools.openShell(device); return nil
         case .scrcpy: try await tools.openScrcpy(device); return nil

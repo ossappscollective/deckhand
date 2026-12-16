@@ -285,8 +285,8 @@ public struct DeviceProxySetup: Sendable {
 
     /// Arguments that give the helper app a command: `watch`, `unwatch`, `start` or `stop`.
     public static func helperArguments(_ command: String) -> [String] {
-        ["shell", "am", "start", "-n", "\(helperPackage)/.MainActivity", "--es", "command", command,
-         "--es", "host", "127.0.0.1", "--ei", "port", String(devicePort), "--ez", "quiet", "true"]
+        ["shell", "am", "start", "-n", "\(helperPackage)/.CommandActivity", "--es", "command", command,
+         "--es", "host", "127.0.0.1", "--ei", "port", String(devicePort)]
     }
 
     private func installHelperIfNeeded(_ device: Device, apk: String) async throws {
