@@ -59,7 +59,7 @@ No Electron, no daemons, no telemetry. It drives `simctl`, `emulator`, `adb` and
 - **APK library.** Keep the `.apk`, `.apks`, `.apkm` and `.xapk` builds you install often: drop them in once, see their name, icon and version, and install, update or uninstall them on an emulator from its tools with the installed ones marked.
 - **Recordings and GIFs.** Record an emulator, a simulator or an Android phone as a small MP4 and turn any recording into a GIF.
 - **Location on a map.** Click a place on an OpenFreeMap map, or draw a route (roads found with Valhalla) and play it with pause, speed and repeat; import a GPX file and replay its recorded speed, with a history of the files; for building and testing maps, tracking and navigation apps on simulators and emulators.
-- **Per-device tools.** A grid of tiles with the tool you chose open under it, which gives way to icons in a short window. Screenshots, dark mode, open a URL, install apps (`.app`, `.apk`, `.apkm`, `.aab`, Expo and EAS builds, links), browse, launch and uninstall apps, set a location, clean status bar, a virtual camera for simulators and a camera source for emulators.
+- **Per-device tools.** A grid of tiles with the tool you chose open under it, which gives way to icons in a short window. Screenshots, dark mode, open a URL, install apps (`.app`, `.apk`, `.apkm`, `.aab`, Expo and EAS builds, links), browse, launch and uninstall apps, set a location, clean status bar, a virtual camera for simulators and a camera source for emulators; real phones too (see the guide for what each can do).
 - **Virtual devices.** Create, rename, clone and delete simulators and AVDs, with the advanced hardware options.
 - **Light.** Native SwiftUI with no third-party dependencies. It makes no network requests of its own.
 
@@ -88,7 +88,7 @@ Without the helper app, Android devices use the global proxy setting instead of 
 
 - macOS 26 or later
 - Xcode, for `xcrun simctl` (the iOS side)
-- The Android SDK with `emulator` and `platform-tools` (the Android side)
+- The Android SDK with `platform-tools` for a phone, and the `emulator` for virtual devices (the Android side)
 - Optional: `brew install scrcpy` for a faster Android mirror, `brew install baguette` for touch and rotation on simulators. When Deckhand needs one that is missing, it says so and shows the project page and the install command.
 
 Each side works without the other: with no Xcode the iOS section shows a hint and Android keeps working, and the other way round.

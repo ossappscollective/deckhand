@@ -15,7 +15,8 @@ The cask is `Casks/deckhand.rb` in this repository, and the release workflow rew
 
 - macOS 26 or later
 - Xcode (for `xcrun simctl` — iOS section)
-- Android SDK with `emulator` and `platform-tools` (Android section)
+- Android SDK with `platform-tools` (`adb`) for Android phones, and the `emulator` for virtual devices. `brew install --cask android-platform-tools` is enough for a phone: Deckhand finds the `adb` on your PATH or in Homebrew's folders when no SDK is set
+- [Baguette](https://github.com/tddworks/baguette) (`brew install baguette`, 0.6 or later) to touch an iOS simulator or a real iPhone, and to read their screens
 
 > [!IMPORTANT]
 > Each platform section degrades independently. No Xcode? The iOS section shows a hint while Android keeps working — and vice versa. Neither toolchain is required for the app to launch.
@@ -333,7 +334,43 @@ An assistant can do anything a person can do here, including `adb shell`, erase 
 
 ### Physical devices
 
-Shown in their own section (Settings → Physical devices turns it off). Android phones need USB debugging enabled and authorised; iPhones and iPads must be paired in Xcode. Real devices have no start/stop, no emulator console and no simulator switches, so only the tools that make sense are offered: install, apps, screenshot, logs, shell, reboot (Android), recording (iOS).
+Shown in their own section of the sidebar (Settings → Physical devices turns it off). A phone is not started, stopped or erased from here, and has no emulator console, so what is offered is what a real device can do. What follows is exactly that.
+
+**Before anything works**
+
+- **Android phone:** turn on *USB debugging* (Developer options) and accept the prompt on the phone; a phone on Wi-Fi works once `adb connect` has it (its serial is `ip:port`). A phone that says *Unauthorized* has not accepted the prompt, and one that says *Offline* needs its cable again.
+- **iPhone or iPad:** pair it with this Mac (plug it in, tap *Trust*), turn on *Developer Mode* (Settings › Privacy & Security), and have Xcode 27 or later installed: Deckhand drives the phone through `xcrun devicectl`. A phone that is not paired is listed as unavailable with the reason. Some commands need the phone unlocked.
+
+**The screen**
+
+| | Android phone | iPhone or iPad |
+| --- | --- | --- |
+| Picture | scrcpy at full speed (`brew install scrcpy`), else `adb` screen recording | Baguette's live stream of the phone (up to 60 fps; the phone shows that the Mac is watching); without Baguette, or when it cannot, the screen as a USB capture device (camera access for Deckhand in Privacy & Security), and with no cable a screenshot every moment |
+| Touch, swipe | yes (scrcpy; without it `adb input`, one finger) | yes, with Baguette: touches and swipes (an edge swipe from the bottom goes Home) through CoreDevice. The phone has to be unlocked, awake, on a cable, with its developer disk image mounted (Xcode does it, or `xcrun devicectl device info ddiServices --device <udid>`) |
+| Keys, typing, buttons, clipboard | yes | no buttons: the phone takes touches only. **Typing** touches the keys of the phone's on-screen keyboard, which has to be up with a field in focus: what you type in the mirror, `type_text` and `press_key` for Return and Backspace (the keyboard is read once, two or three seconds, then each key is a touch; the keys are found by what they are, not by the language of the phone). A capital touches Shift first; after a sentence's end or a new line the keyboard is read again, since the phone may have put Shift down itself; a character the letters do not have (digits, a full stop) goes through the numbers layer, which costs a read each way. ⌘V, and what the keys do not have (an emoji), paste instead (the text goes on the phone's pasteboard, the field is held until its menu shows and Paste is tapped: about five seconds, found by its label in the phone's language, and the phone may ask to allow the paste). The strip under the mirror has Home, App Switcher, Notifications and Control Center, which are swipes from the edges of the screen (it is no use on an iPhone with a Home button), and Screenshot and the recording in its menu |
+| Rotate | yes | no: `devicectl` answers a turn with success and the phone stays as its sensors hold it, so turn the phone by hand |
+
+**The tools**
+
+| Tool | Android phone | iPhone or iPad |
+| --- | --- | --- |
+| Apps | list, launch, stop, clear data, uninstall | list, launch, stop, uninstall |
+| Install | `.apk`, `.apkm`, `.xapk`, `.apks`, `.aab`, a link, the APK Library | a signed `.ipa` or `.app`, or an archive with one, a link |
+| Open URL | yes | yes |
+| Share to an app | yes | no |
+| Location | no (an Android phone lets only an app that is its mock-location app do it) | yes (`devicectl device simulate location`; Clear Location puts the real one back) |
+| Display | dark and light, rotate, animations, show taps (a dot in the mirror, and the system's dots for a finger) | dark and light, rotate |
+| Network | slow down, capture and decode through Deckhand's proxy, with the helper app and its VPN | slow down and capture once the phone's Wi-Fi proxy points at Deckhand (the steps are shown; the certificate is installed by hand) |
+| Notifications, permissions, language | yes | no |
+| Capture | screenshot, recording (MP4, three minutes at a time), GIF | screenshot, recording (`.mov`) |
+| Tools | logs, shell, scrcpy, reboot | reboot |
+| Flows, views, app data (debuggable apps) | yes | no |
+| Design (mock-up, grid) | yes | the tile is there; it was made for simulators and emulators and is not tried on a phone |
+| Camera, battery, SMS and calls, Face ID | no (an emulator has them) | no |
+
+**What an assistant can do** (MCP): everything the tables give: `screenshot`, `ui_tree` (an iPhone's accessibility tree, through Baguette, in a couple of seconds), `tap`, `tap_element`, `swipe`, `install_app`, `launch_app`, `stop_app`, `open_url`, `set_appearance`, `set_location`, `reboot`, recordings; on an Android phone also `type_text`, `press_key`, `rotate`, `adb_shell`, logs and network capture. `type_text` types on an iPhone's keyboard, and `press_key` takes Return and Backspace there (see above); the other keys and `rotate` do not work on it: it takes touches only.
+
+**Limits worth knowing.** Not every iPhone can do everything `devicectl` offers: an iPhone 12 cannot simulate its status bar, for instance, and a tool the phone lacks says so (“This phone does not support …”). A simulated location stays on an iPhone until you clear it with Clear Location, so clear it before you put the phone down. Reboot restarts a real phone. Nothing erases or starts a phone from Deckhand, on purpose.
 
 ### Install links
 

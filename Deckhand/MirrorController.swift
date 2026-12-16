@@ -108,6 +108,15 @@ final class MirrorController {
     private(set) var quality = MirrorQuality.automatic
     private static var cachedScrcpy: ScrcpyInstall??
     private var pollTask: Task<Void, Never>?
+    /// What reads the keyboard of a phone and types on it, and the typing that is waiting its turn.
+    private let phoneTyper = PhoneKeyboardTyper()
+    private var phoneScreenReader: DeviceScreen?
+    private var phoneTyping: Task<Void, Never>?
+    private var simInputIsShared = false
+    /// Whether the person has typed on the phone in this mirror: from then on the keyboard is read after each touch of theirs, behind
+    /// the picture, so that it is known when they type (a touch may have raised it or taken it away).
+    private var phoneTypingUsed = false
+    private var keyboardRead: Task<Void, Never>?
     private var captureSession: AVCaptureSession?
     private var input: AndroidInput?
     private var screenSize: AndroidMirrorSession.Geometry?
@@ -198,8 +207,10 @@ final class MirrorController {
         scrcpy = nil
         emulatorStream?.stop()
         emulatorStream = nil
-        simInput?.stop()
+        // a phone's input process is shared: it ends with the phone, or when the assistant's tools end it
+        if !simInputIsShared { simInput?.stop() }
         simInput = nil
+        simInputIsShared = false
         simStream?.stop()
         simStream = nil
         simFrames?.stop()
@@ -461,7 +472,7 @@ final class MirrorController {
     }
 
     /// Baguette's H.264 stream: up to 60 fps instead of a screenshot every few hundred milliseconds.
-    private func startSimulatorStream(_ device: Device, executable: String) {
+    private func startSimulatorStream(_ device: Device, executable: String, fallback: ((Device) -> Void)? = nil) {
         let session = SimulatorMirrorSession(executable: executable, udid: device.id)
         simStream = session
         engine = "baguette"
@@ -478,7 +489,8 @@ final class MirrorController {
                 if self.state == .live {
                     self.state = .failed(message ?? "The stream ended")
                 } else {
-                    self.startSimulatorPolling(device)   // Baguette could not stream: fall back to screenshots
+                    // Baguette could not stream: a simulator falls back to screenshots, a phone to what macOS shows of it
+                    if let fallback { fallback(device) } else { self.startSimulatorPolling(device) }
                 }
             }
         })
@@ -516,18 +528,51 @@ final class MirrorController {
             return
         }
         inputNotice = "Preparing input…"
+        let shared = device.isPhysical
         let session = SimulatorInputSession(executable: executable, udid: device.id)
         let token = generation
         Task { [weak self] in
             do {
-                try await session.start()
-                guard let self, self.generation == token else { session.stop(); return }
+                // a phone's input process is one for the mirror and the assistant's tools alike
+                let session = shared ? try await InputSessionPool.shared.session(for: device.id, executable: executable) : session
+                if !shared { try await session.start() }
+                guard let self, self.generation == token else { if !shared { session.stop() }; return }
+                self.simInputIsShared = shared
                 self.simInput = session
                 self.inputNotice = nil
             } catch {
-                session.stop()
+                if !shared { session.stop() }
                 guard let self, self.generation == token else { return }
                 self.inputNotice = "Input unavailable: \(ErrorMessage.friendly(error))"
+            }
+        }
+    }
+
+    /// What a phone with no buttons does with its edges.
+    enum PhoneGesture { case home, appSwitcher, controlCenter, notifications }
+
+    /// The buttons a phone does not give Baguette are swipes from its edges: up from the bottom goes Home (slowly and held, to the app
+    /// switcher), down from the top right is Control Center, down from the top left the notifications.
+    func perform(_ gesture: PhoneGesture) {
+        guard let simInput, let size = frameSize, size.width > 0, size.height > 0 else { return }
+        let (width, height) = (Double(size.width), Double(size.height))
+        Task {
+            func drag(from: (x: Double, y: Double), to: (x: Double, y: Double), steps: Int, step: Duration, hold: Duration = .zero) async {
+                simInput.touch(.down, x: from.x * width, y: from.y * height, width: width, height: height)
+                for index in 1...steps {
+                    let fraction = Double(index) / Double(steps)
+                    simInput.touch(.move, x: (from.x + (to.x - from.x) * fraction) * width,
+                                   y: (from.y + (to.y - from.y) * fraction) * height, width: width, height: height)
+                    try? await Task.sleep(for: step)
+                }
+                if hold > .zero { try? await Task.sleep(for: hold) }
+                simInput.touch(.up, x: to.x * width, y: to.y * height, width: width, height: height)
+            }
+            switch gesture {
+            case .home: await drag(from: (0.5, 0.995), to: (0.5, 0.55), steps: 12, step: .milliseconds(15))
+            case .appSwitcher: await drag(from: (0.5, 0.995), to: (0.5, 0.62), steps: 24, step: .milliseconds(25), hold: .milliseconds(500))
+            case .controlCenter: await drag(from: (0.9, 0.005), to: (0.9, 0.45), steps: 14, step: .milliseconds(15))
+            case .notifications: await drag(from: (0.2, 0.005), to: (0.2, 0.45), steps: 14, step: .milliseconds(15))
             }
         }
     }
@@ -545,7 +590,24 @@ final class MirrorController {
 
     // MARK: Physical iOS
 
+    /// A phone on a cable: Baguette streams its screen and takes touches through CoreDevice (the phone has to be unlocked, with its
+    /// developer disk image mounted). Without Baguette, or when it cannot, macOS shows the screen of the phone and nothing touches it.
     private func startIOSDevice(_ device: Device) {
+        guard let executable = SimulatorInputSession.locate() else {
+            inputNotice = "View only. To touch the phone: \(OptionalTool.baguette.installCommand)"
+            missingTool = .baguette
+            startIOSDeviceCapture(device)
+            return
+        }
+        startSimulatorInput(device)
+        startSimulatorStream(device, executable: executable, fallback: { [weak self] in self?.startIOSDeviceCapture($0) })
+        // the first read of a phone's screen is the slowest (its size, its accessibility service waking up): done now, behind the
+        // picture, so that the first key typed does not wait for it
+        let screen = phoneScreen(runner: ProcessShellRunner(), baguette: executable)
+        Task { _ = try? await screen.tree(device) }
+    }
+
+    private func startIOSDeviceCapture(_ device: Device) {
         // macOS exposes the screen of a USB-connected iOS device as a capture device once this is switched on
         var address = CMIOObjectPropertyAddress(
             mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyAllowScreenCaptureDevices),
@@ -568,13 +630,41 @@ final class MirrorController {
                 }
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            self?.state = .failed("Connect the device with a USB cable and unlock it to mirror its screen")
+            // no USB capture (a cable, an unlocked phone): a picture every moment instead, from the screenshot of devicectl
+            self?.startPhonePolling(device)
         }
     }
 
+    /// The screen of a phone macOS offers as a capture device. Its id is not the phone's UDID (it was, once), so the name tells which.
     private nonisolated static func captureDevice(for device: Device) -> AVCaptureDevice? {
         let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: .muxed, position: .unspecified)
-        return discovery.devices.first { $0.uniqueID == device.id }
+        let found = discovery.devices
+        return found.first { $0.uniqueID == device.id } ?? found.first { $0.localizedName == device.name }
+    }
+
+    private func startPhonePolling(_ device: Device) {
+        engine = "screenshots"
+        let tools = PhysicalIOSTools(runner: ProcessShellRunner())
+        pollTask = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    let data = try await tools.captureFrame(device)
+                    if let image = NSImage(data: data) {
+                        self?.show(image: image)
+                        failures = 0
+                    }
+                } catch {
+                    failures += 1
+                    if failures >= 3 {
+                        self?.state = .failed("The screen of this phone cannot be read: " + ErrorMessage.friendly(error)
+                                              + ". A USB cable gives a live picture; the phone has to be unlocked.")
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
     }
 
     private func attach(_ capture: AVCaptureDevice) {
@@ -604,6 +694,7 @@ final class MirrorController {
     /// Handles a key typed while the mirror has focus. Returns false when the key is not for the device.
     func handleKey(_ event: NSEvent) -> Bool {
         guard supportsInput else { return false }
+        if let device, device.platform == .ios, device.isPhysical, let simInput { return handlePhoneKey(event, simInput, device) }
         if let simInput { return handleSimulatorKey(event, simInput) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) {
@@ -625,6 +716,78 @@ final class MirrorController {
         else { return false }
         type(characters)
         return true
+    }
+
+    /// A phone takes touches only, so a key cannot reach it: what is typed on the Mac is typed on the phone's keyboard on its screen,
+    /// key by key (the keyboard is read once, a few seconds, when the typing starts), and ⌘V pastes the Mac's text into the field.
+    private func handlePhoneKey(_ event: NSEvent, _ session: SimulatorInputSession, _ device: Device) -> Bool {
+        guard let baguette = SimulatorInputSession.locate() else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let text: String
+        var isPaste = false
+        if flags.contains(.command) {
+            guard event.charactersIgnoringModifiers?.lowercased() == "v",
+                  let pasted = NSPasteboard.general.string(forType: .string), !pasted.isEmpty else { return false }
+            text = pasted
+            isPaste = true
+        } else if flags.contains(.control) {
+            return false
+        } else if event.keyCode == 36 || event.keyCode == 76 {
+            text = "\n"
+        } else if event.keyCode == 51 {
+            text = "\u{8}"
+        } else if let characters = event.characters, !characters.isEmpty,
+                  characters.unicodeScalars.allSatisfy({ $0.value >= 32 && !(0xF700...0xF8FF).contains($0.value) && $0.value != 127 }) {
+            text = characters
+        } else {
+            return false
+        }
+        // one after the other, in the order they were typed
+        let token = generation
+        let previous = phoneTyping
+        phoneTyping = Task { [weak self] in
+            await previous?.value
+            guard let self, self.generation == token else { return }
+            let runner = ProcessShellRunner()
+            let screen = self.phoneScreen(runner: runner, baguette: baguette)
+            let paste: @Sendable (String) async throws -> Void = { piece in
+                try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
+            }
+            self.inputNotice = isPaste ? "Pasting into the phone…" : "Typing on the phone's keyboard…"
+            self.phoneTypingUsed = true
+            do {
+                if isPaste {
+                    try await paste(text)
+                } else {
+                    try await self.phoneTyper.type(text, on: device, session: session, screen: screen, paste: paste)
+                }
+                if self.generation == token { self.inputNotice = nil }
+            } catch {
+                if self.generation == token { self.inputNotice = ErrorMessage.friendly(error) }
+            }
+        }
+        return true
+    }
+
+    private func scheduleKeyboardRead(_ device: Device) {
+        keyboardRead?.cancel()
+        guard let baguette = SimulatorInputSession.locate(), let session = simInput else { return }
+        let token = generation
+        let screen = phoneScreen(runner: ProcessShellRunner(), baguette: baguette)
+        keyboardRead = Task { [weak self] in
+            // the keyboard takes a moment to come up after the touch that raised it
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled, let self, self.generation == token else { return }
+            try? await self.phoneTyper.preload(device, session: session, screen: screen)
+        }
+    }
+
+    private func phoneScreen(runner: any ShellRunner, baguette: String) -> DeviceScreen {
+        if let phoneScreenReader { return phoneScreenReader }
+        let screen = DeviceScreen(runner: runner, streamer: ProcessByteStreamer(), locateBaguette: { baguette },
+                                  reader: nil, locateSDK: { Preferences.locateSDK() })
+        phoneScreenReader = screen
+        return screen
     }
 
     private func handleSimulatorKey(_ event: NSEvent, _ input: SimulatorInputSession) -> Bool {
@@ -708,6 +871,9 @@ final class MirrorController {
     /// Points are normalised to the picture: (0, 0) top left, (1, 1) bottom right.
     func pointer(_ phase: PointerPhase, at point: CGPoint) {
         onInput?(.pointer(phase, point))
+        // a touch of the person's may take the keyboard away: it is read again before it is typed on
+        if phase == .down, let device, device.isPhysical, device.platform == .ios { Task { await phoneTyper.forget(device) } }
+        if phase == .up, phoneTypingUsed, let device, device.isPhysical, device.platform == .ios { scheduleKeyboardRead(device) }
         if let simInput, let size = frameSize {
             let mapped: SimulatorInputSession.Phase = switch phase {
             case .down: .down

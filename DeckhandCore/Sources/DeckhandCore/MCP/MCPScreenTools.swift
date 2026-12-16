@@ -18,7 +18,8 @@ extension DeckhandMCP {
                     description: "Lists what is on the screen as elements: role, label, identifier and where it is, in the pixel space of "
                         + "the screenshot. It reads the app in front (accessibility tree on iOS, uiautomator on Android), so it is "
                         + "faster and exact where a picture is a guess; use it to find what to tap. An iOS simulator needs "
-                        + "Baguette (brew install baguette); a real iPhone cannot be read.",
+                        + "Baguette (brew install baguette), which reads an iPhone on a cable too (unlocked, developer disk image mounted: it takes a "
+                        + "couple of seconds).",
                     properties: ["device": Schema.device,
                                  "query": Schema.string("Only elements whose label, value or identifier contains this (case does not matter)."),
                                  "interactive_only": Schema.boolean("Only buttons, fields, switches and the like."),
@@ -83,7 +84,9 @@ extension DeckhandMCP {
                 return .text("Swiped (\(from.x), \(from.y)) to (\(to.x), \(to.y)) on \(device.name).")
             },
             MCPTool(name: "type_text",
-                    description: "Types text into the field that has the focus: tap the field first. Android takes ASCII only.",
+                    description: "Types text into the field that has the focus: tap the field first. Android takes ASCII only. On a real iPhone the text "
+                        + "is pasted (it is put on the phone's pasteboard and Paste is tapped in the field's menu): it takes several seconds, "
+                        + "the field has to have the focus, and the phone may ask to allow the paste.",
                     properties: ["device": Schema.device, "text": Schema.string("What to type.")],
                     required: ["text"]) { arguments in
                 let device = try await device(arguments)
@@ -106,7 +109,8 @@ extension DeckhandMCP {
                 return .text("Pressed \(name) on \(device.name).")
             },
             MCPTool(name: "rotate",
-                    description: "Turns the device's screen a quarter turn. A simulator needs Baguette for this.",
+                    description: "Turns the device's screen a quarter turn. A simulator needs Baguette for this. Not for a real iPhone: it stays as its "
+                        + "sensors hold it, so it is turned by hand.",
                     properties: ["device": Schema.device,
                                  "direction": Schema.string("Default clockwise.", options: ["clockwise", "counterclockwise"])]) { arguments in
                 let device = try await device(arguments)

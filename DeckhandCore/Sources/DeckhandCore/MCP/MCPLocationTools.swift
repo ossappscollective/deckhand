@@ -12,7 +12,7 @@ extension DeckhandMCP {
                     description: "Moves a simulator or emulator along a route, as a car or a person on a trip would, for testing a navigation or "
                         + "tracking app. Give the places to go through (a router finds the roads between them) or a GPX file. The position "
                         + "is sent every second or so with the speed and, on Android, the height. Control it with route_playback. "
-                        + "Not for a real iPhone or Android phone.",
+                        + "Not for a real iPhone or Android phone (set_location puts an iPhone at one point).",
                     properties: [
                         "device": Schema.device,
                         "waypoints": ["type": "array", "items": place, "minItems": 2,
