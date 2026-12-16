@@ -418,9 +418,11 @@ The icon shows when something is running: the phone gets radio waves, and the nu
 
 It follows the system's own menus: a round badge per device, filled green while it is running, controls under the pointer, and Settings and Quit as menu rows. **Click** a device to open it, **double-click** to open it the other way. By default a click opens it in the Deckhand window (a stopped device is started headless first) and a double-click in the Simulator app or the emulator's own window (a stopped device is started with it). **Settings → General → Menu bar → Clicking a device in the popover opens** swaps the two. Everything else a device can do is in its **…** menu, including **Manage…**.
 
-## Missing optional tools
+## Optional tools
 
-scrcpy, Baguette, bundletool and ffmpeg are open source programs that Deckhand uses when they are installed. When you ask for something that needs one that is missing, a **How to install** (or **Install …**) button opens a popover with what the tool gives you, a link to its project and the `brew install` command to copy. Android still mirrors without scrcpy, through adb, and a simulator is view-only without Baguette.
+scrcpy, Baguette, bundletool and ffmpeg are open source programs that Deckhand uses when they are installed. **Settings › Tools** lists them: whether each is on this Mac, its version, where it is and what it gives you. A tool that is missing has **Install in Terminal**, which runs `brew install` in the terminal chosen in Settings › General (Homebrew's own output is what you read, and Deckhand reads the list again when you come back); **Copy** gives the command to run yourself. A tool older than Deckhand needs (Baguette before 0.6) says so and has **Update in Terminal** (`brew upgrade`). Deckhand does not check for newer releases and makes no network call for this: it only looks at the programs on the Mac. **Locate…** points Deckhand at a copy that is not in `/opt/homebrew/bin` or `/usr/local/bin` (**Use the Default** forgets it); `DECKHAND_BAGUETTE` still names a Baguette of your own build and wins over Homebrew's.
+
+When you ask for something that needs a tool that is missing, a **How to install** (or **Install …**) button opens a popover with what the tool gives you, a link to its project and the `brew install` command to copy. A real iPhone mirrored with a Baguette that has no keys for phones touches the on-screen keyboard to type, and its **More** menu offers **Type instantly: update Baguette…**. Android still mirrors without scrcpy, through adb, and a simulator is view-only without Baguette.
 
 ## FAQ
 

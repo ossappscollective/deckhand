@@ -218,7 +218,7 @@ struct MirrorPane: View {
     @Environment(DeviceListViewModel.self) private var list
     @Environment(VirtualCameraViewModel.self) private var camera
     @Environment(NetworkViewModel.self) private var network
-    @State private var toolHelp: OptionalTool?
+    @State private var toolHelp: ToolHelp?
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
 
     private var key: String { "\(device.id)|\(device.state)" }
@@ -446,7 +446,7 @@ struct MirrorPane: View {
             }
             if device.platform == .android {
                 if let tool = controller.missingTool {
-                    Button("Faster mirror: install \(tool.displayName)…") { toolHelp = tool }
+                    Button("Faster mirror: install \(tool.displayName)…") { toolHelp = ToolHelp(tool: tool) }
                 }
                 if DeviceTool.scrcpy.isSupported(for: device) {
                     Button("Open scrcpy Window") { Task { await tools.perform(.scrcpy, on: device) } }
@@ -461,6 +461,11 @@ struct MirrorPane: View {
                     .pickerStyle(.inline)
                 }
             } else if device.isPhysical {
+                if controller.phoneNeedsNewerBaguette {
+                    Button("Type instantly: update Baguette…") {
+                        toolHelp = ToolHelp(tool: .baguette, update: "This Baguette types on the phone by touching the keys of its on-screen keyboard, one at a time. A newer one sends the keys as a hardware keyboard does: at once, with the arrows, Tab and Escape, and no keyboard to bring up.")
+                    }
+                }
                 if let notice = controller.inputNotice { Text(notice) }
             } else {
                 Button("Open Simulator") { openSimulatorApp() }
@@ -483,7 +488,7 @@ struct MirrorPane: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("More")
-        .popover(item: $toolHelp, arrowEdge: .top) { MissingToolPopover(tool: $0) }
+        .popover(item: $toolHelp, arrowEdge: .top) { MissingToolPopover(tool: $0.tool, update: $0.update) }
     }
 
     private func simulatorKey(_ button: SimulatorInputSession.Button, _ symbol: String, _ help: String) -> some View {

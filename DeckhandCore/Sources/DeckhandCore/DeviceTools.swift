@@ -513,8 +513,7 @@ public struct EmulatorTools: Sendable {
     }
 
     static let defaultBundletool: @Sendable () -> String? = {
-        (["/opt/homebrew/bin/bundletool", "/usr/local/bin/bundletool"] + [ProcessInfo.processInfo.environment["BUNDLETOOL_PATH"]].compactMap { $0 })
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        OptionalTool.bundletool.locate()
     }
 
     private static let remoteScreenshot = "/sdcard/deckhand-screenshot.png"
@@ -903,10 +902,8 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["reboot"])
     }
 
-    static let scrcpyCandidates = ["/opt/homebrew/bin/scrcpy", "/usr/local/bin/scrcpy"]
-
     public func openScrcpy(_ device: Device, exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) async throws {
-        guard let scrcpy = Self.scrcpyCandidates.first(where: exists) else {
+        guard let scrcpy = OptionalTool.scrcpy.locate(exists: exists) else {
             throw MissingToolError(.scrcpy, for: "Opening a scrcpy window")
         }
         try await runner.launchDetached(scrcpy, ["-s", try serial(of: device), "--window-title", device.name],
