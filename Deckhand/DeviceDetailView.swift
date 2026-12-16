@@ -83,7 +83,7 @@ struct DeviceManageContent: View {
         result.append(.network)
         if targets.devices.contains(where: { !$0.isPhysical || $0.platform == .android }) { result.append(.notifications) }
         if !targets.isGroup, !device.isPhysical || device.platform == .android { result.append(.permissions) }
-        if !targets.isGroup, device.platform == .ios && !device.isPhysical { result.append(.camera) }
+        if !targets.isGroup, !device.isPhysical { result.append(.camera) }
         if !targets.isGroup, !device.isPhysical { result.append(.hardware) }
         if targets.offers(.screenshot) { result.append(.capture) }
         if !targets.isGroup, targets.offers(.screenshot) { result.append(.design) }
@@ -201,7 +201,7 @@ struct DeviceManageContent: View {
         case .network: NetworkToolsView(targets: targets)
         case .notifications: if targets.isGroup { GroupNotificationsView(targets: targets) } else { NotificationsView(device: device) }
         case .permissions: PermissionsView(device: device)
-        case .camera: CameraToolsView(device: device)
+        case .camera: if device.platform == .android { AndroidCameraView(device: device) } else { CameraToolsView(device: device) }
         case .hardware: HardwareView(device: device)
         case .capture: CaptureToolsView(targets: targets)
         case .design: DesignToolsView(device: device)

@@ -32,8 +32,81 @@ extension DeckhandMCP {
                 await camera.stop()
                 if let error = await camera.error { throw MCPToolError(error) }
                 return .text("Camera stopped.")
+            },
+            MCPTool(name: "set_emulator_camera",
+                    description: "Android emulator: chooses what its front or back camera shows: its software camera, a camera of this Mac, "
+                        + "the virtual scene (a room with posters, see set_virtual_scene_image), a picture, a looping video or a panorama "
+                        + "from a file of this Mac. The emulator reads it when it starts, so the choice applies at its next start; with "
+                        + "restart the emulator starts again at once from scratch (a cold boot) and the call waits until it has booted. "
+                        + "Camera apps that are already running need to be started again.",
+                    properties: ["device": Schema.string("The emulator."),
+                                 "camera": Schema.string("Which camera. Default back.", options: ["back", "front", "both"]),
+                                 "source": Schema.string("What it shows. default leaves what the device is set up with.",
+                                                         options: ["default", "emulated", "webcam", "virtual_scene", "image", "video", "panorama"]),
+                                 "path": Schema.string("For image, video and panorama: an absolute path on this Mac."),
+                                 "webcam": Schema.string("For webcam: the camera's name or label (webcam0). Default: the first."),
+                                 "restart": Schema.boolean("Start the emulator again now. Default false.")],
+                    required: ["source"]) { arguments in
+                let device = try await device(arguments, running: false)
+                guard device.platform == .android, !device.isPhysical else { throw MCPToolError("This is for Android emulators.") }
+                let source = try await androidCameraSource(arguments)
+                var setup = cameraStore.setup(for: device.name)
+                switch try arguments.optionalString("camera") ?? "back" {
+                case "front": setup.front = source
+                case "both": setup.front = source; setup.back = source
+                default: setup.back = source
+                }
+                cameraStore.save(setup, for: device.name)
+                guard try arguments.bool("restart", default: false) else {
+                    return .text("Saved. \(device.name) shows it from its next start" + (device.state == .running ? " (restart: true starts it again now)." : "."))
+                }
+                if device.state == .running { try await run(.coldBoot, on: device) } else { try await run(.start, on: device) }
+                return try await waitUntilBooted(device, timeout: .seconds(180))
+            },
+            MCPTool(name: "set_virtual_scene_image",
+                    description: "Android emulator whose camera is the virtual scene: hangs a picture on the wall or the table of the room the "
+                        + "camera looks at, at once. Without a path the default picture comes back.",
+                    properties: ["device": Schema.device,
+                                 "surface": Schema.string("Where the picture goes.", options: ["wall", "table"]),
+                                 "path": Schema.string("An absolute path of an image on this Mac.")],
+                    required: ["surface"]) { arguments in
+                let device = try await device(arguments)
+                guard device.platform == .android, !device.isPhysical, let sdk = locateSDK() else { throw MCPToolError("This is for Android emulators.") }
+                guard let surface = VirtualSceneSurface(rawValue: try arguments.string("surface")) else { throw MCPToolError("surface is wall or table.") }
+                let path = try arguments.optionalString("path")
+                if let path, !FileManager.default.fileExists(atPath: path) { throw MCPToolError("There is no file at \(path).") }
+                do {
+                    try await EmulatorTools(runner: runner, sdk: sdk).setVirtualSceneImage(device, surface: surface, path: path)
+                } catch {
+                    throw MCPToolError(ErrorMessage.friendly(error) + " The camera has to be the virtual scene (set_emulator_camera).")
+                }
+                return .text(path.map { "Hung \(($0 as NSString).lastPathComponent) on the \(surface.rawValue)." } ?? "The \(surface.rawValue) has its own picture again.")
             }
         ]
+    }
+
+    @MainActor
+    private func androidCameraSource(_ arguments: MCPArguments) async throws -> AndroidCameraSource {
+        let name = try arguments.string("source")
+        switch name {
+        case "default": return .asConfigured
+        case "emulated": return AndroidCameraSource(.emulated)
+        case "virtual_scene": return AndroidCameraSource(.virtualScene)
+        case "webcam":
+            guard let sdk = locateSDK() else { throw MCPToolError("Android SDK not found — set path in Settings") }
+            let webcams = await EmulatorService(runner: runner, sdk: sdk).webcams()
+            guard !webcams.isEmpty else { throw MCPToolError("This Mac has no camera the emulator can use.") }
+            guard let wanted = try arguments.optionalString("webcam") else { return AndroidCameraSource(.webcam, value: webcams[0].name) }
+            guard let found = AndroidWebcam.resolve(wanted, in: webcams) else {
+                throw MCPToolError("No camera is called “\(wanted)”. There are: " + webcams.map { "\($0.name) (\($0.label))" }.joined(separator: ", "))
+            }
+            return AndroidCameraSource(.webcam, value: found.name)
+        case "image", "video", "panorama":
+            let path = try arguments.string("path")
+            guard FileManager.default.fileExists(atPath: path) else { throw MCPToolError("There is no file at \(path).") }
+            return AndroidCameraSource(name == "image" ? .image : name == "video" ? .video : .panorama, value: path)
+        default: throw MCPToolError("Unknown source “\(name)”.")
+        }
     }
 
     @MainActor

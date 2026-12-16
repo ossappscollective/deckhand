@@ -4,6 +4,7 @@ public struct EmulatorService: Sendable {
     private let runner: any ShellRunner
     private let sdk: AndroidSDK
     private let launchOptions: AndroidLaunchOptions
+    private let cameraSetup: @Sendable (String) -> AndroidCameraSetup
     private let avdHome: String
     private let consoleTimeout: Duration
     private let shutdownTimeout: Duration
@@ -18,10 +19,12 @@ public struct EmulatorService: Sendable {
                 shutdownTimeout: Duration = .seconds(30),
                 shutdownPollInterval: Duration = .milliseconds(500),
                 launchFailureWindow: Duration = .seconds(2),
-                readFile: @escaping @Sendable (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }) {
+                readFile: @escaping @Sendable (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) },
+                cameraSetup: @escaping @Sendable (String) -> AndroidCameraSetup = { _ in AndroidCameraSetup() }) {
         self.runner = runner
         self.sdk = sdk
         self.launchOptions = launchOptions
+        self.cameraSetup = cameraSetup
         self.avdHome = avdHome
         self.consoleTimeout = consoleTimeout
         self.shutdownTimeout = shutdownTimeout
@@ -42,18 +45,40 @@ public struct EmulatorService: Sendable {
 
     /// `muteAudio` overrides the global launch option for this start only.
     public func start(_ name: String, muteAudio: Bool? = nil, extraArguments: [String] = []) async throws {
-        try await runner.launchDetached(sdk.emulatorPath,
-                                        ["-avd", name] + launchOptions.arguments(muted: muteAudio) + extraArguments,
-                                        failureWindow: launchFailureWindow)
+        let typed = launchOptions.arguments(muted: muteAudio) + extraArguments
+        // what the person chose for the cameras of this device, unless the launch options say otherwise
+        let setup = cameraSetup(name)
+        // a webcam is named by the label the emulator gives it today
+        let cameraArguments = setup.arguments(typed: typed, webcams: setup.usesWebcam ? await webcams() : [])
+        try await runner.launchDetached(sdk.emulatorPath, ["-avd", name] + typed + cameraArguments, failureWindow: launchFailureWindow)
+    }
+
+    /// The cameras of this Mac that an emulator can use.
+    public func webcams() async -> [AndroidWebcam] {
+        AndroidWebcam.parse((try? await runner.run(sdk.emulatorPath, ["-webcam-list"])) ?? "")
     }
 
     public func stop(serial: String) async throws {
         try await runner.run(sdk.adbPath, ["-s", serial, "emu", "kill"])
     }
 
+    /// Starts the device again from nothing. One that ran without a window comes back without one: a restart does not open what the
+    /// person did not want to see.
     public func coldBoot(_ device: Device) async throws {
+        var headless = false
+        if device.serial != nil { headless = await runsWithoutWindow(device) }
         try await killIfRunning(device)
-        try await start(device.name, extraArguments: ["-no-snapshot-load"])
+        try await start(device.name, extraArguments: ["-no-snapshot-load"] + (headless ? ["-no-window"] : []))
+    }
+
+    /// Whether the emulator of this device was started with `-no-window`, as its command line says.
+    func runsWithoutWindow(_ device: Device) async -> Bool {
+        let processes = (try? await runner.run("/bin/ps", ["-axo", "args="])) ?? ""
+        return processes.split(whereSeparator: \.isNewline).contains { line in
+            let words = line.split(separator: " ").map(String.init)
+            guard let index = words.firstIndex(of: "-avd"), index + 1 < words.count, words[index + 1] == device.name else { return false }
+            return words.contains("-no-window")
+        }
     }
 
     public func wipe(_ device: Device) async throws {

@@ -41,6 +41,7 @@ struct DeckhandApp: App {
         NetworkViewModel.restoreSystemProxyForQuit()
         let list = DeviceListViewModel(
             launchOptions: { Preferences.androidLaunchOptions },
+            cameraSetup: { AndroidCameraStore().setup(for: $0) },
             showPhysicalDevices: { Preferences.showPhysicalDevices },
             locateSDK: { Preferences.locateSDK() })
         _viewModel = State(initialValue: list)

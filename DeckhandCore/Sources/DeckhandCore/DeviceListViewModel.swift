@@ -25,6 +25,7 @@ public final class DeviceListViewModel {
     private let runner: any ShellRunner
     private let locateSDK: @Sendable () -> AndroidSDK?
     private let launchOptions: @Sendable () -> AndroidLaunchOptions
+    private let cameraSetup: @Sendable (String) -> AndroidCameraSetup
     private let showPhysicalDevices: @Sendable () -> Bool
     private let physicalIOSInterval: Duration
     private var physicalIOSCache: (at: ContinuousClock.Instant, devices: [Device])?
@@ -42,6 +43,7 @@ public final class DeviceListViewModel {
                 bootTimeout: Duration = .seconds(60),
                 now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                 launchOptions: @escaping @Sendable () -> AndroidLaunchOptions = { AndroidLaunchOptions() },
+                cameraSetup: @escaping @Sendable (String) -> AndroidCameraSetup = { _ in AndroidCameraSetup() },
                 showPhysicalDevices: @escaping @Sendable () -> Bool = { false },
                 physicalIOSInterval: Duration = .seconds(15),
                 listDeadline: Duration = .seconds(20),
@@ -52,6 +54,7 @@ public final class DeviceListViewModel {
         self.bootTimeout = bootTimeout
         self.now = now
         self.launchOptions = launchOptions
+        self.cameraSetup = cameraSetup
         self.showPhysicalDevices = showPhysicalDevices
         self.physicalIOSInterval = physicalIOSInterval
         self.listDeadline = listDeadline
@@ -238,7 +241,7 @@ public final class DeviceListViewModel {
     }
 
     private func emulatorService() -> EmulatorService? {
-        locateSDK().map { EmulatorService(runner: runner, sdk: $0, launchOptions: launchOptions()) }
+        locateSDK().map { EmulatorService(runner: runner, sdk: $0, launchOptions: launchOptions(), cameraSetup: cameraSetup) }
     }
 
     private func friendlyMessage(_ error: Error) -> String {
