@@ -29,8 +29,6 @@ public final class SimulatorInputSession: @unchecked Sendable {
     private var nextAckID = 0
     private var keysAccepted: Bool?
 
-    private static let executablePaths = ["/opt/homebrew/bin/baguette", "/usr/local/bin/baguette"]
-
     public init(executable: String, udid: String, runner: any ShellRunner = ProcessShellRunner(),
                 settleAfterHeal: Duration = .seconds(4)) {
         self.executable = executable
@@ -42,8 +40,7 @@ public final class SimulatorInputSession: @unchecked Sendable {
     /// Where Baguette is: `DECKHAND_BAGUETTE` (a build of it that is not installed) first, then Homebrew's.
     public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
                               exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
-        if let path = environment["DECKHAND_BAGUETTE"], exists(path) { return path }
-        return executablePaths.first(where: exists)
+        OptionalTool.baguette.locate(environment: environment, exists: exists)
     }
 
     /// True when Xcode 27's Device Hub has attached to the simulator: input then reports success and lands nowhere.

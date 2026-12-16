@@ -161,6 +161,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            ToolsSettingsView().tabItem { Label("Tools", systemImage: "shippingbox") }
             tab("Sharing", "square.and.arrow.down.on.square") { sharingSections }
             tab("MCP", "sparkles") { mcpSections }
             tab("Mirror", "rectangle.on.rectangle") {
@@ -194,7 +195,10 @@ struct SettingsView: View {
 
             }
         }
-        .frame(width: 500, height: 430)
+        // wide enough for every tab, and the window can be resized (narrower, the tabs that do not fit go behind a chevron)
+        .frame(minWidth: 500, idealWidth: 720, maxWidth: .infinity, minHeight: 430, idealHeight: 520, maxHeight: .infinity)
+        // a Settings window has no resize handles unless it is told it may have them
+        .background(WindowAccessor { $0?.styleMask.insert(.resizable) })
         .onAppear {
             launchModel.refresh()
             linkHandler.refresh()

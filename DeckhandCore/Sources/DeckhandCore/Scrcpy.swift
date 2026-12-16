@@ -12,13 +12,16 @@ public struct ScrcpyInstall: Sendable, Equatable {
         self.version = version
     }
 
-    private static let prefixes = ["/opt/homebrew", "/usr/local"]
+    /// The folders scrcpy and its server are installed under: where it was pointed at, and Homebrew's.
+    private static func prefixes() -> [String] {
+        OptionalTool.scrcpy.candidates().compactMap { $0.hasSuffix("/bin/scrcpy") ? String($0.dropLast("/bin/scrcpy".count)) : nil }
+    }
 
     /// Looks for scrcpy and its server next to each other, as Homebrew lays them out.
     public static func locate(runner: any ShellRunner,
                               exists: @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                               environment: [String: String] = ProcessInfo.processInfo.environment) async -> ScrcpyInstall? {
-        for prefix in prefixes where exists("\(prefix)/bin/scrcpy") {
+        for prefix in prefixes() where exists("\(prefix)/bin/scrcpy") {
             let server = environment["SCRCPY_SERVER_PATH"] ?? "\(prefix)/share/scrcpy/scrcpy-server"
             guard exists(server),
                   let output = try? await runner.run("\(prefix)/bin/scrcpy", ["--version"]),
@@ -29,9 +32,7 @@ public struct ScrcpyInstall: Sendable, Equatable {
     }
 
     static func parseVersion(_ output: String) -> String? {
-        guard let line = output.split(whereSeparator: \.isNewline).first,
-              let range = line.range(of: #"\d+(\.\d+)+"#, options: .regularExpression) else { return nil }
-        return String(line[range])
+        ToolVersion.parse(output)
     }
 }
 

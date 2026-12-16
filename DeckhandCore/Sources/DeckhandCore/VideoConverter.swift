@@ -36,15 +36,13 @@ public struct VideoConverter: Sendable {
     private let runner: any ShellRunner
     private let locate: @Sendable () -> String?
 
-    private static let executablePaths = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-
     public init(runner: any ShellRunner = ProcessShellRunner(), locate: @escaping @Sendable () -> String? = { VideoConverter.locate() }) {
         self.runner = runner
         self.locate = locate
     }
 
     public static func locate(exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
-        executablePaths.first(where: exists)
+        OptionalTool.ffmpeg.locate(exists: exists)
     }
 
     public var isAvailable: Bool { locate() != nil }
