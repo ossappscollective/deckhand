@@ -16,17 +16,18 @@ extension DeckhandMCP {
                 return .json(.object(result))
             },
             MCPTool(name: "device_start",
-                    description: "Boots a simulator or emulator and, by default, waits until it is ready to use. Mode “window” opens the "
-                        + "Simulator app or the emulator's own window so a person can watch; “headless” opens none (Deckhand's "
-                        + "window can still show it); “cold_boot” starts the device from nothing, without a saved snapshot.",
+                    description: "Boots a simulator or emulator and, by default, waits until it is ready to use. Mode “headless” (the "
+                        + "default: use it) opens no window, and Deckhand's own window can still show the device; “window” opens the "
+                        + "Simulator app or the emulator's own window, only for when a person asks to watch there; “cold_boot” starts "
+                        + "the device from nothing, without a saved snapshot.",
                     properties: ["device": Schema.device,
-                                 "mode": Schema.string("Default window.", options: ["window", "headless", "cold_boot"]),
+                                 "mode": Schema.string("Default headless.", options: ["headless", "window", "cold_boot"]),
                                  "wait": Schema.boolean("Wait until the device has booted. Default true."),
                                  "timeout_seconds": Schema.integer("How long to wait. Default 180.")]) { arguments in
                 let device = try await device(arguments, running: false)
                 if device.state == .running { return .text("\(device.name) is already running.") }
                 let action: DeviceAction
-                switch try arguments.optionalString("mode") ?? "window" {
+                switch try arguments.optionalString("mode") ?? "headless" {
                 case "window": action = .start
                 case "headless": action = .startHeadless
                 case "cold_boot": action = .coldBoot
@@ -58,7 +59,7 @@ extension DeckhandMCP {
     }
 
     @MainActor
-    private func run(_ action: DeviceAction, on device: Device) async throws {
+    func run(_ action: DeviceAction, on device: Device) async throws {
         await devices.perform(action, on: device)
         if let failure = devices.rowErrors[device.id] { throw MCPToolError(failure) }
     }
@@ -66,7 +67,7 @@ extension DeckhandMCP {
     /// Polls until the device is up. An emulator is listed as running a while before Android has finished starting, so
     /// it is asked too.
     @MainActor
-    private func waitUntilBooted(_ started: Device, timeout: Duration) async throws -> MCPToolResult {
+    func waitUntilBooted(_ started: Device, timeout: Duration) async throws -> MCPToolResult {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             await devices.refresh()

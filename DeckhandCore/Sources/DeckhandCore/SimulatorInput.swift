@@ -23,8 +23,11 @@ public final class SimulatorInputSession: @unchecked Sendable {
     private var input: FileHandle?
     private var lastError: String?
     private var touchEdge: String?
-
-    private static let executablePaths = ["/opt/homebrew/bin/baguette", "/usr/local/bin/baguette"]
+    /// One entry for every gesture sent and not yet acknowledged, in order: Baguette answers each with one line. A gesture that
+    /// is waited for has the continuation that gets its answer.
+    private var unacknowledged: [(id: Int, waiter: CheckedContinuation<Bool, Never>?)] = []
+    private var nextAckID = 0
+    private var keysAccepted: Bool?
 
     public init(executable: String, udid: String, runner: any ShellRunner = ProcessShellRunner(),
                 settleAfterHeal: Duration = .seconds(4)) {
@@ -34,8 +37,10 @@ public final class SimulatorInputSession: @unchecked Sendable {
         self.settleAfterHeal = settleAfterHeal
     }
 
-    public static func locate(exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
-        executablePaths.first(where: exists)
+    /// Where Baguette is: `DECKHAND_BAGUETTE` (a build of it that is not installed) first, then Homebrew's.
+    public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
+                              exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
+        OptionalTool.baguette.locate(environment: environment, exists: exists)
     }
 
     /// True when Xcode 27's Device Hub has attached to the simulator: input then reports success and lands nowhere.
@@ -56,6 +61,10 @@ public final class SimulatorInputSession: @unchecked Sendable {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["input", "--udid", udid]
+        // How an iPhone reads the keys Baguette sends it (`PhoneKeyboardLayout`)
+        var environment = ProcessInfo.processInfo.environment
+        environment["BAGUETTE_PHONE_KEYBOARD"] = PhoneKeyboardSetting.current.baguetteName
+        process.environment = environment
         let stdin = Pipe()
         let stdout = Pipe()
         let stderr = Pipe()
@@ -139,6 +148,65 @@ public final class SimulatorInputSession: @unchecked Sendable {
         send(["type": "type", "text": text])
     }
 
+    /// Whether this Baguette has keys for the phone: nil until one was tried.
+    public var phoneKeysAccepted: Bool? { lock.withLock { keysAccepted } }
+
+    /// Types on a real iPhone's keyboard through Baguette (`text` is printable US-ASCII, or one Return `"\n"` or Backspace
+    /// `"\u{8}"`), and says whether the phone took it: an older Baguette gives a phone touches only and answers that it can't
+    /// do keys, and the caller touches the on-screen keyboard instead. Only the first answer is waited for.
+    public func phoneKeys(_ text: String) async -> Bool {
+        switch text {
+        case "\n": return await phoneKey(code: "Enter")
+        case "\u{8}": return await phoneKey(code: "Backspace")
+        default:
+            guard SimulatorKeyMap.isTypable(text) else { return false }
+            return await sendToPhone(["type": "type", "text": text])
+        }
+    }
+
+    /// One key of a real iPhone's keyboard by its W3C `KeyboardEvent.code` (`Enter`, `Tab`, `ArrowUp`…), under the same terms as `phoneKeys`.
+    /// `modifiers` (`shift`, `option`, `command`) are held around it: Shift with an arrow selects, Option moves by a word, Command to
+    /// the start or end of the line.
+    public func phoneKey(code: String, modifiers: [String] = []) async -> Bool {
+        var message: [String: Any] = ["type": "key", "code": code]
+        if !modifiers.isEmpty { message["modifiers"] = modifiers }
+        return await sendToPhone(message)
+    }
+
+    private func sendToPhone(_ message: [String: Any]) async -> Bool {
+        if lock.withLock({ keysAccepted }) == false { return false }
+        if lock.withLock({ keysAccepted }) == true {
+            send(message)
+            return true
+        }
+        let accepted = await sendAwaitingAnswer(message, upTo: .seconds(5))
+        lock.withLock { keysAccepted = accepted }
+        return accepted
+    }
+
+    /// Sends a gesture and waits for the answer to it, false when Baguette refuses it or does not answer in time.
+    func sendAwaitingAnswer(_ message: [String: Any], upTo limit: Duration) async -> Bool {
+        guard let data = encode(message), let input = lock.withLock({ input }) else { return false }
+        let id = lock.withLock { () -> Int in nextAckID += 1; return nextAckID }
+        return await withCheckedContinuation { continuation in
+            lock.withLock { unacknowledged.append((id, continuation)) }
+            Task { [weak self] in
+                try? await Task.sleep(for: limit)
+                self?.giveUpWaiting(for: id)
+            }
+            try? input.write(contentsOf: data)
+        }
+    }
+
+    private func giveUpWaiting(for id: Int) {
+        let waiter = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+            guard let index = unacknowledged.firstIndex(where: { $0.id == id }), let waiter = unacknowledged[index].waiter else { return nil }
+            unacknowledged[index].waiter = nil
+            return waiter
+        }
+        waiter?.resume(returning: false)
+    }
+
     /// Puts any unicode on the simulator's pasteboard and presses Cmd+V.
     public func paste(_ text: String) {
         send(["type": "paste", "text": text])
@@ -157,12 +225,19 @@ public final class SimulatorInputSession: @unchecked Sendable {
 
     private func send(_ message: [String: Any]) {
         guard let data = encode(message), let input = lock.withLock({ input }) else { return }
+        let id = lock.withLock { () -> Int in nextAckID += 1; return nextAckID }
+        lock.withLock { unacknowledged.append((id, nil)) }
         try? input.write(contentsOf: data)
     }
 
     private func noteAcks(_ data: Data) {
-        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) where line.contains("\"ok\":false") {
-            lock.withLock { lastError = String(line) }
+        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            let ok = !line.contains("\"ok\":false")
+            if !ok { lock.withLock { lastError = String(line) } }
+            let answered = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+                unacknowledged.isEmpty ? nil : unacknowledged.removeFirst().waiter
+            }
+            answered?.resume(returning: ok)
         }
     }
 }

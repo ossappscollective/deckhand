@@ -129,6 +129,52 @@ struct NotificationsView: View {
     }
 }
 
+/// The same notification on several devices: Android shows it as one of the system; a simulator needs the app it is for, and
+/// is skipped without one.
+struct GroupNotificationsView: View {
+    let targets: ToolTargets
+    @State private var app = ""
+    @State private var title = "Deckhand"
+    @State private var message = "A test notification"
+    @State private var status = ServiceStatus()
+
+    private var recipients: [Device] {
+        targets.devices.filter { $0.state == .running && ($0.platform == .android || (!$0.isPhysical && !app.isEmpty)) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if targets.includes(.ios) {
+                TextField("App of the simulators (bundle id)", text: $app).textFieldStyle(.roundedBorder).controlSize(.small)
+            }
+            TextField("Title", text: $title).textFieldStyle(.roundedBorder).controlSize(.small)
+            TextField("Text", text: $message).textFieldStyle(.roundedBorder).controlSize(.small)
+            HStack {
+                ToolButton(title: "Send to \(recipients.count)", systemImage: "bell.badge") {
+                    let service = DeviceServicesReader.service
+                    let (devices, app, title, message) = (recipients, app, title, message)
+                    status.run("Sent to \(devices.count) \(devices.count == 1 ? "device" : "devices")") {
+                        var failures: [String] = []
+                        for device in devices {
+                            do {
+                                try await service.sendNotification(title: title, body: message, app: app, on: device)
+                            } catch {
+                                failures.append("\(device.name): \(ErrorMessage.friendly(error))")
+                            }
+                        }
+                        if let first = failures.first { throw DeviceServicesError.failed(failures.count > 1 ? first + " (+\(failures.count - 1) more)" : first) }
+                    }
+                }
+                .disabled(title.isEmpty || recipients.isEmpty)
+                StatusLine(status: status)
+            }
+            if targets.includes(.ios) {
+                Hint("A simulator is skipped until you name its app, which has to be allowed to show notifications.")
+            }
+        }
+    }
+}
+
 // MARK: Share
 
 /// Android: hands text or a file to an app the way another app's Share button does, to test how the app receives it.
@@ -162,7 +208,13 @@ struct ShareToAppView: View {
                 TextField("Text to share", text: $text, axis: .vertical)
                     .textFieldStyle(.roundedBorder).controlSize(.small).lineLimit(2...6)
             }
-            if !picks { AppChoice(device: targets.primary, app: $app) }
+            if !picks {
+                if targets.isGroup {
+                    TextField("Package of the app", text: $app).textFieldStyle(.roundedBorder).controlSize(.small)
+                } else {
+                    AppChoice(device: targets.primary, app: $app)
+                }
+            }
             HStack {
                 Toggle("Let the device ask which app", isOn: $picks).toggleStyle(.checkbox).controlSize(.small)
                 Spacer()

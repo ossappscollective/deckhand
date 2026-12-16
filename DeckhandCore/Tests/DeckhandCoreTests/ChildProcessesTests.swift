@@ -81,6 +81,11 @@ private func tempPath() -> String {
     try await Task.sleep(for: .milliseconds(300))
     #expect(ChildProcesses.shared.trackedCount() >= 1)
     task.cancel()
-    try await Task.sleep(for: .milliseconds(300))
+    // other tests start tracked processes of their own for a moment: wait for a moment with none
+    var remaining = 300
+    while ChildProcesses.shared.trackedCount() > 0, remaining > 0 {
+        try await Task.sleep(for: .milliseconds(10))
+        remaining -= 1
+    }
     #expect(ChildProcesses.shared.trackedCount() == 0)
 }

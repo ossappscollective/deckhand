@@ -72,21 +72,22 @@ struct DeviceManageContent: View {
     /// The tools this device (or this group of devices) has, in the order of the grid.
     private var available: [ToolSection] {
         var result: [ToolSection] = []
-        if !targets.isGroup, targets.offers(.launch(app: "")) { result.append(.apps) }
+        if targets.offers(.launch(app: "")) { result.append(.apps) }
         if targets.offers(.install("")) { result.append(.install) }
         if targets.offers(.openURL("")) { result.append(.url) }
-        if !targets.isGroup, targets.offers(.share(.text(""), app: nil)) { result.append(.share) }
+        if targets.offers(.share(.text(""), app: nil)) { result.append(.share) }
         if !targets.isGroup, device.platform == .android { result.append(.library) }
         if targets.offers(.location(latitude: 0, longitude: 0)) { result.append(.location) }
         if targets.offers(.appearance(dark: true)) { result.append(.display) }
         if AccessibilityOption.allCases.contains(where: { targets.offers(.accessibility($0, enabled: true)) }) { result.append(.accessibility) }
         result.append(.network)
-        if !targets.isGroup, !device.isPhysical || device.platform == .android { result += [.notifications, .permissions] }
-        if !targets.isGroup, device.platform == .ios && !device.isPhysical { result.append(.camera) }
+        if targets.devices.contains(where: { !$0.isPhysical || $0.platform == .android }) { result.append(.notifications) }
+        if !targets.isGroup, !device.isPhysical || device.platform == .android { result.append(.permissions) }
+        if !targets.isGroup, !device.isPhysical { result.append(.camera) }
         if !targets.isGroup, !device.isPhysical { result.append(.hardware) }
         if targets.offers(.screenshot) { result.append(.capture) }
         if !targets.isGroup, targets.offers(.screenshot) { result.append(.design) }
-        if !targets.isGroup, targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) { result.append(.tools) }
+        if targets.isGroup ? targets.offers(.reboot) : targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) { result.append(.tools) }
         if !targets.isGroup, !device.isPhysical { result.append(.device) }
         return result
     }
@@ -132,7 +133,7 @@ struct DeviceManageContent: View {
                     if let selected { panel(selected, closable: false) }
                     if let pinned, pinned != selected, available.contains(pinned) { panel(pinned, closable: true) }
                     if targets.isGroup {
-                        Hint("Apps, APK Library, Camera, Tools and the device's own settings are for one device: switch to Focused for those.")
+                        Hint("The app list, Permissions, APK Library, Camera, Face ID, Design and the device's own settings are for one device: switch to Focused for those.")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 6)
                     }
@@ -189,7 +190,7 @@ struct DeviceManageContent: View {
     @ViewBuilder
     private func content(_ section: ToolSection) -> some View {
         switch section {
-        case .apps: AppsListView(device: device)
+        case .apps: if targets.isGroup { GroupAppsView(targets: targets) } else { AppsListView(device: device) }
         case .install: InstallAppView(targets: targets)
         case .url: OpenURLView(targets: targets)
         case .share: ShareToAppView(targets: targets)
@@ -198,13 +199,13 @@ struct DeviceManageContent: View {
         case .display: DisplayToolsView(targets: targets)
         case .accessibility: AccessibilityToolsView(targets: targets)
         case .network: NetworkToolsView(targets: targets)
-        case .notifications: NotificationsView(device: device)
+        case .notifications: if targets.isGroup { GroupNotificationsView(targets: targets) } else { NotificationsView(device: device) }
         case .permissions: PermissionsView(device: device)
-        case .camera: CameraToolsView(device: device)
+        case .camera: if device.platform == .android { AndroidCameraView(device: device) } else { CameraToolsView(device: device) }
         case .hardware: HardwareView(device: device)
         case .capture: CaptureToolsView(targets: targets)
         case .design: DesignToolsView(device: device)
-        case .tools: SystemToolsView(device: device)
+        case .tools: if targets.isGroup { GroupSystemToolsView(targets: targets) } else { SystemToolsView(device: device) }
         case .device: ManageDeviceView(device: device, onGone: onGone)
         }
     }
@@ -282,6 +283,52 @@ private struct AppsListView: View {
     }
 }
 
+/// Starts, stops or empties an app on several devices at once, by the one id they are given: the apps that have the same id on
+/// both platforms work everywhere, and a device that does not know it says so.
+private struct GroupAppsView: View {
+    let targets: ToolTargets
+    @Environment(DeviceToolsViewModel.self) private var tools
+    @State private var app = ""
+
+    private var id: String { app.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Package or bundle id", text: $app).textFieldStyle(.roundedBorder).controlSize(.small).onSubmit { run(.launch(app: id)) }
+            HStack {
+                ToolButton(title: "Launch", systemImage: "play.fill") { run(.launch(app: id)) }
+                ToolButton(title: "Stop", systemImage: "stop.fill") { run(.stopApp(app: id)) }
+                ToolButton(title: "Relaunch", systemImage: "arrow.clockwise") { run(.relaunch(app: id)) }
+                    .help("Simulators only")
+                ToolButton(title: "Clear Data", systemImage: "trash") { run(.clearData(app: id)) }
+            }
+            .disabled(id.isEmpty)
+            Hint("The same id goes to every device. The list of installed apps is for one device: switch to Focused for it.")
+        }
+    }
+
+    private func run(_ tool: DeviceTool) {
+        Task { await tools.perform(tool, on: targets.devices) }
+    }
+}
+
+/// What the tools of one device do that several can do at once.
+private struct GroupSystemToolsView: View {
+    let targets: ToolTargets
+    @Environment(DeviceToolsViewModel.self) private var tools
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                ToolButton(title: "Reboot", systemImage: "arrow.triangle.2.circlepath") {
+                    Task { await tools.perform(.reboot, on: targets.devices) }
+                }
+            }
+            Hint("Logs, the shell, scrcpy and the storage folder are for one device: switch to Focused for those.")
+        }
+    }
+}
+
 private struct AppRow: View {
     let device: Device
     let app: InstalledApp
@@ -303,9 +350,10 @@ private struct AppRow: View {
                     Button("Relaunch") { run(.relaunch(app: app.id)) }
                 }
                 Button("Stop") { run(.stopApp(app: app.id)) }
-                if device.platform == .android {
+                if DeviceTool.clearData(app: app.id).isSupported(for: device) {
                     Button("Clear Data") { run(.clearData(app: app.id)) }
-                } else {
+                }
+                if device.platform == .ios, !device.isPhysical {
                     Button("Show Data Folder") { run(.revealAppData(app: app.id)) }
                 }
                 Divider()
@@ -431,32 +479,41 @@ private struct DisplayToolsView: View {
                 ToolButton(title: "Light", systemImage: "sun.max.fill") { run(.appearance(dark: false)) }
             }
             if targets.offers(.statusBar(clean: true)) {
-                row("Status bar") {
+                row("Status bar", only: .ios) {
                     ToolButton(title: "Clean 9:41") { run(.statusBar(clean: true)) }
                     ToolButton(title: "Reset") { run(.statusBar(clean: false)) }
                 }
             }
-            if targets.includes(.android) {
-                if targets.offers(.rotate) {
-                    row("Orientation") {
-                        ToolButton(title: "Rotate", systemImage: "rotate.right") { run(.rotate) }
-                    }
+            if targets.offers(.rotate) {
+                row("Orientation") {
+                    ToolButton(title: "Rotate", systemImage: "rotate.right") { run(.rotate) }
                 }
-                row("Animations") {
+            }
+            if targets.includes(.android) {
+                row("Animations", only: .android) {
                     ToolButton(title: "Off") { run(.animations(enabled: false)) }
                     ToolButton(title: "On") { run(.animations(enabled: true)) }
                 }
+            }
+            if targets.offers(.showTaps(enabled: true)) {
                 row("Show taps") {
                     ToolButton(title: "On") { run(.showTaps(enabled: true)) }
                     ToolButton(title: "Off") { run(.showTaps(enabled: false)) }
                 }
+                Text("A dot under the pointer in the mirror, for recordings of the screen. Android also shows the touches of a finger on the device itself.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func row(_ title: String, @ViewBuilder buttons: () -> some View) -> some View {
+    /// A row of buttons; `only` marks what just one of the platforms has.
+    private func row(_ title: String, only: Platform? = nil, @ViewBuilder buttons: () -> some View) -> some View {
         HStack {
-            Text(title).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 74, alignment: .leading)
+            HStack(spacing: 3) {
+                Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
+                if let only { PlatformMark(platform: only, size: 9) }
+            }
+            .frame(width: 74, alignment: .leading)
             buttons()
             Spacer(minLength: 0)
         }
@@ -628,7 +685,8 @@ private struct NetworkToolsView: View {
             return "The emulator slows down all of its traffic, with or without capturing. Offline turns airplane mode on."
         }
         let how = "It goes through Deckhand's proxy: choosing a speed starts capturing this device by itself, and No Limit stops it again "
-            + "(capturing you started yourself stays). Apps that ignore the system proxy are not slowed. Offline fails every connection."
+            + "(capturing you started yourself stays). Only what uses the system proxy is slowed: HTTP/3 (QUIC), the networking of a game or "
+            + "map engine, and raw sockets go round it. Offline fails every connection."
         return network.isCapturing(device) ? "Capturing is on for this device, which is what applies the slowdown. " + how : how
     }
 
@@ -701,9 +759,11 @@ private struct SystemToolsView: View {
                     ToolButton(title: "Show in Finder", systemImage: "folder") { run(.revealStorage) }
                 }
             }
-            if device.platform == .android {
-                HStack {
+            HStack {
+                if device.platform == .android {
                     ToolButton(title: "scrcpy", systemImage: "rectangle.on.rectangle") { run(.scrcpy) }
+                }
+                if DeviceTool.reboot.isSupported(for: device) {
                     ToolButton(title: "Reboot", systemImage: "arrow.triangle.2.circlepath") { run(.reboot) }
                 }
             }

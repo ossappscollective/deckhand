@@ -3,6 +3,7 @@ import DeckhandCore
 
 struct SettingsView: View {
     @AppStorage(Preferences.sdkPathKey) private var androidSdkPath = ""
+    @AppStorage("mcpClient") private var clientRaw = MCPClient.claudeCode.rawValue
     @AppStorage(Preferences.muteAudioKey) private var muteAudio = false
     @AppStorage(Preferences.hostGraphicsKey) private var hostGraphics = true
     @AppStorage(Preferences.extraArgumentsKey) private var extraArguments = ""
@@ -14,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.menuBarIndicatorKey) private var menuBarIndicator = MenuBarIndicator.iconAndCount
     @AppStorage(Preferences.deviceClickKey) private var deviceClick = DeviceOpenMode.deckhand
     @AppStorage(Preferences.showPhysicalDevicesKey) private var showPhysicalDevices = true
+    @AppStorage(PhoneKeyboardSetting.defaultsKey) private var phoneKeyboard = PhoneKeyboardSetting.automatic.rawValue
     @AppStorage(Preferences.syncClipboardKey) private var syncClipboard = true
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
@@ -57,6 +59,12 @@ struct SettingsView: View {
             Section("Physical devices") {
                 Toggle("Show connected iPhones, iPads and Android phones", isOn: $showPhysicalDevices)
                 Text("Uses adb and devicectl. Turn off to only list simulators and emulators.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Keyboard layout of iPhones", selection: $phoneKeyboard) {
+                    ForEach(PhoneKeyboardSetting.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                Text("An iPhone reads the keys Deckhand types with the layout of its hardware keyboard (Settings, General, Keyboard, Hardware Keyboard), which follows its region: a French phone reads w as z. Automatic follows this Mac's region. Takes effect the next time the phone's mirror or an assistant starts typing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -153,6 +161,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            ToolsSettingsView().tabItem { Label("Tools", systemImage: "shippingbox") }
             tab("Sharing", "square.and.arrow.down.on.square") { sharingSections }
             tab("MCP", "sparkles") { mcpSections }
             tab("Mirror", "rectangle.on.rectangle") {
@@ -186,7 +195,10 @@ struct SettingsView: View {
 
             }
         }
-        .frame(width: 500, height: 430)
+        // wide enough for every tab, and the window can be resized (narrower, the tabs that do not fit go behind a chevron)
+        .frame(minWidth: 500, idealWidth: 720, maxWidth: .infinity, minHeight: 430, idealHeight: 520, maxHeight: .infinity)
+        // a Settings window has no resize handles unless it is told it may have them
+        .background(WindowAccessor { $0?.styleMask.insert(.resizable) })
         .onAppear {
             launchModel.refresh()
             linkHandler.refresh()
@@ -275,7 +287,7 @@ struct SettingsView: View {
         @Bindable var mcp = mcp
         Section("AI assistants") {
             Toggle("Let AI assistants drive devices (MCP server)", isOn: $mcp.isEnabled)
-            Text("Claude Code, Cursor and other MCP clients can then list and boot devices, look at their screen, tap and type, install apps, read logs and record network traffic. Deckhand listens on this Mac only (127.0.0.1), and a client needs the token below.")
+            Text("Claude Code, Codex, opencode, Cursor and other MCP clients can then list and boot devices, look at their screen, tap and type, install apps, read logs and record network traffic. Deckhand listens on this Mac only (127.0.0.1), and a client needs the token below.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Read-only: the AI can look but not change anything", isOn: $mcp.isReadOnly)
@@ -302,11 +314,21 @@ struct SettingsView: View {
         }
 
         Section("Connect a client") {
+            let client = MCPClient(rawValue: clientRaw) ?? .claudeCode
             LabeledContent("Address") { Text(mcp.endpoint).textSelection(.enabled).font(.system(.caption, design: .monospaced)) }
-            HStack {
-                Button("Copy Claude Code Command") { mcp.copy(mcp.claudeCodeCommand) }
-                Button("Copy JSON Config") { mcp.copy(mcp.jsonConfig) }
+            Picker("Assistant", selection: $clientRaw) {
+                ForEach(MCPClient.allCases) { Text($0.title).tag($0.rawValue) }
             }
+            Text(client.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(mcp.preview(for: client))
+                .font(.system(size: 10.5, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            Button("Copy for \(client.title)") { mcp.copy(mcp.snippet(for: client)) }
             HStack {
                 Button("Copy Token") { mcp.copy(mcp.token) }
                 Button("New Token…") { mcp.regenerateToken() }

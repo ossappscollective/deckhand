@@ -4,7 +4,8 @@ extension DeckhandMCP {
     func environmentTools() -> [MCPTool] {
         [
             MCPTool(name: "set_location",
-                    description: "Sets the device's GPS position. Not for a real iPhone or Android phone.",
+                    description: "Sets the device's GPS position: a simulator, an emulator or a real iPhone (clear_location puts its real one back). "
+                        + "Not for an Android phone.",
                     properties: ["device": Schema.device, "latitude": Schema.number("Degrees, -90 to 90."),
                                  "longitude": Schema.number("Degrees, -180 to 180.")],
                     required: ["latitude", "longitude"]) { arguments in
@@ -16,7 +17,7 @@ extension DeckhandMCP {
                 return try await perform(.location(latitude: latitude, longitude: longitude), on: device,
                                          ok: "Location set to \(latitude), \(longitude).")
             },
-            MCPTool(name: "clear_location", description: "Stops simulating a position. iOS simulators only.",
+            MCPTool(name: "clear_location", description: "Stops simulating a position. iOS simulators and iPhones.",
                     properties: ["device": Schema.device]) { arguments in
                 let device = try await device(arguments)
                 return try await perform(.clearLocation, on: device, ok: "Location cleared.")
@@ -38,7 +39,7 @@ extension DeckhandMCP {
                 return try await perform(.textSize(larger: direction == "larger"), on: device, ok: "Text \(direction).")
             },
             MCPTool(name: "set_status_bar",
-                    description: "Sets a simulator's status bar to the clean 9:41 look of marketing screenshots, or back. iOS simulators only.",
+                    description: "Sets a simulator's status bar to the clean 9:41 look of marketing screenshots, or back. iOS simulators only (a real iPhone cannot).",
                     properties: ["device": Schema.device, "clean": Schema.boolean("true for the clean bar, false to restore it.")],
                     required: ["clean"]) { arguments in
                 let device = try await device(arguments)
@@ -89,7 +90,7 @@ extension DeckhandMCP {
                 let device = try await device(arguments)
                 return try await perform(.showTaps(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
             },
-            MCPTool(name: "reboot", description: "Restarts an Android device or emulator without shutting it down first, or shuts an iOS simulator down and boots it again.",
+            MCPTool(name: "reboot", description: "Restarts an Android device or emulator without shutting it down first, shuts an iOS simulator down and boots it again, or restarts an iPhone.",
                     properties: ["device": Schema.device]) { arguments in
                 let device = try await device(arguments)
                 let result = try await perform(.reboot, on: device, ok: "Rebooting.")

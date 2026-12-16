@@ -15,7 +15,8 @@ The cask is `Casks/deckhand.rb` in this repository, and the release workflow rew
 
 - macOS 26 or later
 - Xcode (for `xcrun simctl` — iOS section)
-- Android SDK with `emulator` and `platform-tools` (Android section)
+- Android SDK with `platform-tools` (`adb`) for Android phones, and the `emulator` for virtual devices. `brew install --cask android-platform-tools` is enough for a phone: Deckhand finds the `adb` on your PATH or in Homebrew's folders when no SDK is set
+- [Baguette](https://github.com/tddworks/baguette) (`brew install baguette`, 0.6 or later) to touch an iOS simulator or a real iPhone, and to read their screens
 
 > [!IMPORTANT]
 > Each platform section degrades independently. No Xcode? The iOS section shows a hint while Android keeps working — and vice versa. Neither toolchain is required for the app to launch.
@@ -37,11 +38,11 @@ Click a device to open its page, or open its **⋯** menu for the quick actions 
 | Screenshot / record | `simctl io` | `screencap` / emulator console `screenrecord` |
 | Dark / light | `simctl ui appearance` | `cmd uimode night` |
 | Open URL | `simctl openurl` | `am start -a VIEW` |
-| Share | none | `am start -a SEND` |
+| Share | none (the Deckhand share sheet takes a file from a simulator to the Mac: see Share with this Mac) | `am start -a SEND` |
 | Install | `simctl install` | `adb install -r`; `.apkm` / `.xapk` split bundles through `adb install-multiple`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
-| Apps | `simctl listapps`, launch, terminate, uninstall, show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
+| Apps | `simctl listapps`, launch, terminate, uninstall, clear data (the app's data folder), show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
 | Location | `simctl location set` | `emu geo fix` (position, height and speed) |
-| Extras | clean 9:41 status bar | rotate, animations, show taps, reboot, shell |
+| Extras | clean 9:41 status bar, rotate, show taps (a dot in the mirror), reboot | rotate, animations, show taps, reboot, shell |
 | Logs | `log stream` in a terminal | `logcat` in a terminal |
 
 Shell and Logs open in the terminal chosen in Settings → Terminal: Terminal, iTerm2, Ghostty, kitty, WezTerm, Alacritty, Warp, or any other app that opens a `.command` file.
@@ -163,7 +164,13 @@ Deckhand looks for this: when the Mac wakes it looks a name up from inside every
 
 ### Slow network
 
-The **Network** menu of the Network panel slows the selected device down, with the Network Link Conditioner presets (Wi-Fi, LTE, 3G, Edge, Very Bad Network, Offline) or a custom latency, download and upload speed. An Android emulator is slowed by the emulator itself (`adb emu network speed` and `delay`, airplane mode for Offline), so all its traffic is affected and it works without capturing. Simulators and phones are slowed through the proxy: every request pays the latency, the transfer is limited to the speed, and Offline fails each connection (recorded as a failed request). That needs capturing, so choosing a speed starts it for that device (the sidebar shows the red record button) and a message says so; choosing No Limit ends it again, unless you started the capturing yourself, and stopping the capture ends the slowdown. Only traffic that goes through the macOS proxy is slowed: apps that ignore the system proxy or use raw sockets are not. The menu shows the active preset in orange. The **Network** section of the tools panel has the same presets and custom values, for a device whose Network panel is closed.
+The **Network** menu of the Network panel slows the selected device down, with the Network Link Conditioner presets (Wi-Fi, LTE, 3G, Edge, Very Bad Network, Offline) or a custom latency, download and upload speed. An Android emulator is slowed by the emulator itself (`adb emu network speed` and `delay`, airplane mode for Offline), so all its traffic is affected and it works without capturing. Simulators and phones are slowed through the proxy: every request pays the latency, the transfer is limited to the speed, and Offline fails each connection (recorded as a failed request). That needs capturing, so choosing a speed starts it for that device (the sidebar shows the red record button) and a message says so; choosing No Limit ends it again, unless you started the capturing yourself, and stopping the capture ends the slowdown. Only traffic that goes through the macOS proxy is slowed: apps that ignore the system proxy, use HTTP/3 (QUIC), bring a networking stack of their own (a game or a map engine) or use raw sockets are not; an Android emulator is slowed whatever the app does. The menu shows the active preset in orange. The **Network** section of the tools panel has the same presets and custom values, for a device whose Network panel is closed.
+
+**Rotate and Show taps.** Rotate turns a simulator (through Baguette) or an Android device a quarter turn and the mirror with it; it reads the shape of a simulator's screen first, so a simulator turned in Simulator.app is turned back and not left alone. An Android emulator streams its screen in the shape it always has, so the mirror asks the emulator how it holds it (every second) and stands the picture upright, also when an app turns it by itself. **Show taps** (Display) draws a dot under the pointer in the mirror while the picture is pressed, for recordings of the window; on Android it also switches on the system's dots, which show a finger on a phone and not the touches Deckhand sends.
+
+**A tile with the Android robot or the Apple logo** is a tool that only that platform has (Share and APK Library: Android).
+
+**All devices.** With **All** chosen above the tools, a tool acts on every running device: Install, Open URL, Location, Display, Network, Capture and, with one id or one text for all of them, Apps (launch, stop, relaunch, clear data), Share, Notifications and Tools (reboot). The list of apps, Permissions, APK Library, Camera, Face ID or Emulator, Design and the device's own settings are for one device.
 
 ### Keyboard, clipboard and drag & drop
 
@@ -172,7 +179,7 @@ The **Network** menu of the Network panel slows the selected device down, with t
 - **Stream quality.** The **…** menu under an Android mirror (scrcpy engine) has **Stream quality**: Automatic, High quality (1600 px, 12 Mbit/s, 60 fps), Balanced (1024 px, 6 Mbit/s, 60 fps) and Fast (800 px, 3 Mbit/s, 30 fps). Picking one starts the stream again and is remembered for that device. Automatic uses Balanced for a phone connected over Wi-Fi (an `ip:port` serial), where a heavy stream arrives late, and High for USB and emulators. Try Fast if the picture still lags.
 - **APK Library.** Android builds you install often live in the library, so they need no new download: **APK Library** in the sidebar opens it in the window, and the same list is the **APK Library** section of an Android device's tools (focused device only). Drop `.apk`, `.apks`, `.apkm` or `.xapk` files on either (or use **Add…**) and Deckhand copies them into `~/Library/Application Support/Deckhand/APK Library`, reading the name, icon, package and version from the build with `aapt2` from the SDK's `build-tools` (an `.apkm` or `.xapk` carries its own details; without `aapt2` an `.apk` is kept under its file name and its install state is not shown). In the device's section each app says whether the device has it (*Installed*, or *Installed: build N* for another version), and has an Install / Reinstall / Update / Downgrade button; the **…** menu opens or uninstalls it, shows the file in the Finder or removes it from the library. The same package and version code added twice is one entry; a different version is kept next to it. `.aab` files are not kept in the library. The **Install App** tool of an Android device shows the same list under the file picker (a group of devices has a **From Library** menu instead). A build that is on the device shows **Open** and a trash button (**Reinstall** is in the **…** menu), one that is not shows **Install**, **Update** or **Downgrade**. Dropping a file on a device (below) still installs it without keeping it.
 - **Drag & drop** files or folders on the window. Android: `.apk` / `.apkm` / `.xapk` / `.aab` / `.apks` install, everything else (folders included) is copied to `Download`. Simulators: `.app` / `.tar.gz` / `.zip` install, photos and videos go to the Photos library, everything else (folders included) lands in Files › On My iPhone. iPhones and iPads: `.ipa` / `.app` install; Apple gives no way to copy arbitrary files to a real device. A progress card over the mirror shows what is being installed or copied (and which file of several); with the mirror hidden a small pill in the corner does. Stopping, restarting or erasing a device shows one too.
-- Simulators: touch, swipe, typing (non-ASCII is pasted) and Cmd+C / V / A / X work through [Baguette](https://github.com/tddworks/baguette)'s `baguette input`, which uses the private SimulatorKit input surface Apple does not expose. Without Baguette the picture is view-only. On Xcode 27 the first connection runs `baguette heal` (restarts SpringBoard) so Device Hub does not swallow the touches. **Open Simulator** jumps to the real host app.
+- Simulators: touch, swipe, typing (non-ASCII is pasted) and the Mac shortcuts (⌘C / V / A / X / Z, Shift, Option and ⌘ with the arrows) work through [Baguette](https://github.com/tddworks/baguette)'s `baguette input`, which uses the private SimulatorKit input surface Apple does not expose. Without Baguette the picture is view-only. On Xcode 27 the first connection runs `baguette heal` (restarts SpringBoard) so Device Hub does not swallow the touches. **Open Simulator** jumps to the real host app.
 
 ### Share with this Mac
 
@@ -184,6 +191,10 @@ Deckhand puts a small app on every Android device and iOS simulator that is runn
 **On an iOS simulator** the app is **Deckhand** (it has no icon worth opening: it only carries two extensions). Its **Share extension** sends what you share (text, a web address, an image, a file) to the Mac the same way. Its **File Provider extension** adds a **Deckhand** location to the Files app and to every app's document picker, with the same folders. iOS keeps a new extension off until you turn it on, once for each simulator: in the share sheet scroll the row of apps to **More** and switch **Deckhand** on, and in Files choose **Browse**, **⋯**, **Edit** and switch **Deckhand** on.
 
 The Android helper reaches Deckhand through a socket that `adb reverse` joins to one of Deckhand's, a different one for each device, and every request carries a token that Deckhand gave the helper over adb, which other apps cannot read, so an app of the device cannot send files to the Mac or read its folders. The simulator extensions find Deckhand's socket and token in a file under `~/Library/Application Support/Deckhand/Sharing`, which only your user can read: any app of your simulators could read it too, so keep a simulator that runs apps you do not trust out of this. A physical iPhone is not covered: it has no channel to the Mac.
+
+### Camera of an Android emulator
+
+**Camera** (emulator page) chooses what the **Back** and **Front** cameras of the emulator show: *As the device is set up* (its own settings), *Emulated* (the software camera: a moving test picture), one entry for each camera of this Mac that `emulator -webcam-list` finds (the MacBook's, a USB one, a virtual one such as OBS's), by name, *Virtual scene* (a 3D room with posters that the camera looks at), or an *Image*, a looping *Video* or a *Panorama* from a file (`-camera-back imagefile:`, `videofile:` and `image360:`). The emulator reads them when it starts, so **Restart to Apply** boots it again from scratch; Deckhand keeps the choice for each device, a webcam by its name (the `webcam0` the emulator calls it by changes when cameras are plugged in or out, and Deckhand looks it up at each start; a camera that is not connected leaves the device as it is set up), and starts it with it from then on, from every way of starting it (a `-camera-back` or `-camera-front` typed in Settings › Android launch options wins). Apps that use the camera have to be opened again. With the virtual scene as the camera, **Wall** and **Table** hang a picture of your choice in the room at once (`emu virtualscene-image`), and **Reset** brings the emulator's own back. A real phone has no such control. MCP: `set_emulator_camera` (camera, source, path, webcam, restart) and `set_virtual_scene_image`.
 
 ### Virtual camera for iOS simulators
 
@@ -286,20 +297,19 @@ MCP: `play_route` (waypoints or a GPX file, profile, speed, speed factor, repeat
 
 Deckhand can be driven by an AI assistant through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: **Settings → MCP → Let AI assistants drive devices** starts a server on `http://127.0.0.1:8765/mcp` (the port can be changed). It listens on this Mac only, and every request needs the token shown in the same tab (`Authorization: Bearer <token>`); requests whose Host or Origin is not `127.0.0.1` or `localhost` are refused, so a web page cannot reach it. **New Token…** ends every connection that uses the old one.
 
-Connect a client from the same tab:
+Connect a client from the same tab: pick the assistant (Claude Code, Codex, opencode, Gemini CLI, Cursor, VS Code or Claude Desktop) and **Copy** gives the command or the file entry for it, with the token, and the tab says where it goes. For Claude Code that is
 
 ```bash
-# Claude Code: the tab's "Copy Claude Code Command" button
-claude mcp add --transport http deckhand http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+claude mcp add --scope user --transport http deckhand http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
 ```
 
-"Copy JSON Config" gives the `mcpServers` entry (`url` and `headers`) for Cursor and other clients that speak HTTP. A client that only speaks stdio, such as Claude Desktop, can go through `mcp-remote`: `npx -y mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`.
+`--scope user` makes Deckhand available in every project; leave it out for the current one. Any other client that speaks Streamable HTTP takes the same address and `Authorization` header; one that only speaks stdio goes through `mcp-remote`: `npx -y mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`.
 
 The server is part of the app and works on the same devices and models as the window: a device an assistant boots, a capture it starts or a recording it makes shows there, and the other way round. Deckhand has to be running.
 
 | Area | Tools |
 | --- | --- |
-| Devices | `list_devices`, `device_start` (window, headless or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
+| Devices | `list_devices`, `device_start` (headless unless a window is asked for, or cold boot; waits until the device has booted), `device_stop`, `device_erase` |
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe`, `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `share_to_app`, `send_file` |
 | Environment | `set_location`, `clear_location`, `play_route`, `route_playback`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_accessibility`, `accessibility_settings`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
@@ -310,7 +320,8 @@ The server is part of the app and works on the same devices and models as the wi
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
 | Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
-| Camera | `camera_start`, `camera_stop` (iOS simulators) |
+| Sharing | `received_from_devices` (what devices shared to the Mac), `shared_folders` (the Mac folders devices can open); `send_file` and `share_to_app` put something on a device, and `share_to_app` with `com.deckhand.helper` shares from an Android device to the Mac |
+| Camera | `camera_start`, `camera_stop` (iOS simulators), `set_emulator_camera`, `set_virtual_scene_image` (Android emulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |
 
 **What the AI did, and your hand on it.** The **AI** tab of the bottom panel (⌥⌘7) lists every call as it happens: the tool, what it was asked, whether it worked, how long it took and the error when it did not. **Pause AI** refuses everything an assistant asks until you resume. **Read-only** (the shield menu, or Settings › MCP) lets it look (screenshots, trees, logs) and refuses what changes anything; **Allow destructive tools** off refuses erase, uninstall, clear data and `adb_shell`. A refused call comes back to the model with the reason, so it can tell you. The pause is not kept across launches; the two limits are.
@@ -323,7 +334,43 @@ An assistant can do anything a person can do here, including `adb shell`, erase 
 
 ### Physical devices
 
-Shown in their own section (Settings → Physical devices turns it off). Android phones need USB debugging enabled and authorised; iPhones and iPads must be paired in Xcode. Real devices have no start/stop, no emulator console and no simulator switches, so only the tools that make sense are offered: install, apps, screenshot, logs, shell, reboot (Android), recording (iOS).
+Shown in their own section of the sidebar (Settings → Physical devices turns it off). A phone is not started, stopped or erased from here, and has no emulator console, so what is offered is what a real device can do. What follows is exactly that.
+
+**Before anything works**
+
+- **Android phone:** turn on *USB debugging* (Developer options) and accept the prompt on the phone; a phone on Wi-Fi works once `adb connect` has it (its serial is `ip:port`). A phone that says *Unauthorized* has not accepted the prompt, and one that says *Offline* needs its cable again.
+- **iPhone or iPad:** pair it with this Mac (plug it in, tap *Trust*), turn on *Developer Mode* (Settings › Privacy & Security), and have Xcode 27 or later installed: Deckhand drives the phone through `xcrun devicectl`. A phone that is not paired is listed as unavailable with the reason. Some commands need the phone unlocked.
+
+**The screen**
+
+| | Android phone | iPhone or iPad |
+| --- | --- | --- |
+| Picture | scrcpy at full speed (`brew install scrcpy`), else `adb` screen recording | Baguette's live stream of the phone (up to 60 fps; the phone shows that the Mac is watching); without Baguette, or when it cannot, the screen as a USB capture device (camera access for Deckhand in Privacy & Security), and with no cable a screenshot every moment |
+| Touch, swipe | yes (scrcpy; without it `adb input`, one finger) | yes, with Baguette: touches and swipes (an edge swipe from the bottom goes Home) through CoreDevice. The phone has to be unlocked, awake, on a cable, with its developer disk image mounted (Xcode does it, or `xcrun devicectl device info ddiServices --device <udid>`) |
+| Keys, typing, buttons, clipboard | yes | no buttons: Home, App Switcher and the others are the swipes of the strip under the mirror. **Typing** goes through a Baguette that has keys for phones (Baguette's `type` and `key` on a phone, through the same CoreDevice service as its touches; [tddworks/baguette#216](https://github.com/tddworks/baguette/issues/216)): the phone takes the keys as a hardware keyboard's, instantly, with a field in focus and no keyboard to read, and **Return, Backspace, Tab, Escape and the arrows** work too (in the mirror, Shift selects, Option moves by a word and ⌘ goes to the start or end of the line or text, and ⌘A, ⌘C, ⌘X, ⌘Z and ⇧⌘Z are the phone's edit shortcuts; ⌘C copies on the phone, not to the Mac). The phone turns the keys into characters with the layout of its hardware keyboard setting (Settings, General, Keyboard, Hardware Keyboard), which follows its region: a French phone reads `w` as `z`. **Settings › Physical devices › Keyboard layout of iPhones** tells Deckhand which one (Automatic follows this Mac's region; US and French AZERTY are there). With the Baguette of Homebrew, which gives a phone touches only, typing touches the keys of the phone's on-screen keyboard instead, which has to be up with a field in focus: what you type in the mirror, `type_text` and `press_key` for Return and Backspace (the keyboard is read once, two or three seconds, then each key is a touch; the keys are found by what they are, not by the language of the phone). A capital touches Shift first; after a sentence's end or a new line the keyboard is read again, since the phone may have put Shift down itself; a character the letters do not have (digits, a full stop) goes through the numbers layer, which costs a read each way. ⌘V, and what the keys do not have (an emoji), paste instead (the text goes on the phone's pasteboard, the field is held until its menu shows and Paste is tapped: about five seconds, found by its label in the phone's language, and the phone may ask to allow the paste). The strip under the mirror has Home, App Switcher, Notifications and Control Center, which are swipes from the edges of the screen (it is no use on an iPhone with a Home button), and Screenshot and the recording in its menu |
+| Rotate | yes | no: `devicectl` answers a turn with success and the phone stays as its sensors hold it, so turn the phone by hand |
+
+**The tools**
+
+| Tool | Android phone | iPhone or iPad |
+| --- | --- | --- |
+| Apps | list, launch, stop, clear data, uninstall | list, launch, stop, uninstall |
+| Install | `.apk`, `.apkm`, `.xapk`, `.apks`, `.aab`, a link, the APK Library | a signed `.ipa` or `.app`, or an archive with one, a link |
+| Open URL | yes | yes |
+| Share to an app | yes | no |
+| Location | no (an Android phone lets only an app that is its mock-location app do it) | yes (`devicectl device simulate location`; Clear Location puts the real one back) |
+| Display | dark and light, rotate, animations, show taps (a dot in the mirror, and the system's dots for a finger) | dark and light, rotate |
+| Network | slow down, capture and decode through Deckhand's proxy, with the helper app and its VPN | slow down and capture once the phone's Wi-Fi proxy points at Deckhand (the steps are shown; the certificate is installed by hand) |
+| Notifications, permissions, language | yes | no |
+| Capture | screenshot, recording (MP4, three minutes at a time), GIF | screenshot, recording (`.mov`) |
+| Tools | logs, shell, scrcpy, reboot | reboot |
+| Flows, views, app data (debuggable apps) | yes | no |
+| Design (mock-up, grid) | yes | the tile is there; it was made for simulators and emulators and is not tried on a phone |
+| Camera, battery, SMS and calls, Face ID | no (an emulator has them) | no |
+
+**What an assistant can do** (MCP): everything the tables give: `screenshot`, `ui_tree` (an iPhone's accessibility tree, through Baguette, in a couple of seconds), `tap`, `tap_element`, `swipe`, `install_app`, `launch_app`, `stop_app`, `open_url`, `set_appearance`, `set_location`, `reboot`, recordings; on an Android phone also `type_text`, `press_key`, `rotate`, `adb_shell`, logs and network capture. `type_text` types on an iPhone's keyboard, and `press_key` takes Return and Backspace there (see above); the other keys and `rotate` do not work on it: it takes touches only.
+
+**Limits worth knowing.** Not every iPhone can do everything `devicectl` offers: an iPhone 12 cannot simulate its status bar, for instance, and a tool the phone lacks says so (“This phone does not support …”). A simulated location stays on an iPhone until you clear it with Clear Location, so clear it before you put the phone down. Reboot restarts a real phone. Nothing erases or starts a phone from Deckhand, on purpose.
 
 ### Install links
 
@@ -371,9 +418,11 @@ The icon shows when something is running: the phone gets radio waves, and the nu
 
 It follows the system's own menus: a round badge per device, filled green while it is running, controls under the pointer, and Settings and Quit as menu rows. **Click** a device to open it, **double-click** to open it the other way. By default a click opens it in the Deckhand window (a stopped device is started headless first) and a double-click in the Simulator app or the emulator's own window (a stopped device is started with it). **Settings → General → Menu bar → Clicking a device in the popover opens** swaps the two. Everything else a device can do is in its **…** menu, including **Manage…**.
 
-## Missing optional tools
+## Optional tools
 
-scrcpy, Baguette, bundletool and ffmpeg are open source programs that Deckhand uses when they are installed. When you ask for something that needs one that is missing, a **How to install** (or **Install …**) button opens a popover with what the tool gives you, a link to its project and the `brew install` command to copy. Android still mirrors without scrcpy, through adb, and a simulator is view-only without Baguette.
+scrcpy, Baguette, bundletool and ffmpeg are open source programs that Deckhand uses when they are installed. **Settings › Tools** lists them: whether each is on this Mac, its version, where it is and what it gives you. A tool that is missing has **Install in Terminal**, which runs `brew install` in the terminal chosen in Settings › General (Homebrew's own output is what you read, and Deckhand reads the list again when you come back); **Copy** gives the command to run yourself. A tool older than Deckhand needs (Baguette before 0.6) says so and has **Update in Terminal** (`brew upgrade`). Deckhand does not check for newer releases and makes no network call for this: it only looks at the programs on the Mac. **Locate…** points Deckhand at a copy that is not in `/opt/homebrew/bin` or `/usr/local/bin` (**Use the Default** forgets it); `DECKHAND_BAGUETTE` still names a Baguette of your own build and wins over Homebrew's.
+
+When you ask for something that needs a tool that is missing, a **How to install** (or **Install …**) button opens a popover with what the tool gives you, a link to its project and the `brew install` command to copy. A real iPhone mirrored with a Baguette that has no keys for phones touches the on-screen keyboard to type, and its **More** menu offers **Type instantly: update Baguette…**. Android still mirrors without scrcpy, through adb, and a simulator is view-only without Baguette.
 
 ## FAQ
 

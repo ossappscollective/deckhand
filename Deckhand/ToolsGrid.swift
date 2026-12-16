@@ -90,6 +90,14 @@ enum ToolSection: String, CaseIterable, Hashable {
         }
     }
 
+    /// The one platform that has this tool, which its tile says with the platform's logo; nil for a tool both have.
+    var onlyPlatform: Platform? {
+        switch self {
+        case .share, .library: .android
+        default: nil
+        }
+    }
+
     /// Whether the tool lives on the screen and does not work on the device that is chosen, and so is not dimmed with the others
     /// when the device is not running.
     var worksWithoutDevice: Bool { self == .library || self == .device }
@@ -225,6 +233,11 @@ struct ToolTile: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05)))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Color.accentColor : (isPinned ? Color.accentColor.opacity(0.5) : Color(nsColor: .separatorColor)),
                                                                     style: StrokeStyle(lineWidth: isSelected ? 1.5 : 1, dash: isPinned && !isSelected ? [3, 2] : [])))
+            .overlay(alignment: .topLeading) {
+                if let only = section.onlyPlatform {
+                    PlatformMark(platform: only, size: title == nil ? 8 : 10).padding(3)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if let badge {
                     Circle()
@@ -236,7 +249,7 @@ struct ToolTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .help(help + (isPinned ? " (kept open)" : ""))
+        .help(help + (section.onlyPlatform.map { $0 == .ios ? " (iOS only)" : " (Android only)" } ?? "") + (isPinned ? " (kept open)" : ""))
         .accessibilityLabel(title ?? "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

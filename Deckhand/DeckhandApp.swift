@@ -41,6 +41,7 @@ struct DeckhandApp: App {
         NetworkViewModel.restoreSystemProxyForQuit()
         let list = DeviceListViewModel(
             launchOptions: { Preferences.androidLaunchOptions },
+            cameraSetup: { AndroidCameraStore().setup(for: $0) },
             showPhysicalDevices: { Preferences.showPhysicalDevices },
             locateSDK: { Preferences.locateSDK() })
         _viewModel = State(initialValue: list)
@@ -122,6 +123,9 @@ struct DeckhandApp: App {
     private func startMCP() {
         AppDelegate.network = networkModel
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
-                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, hierarchy: hierarchy, location: location, locateSDK: { Preferences.locateSDK() }))
+                                         apkLibrary: apkLibrary, inspector: inspector, flows: flows, hierarchy: hierarchy, location: location,
+                                         sharing: sharing,
+                                         sharedFolders: { Preferences.sharedFolders.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) } },
+                                         locateSDK: { Preferences.locateSDK() }))
     }
 }

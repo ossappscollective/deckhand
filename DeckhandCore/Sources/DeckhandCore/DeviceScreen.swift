@@ -250,8 +250,8 @@ public struct DeviceScreen: Sendable {
         case (.android, _): tree = try await androidTree(device)
         case (.ios, false): tree = try await simulatorTree(device)
         case (.ios, true):
-            throw ShellError(command: "ui", exitCode: 1,
-                             stderr: "Apple offers no way to read the screen of a real iPhone or iPad. Use screenshot instead.")
+            // the phone gives its tree in points only: the scale is that of its screenshot, which every touch is given in
+            tree = try await simulatorTree(device, pixels: try await size(of: device))
         }
         geometry.remember(tree.size, of: device)
         return tree
@@ -376,16 +376,47 @@ public struct DeviceScreen: Sendable {
         return override ?? physical
     }
 
-    private func simulatorTree(_ device: Device) async throws -> ScreenTree {
-        guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading a simulator's screen") }
-        let json = try await withDeadline(.seconds(20), "baguette describe-ui") {
-            try await runner.run(baguette, ["describe-ui", "--udid", device.id])
+    private static let readings = ReadingGate()
+
+    private func simulatorTree(_ device: Device, pixels: ScreenSize? = nil) async throws -> ScreenTree {
+        guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Reading the screen of a simulator or an iPhone") }
+        // one read of a device at a time: a phone answers two at once with neither, and the deadline of the one that waits starts late
+        let json = try await Self.readings.one(at: device.id) {
+            try await withDeadline(.seconds(20), "baguette describe-ui") {
+                try await runner.run(baguette, ["describe-ui", "--udid", device.id])
+            }
         }
-        guard let tree = BaguetteTreeParser.parse(json) else {
+        guard let tree = BaguetteTreeParser.parse(json, fallbackPixels: pixels) else {
             throw ShellError(command: "baguette describe-ui", exitCode: 1,
                              stderr: "Baguette did not describe the screen: \(json.prefix(200))")
         }
         return tree
+    }
+}
+
+/// Lets one reading of a device's screen run at a time, in the order they were asked for.
+actor ReadingGate {
+    private var busy: Set<String> = []
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func one<T: Sendable>(at id: String, _ work: @Sendable () async throws -> T) async throws -> T {
+        if busy.contains(id) {
+            await withCheckedContinuation { waiting[id, default: []].append($0) }
+        } else {
+            busy.insert(id)
+        }
+        defer { next(id) }
+        return try await work()
+    }
+
+    private func next(_ id: String) {
+        if var queue = waiting[id], !queue.isEmpty {
+            queue.removeFirst().resume()
+            waiting[id] = queue
+        } else {
+            busy.remove(id)
+            waiting[id] = nil
+        }
     }
 }
 
@@ -396,12 +427,13 @@ enum BaguetteTreeParser {
         "RadioButton", "PopUpButton", "MenuItem", "MenuButton", "Cell", "Tab", "Stepper", "Picker", "SegmentedControl"
     ]
 
-    static func parse(_ json: String) -> ScreenTree? {
+    /// `fallbackPixels` is the size of the screen in pixels for a device whose tree does not say (an iPhone's gives points only).
+    static func parse(_ json: String, fallbackPixels: ScreenSize? = nil) -> ScreenTree? {
         guard let root = try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)), root.object != nil else { return nil }
         let screen = root["screen"]
         guard let pointWidth = screen?["width"]?.double, let pointHeight = screen?["height"]?.double, pointWidth > 0 else { return nil }
         let pixels = screen?["target"]?["pixelSize"]
-        let scale = (pixels?["width"]?.double).map { $0 / pointWidth } ?? 1
+        let scale = (pixels?["width"]?.double).map { $0 / pointWidth } ?? fallbackPixels.map { Double($0.width) / pointWidth } ?? 1
         let size = ScreenSize(width: Int(pixels: pointWidth * scale),
                               height: Int(pixels: pixels?["height"]?.double ?? pointHeight * scale))
         var elements: [ScreenElement] = []

@@ -12,13 +12,16 @@ public struct ScrcpyInstall: Sendable, Equatable {
         self.version = version
     }
 
-    private static let prefixes = ["/opt/homebrew", "/usr/local"]
+    /// The folders scrcpy and its server are installed under: where it was pointed at, and Homebrew's.
+    private static func prefixes() -> [String] {
+        OptionalTool.scrcpy.candidates().compactMap { $0.hasSuffix("/bin/scrcpy") ? String($0.dropLast("/bin/scrcpy".count)) : nil }
+    }
 
     /// Looks for scrcpy and its server next to each other, as Homebrew lays them out.
     public static func locate(runner: any ShellRunner,
                               exists: @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                               environment: [String: String] = ProcessInfo.processInfo.environment) async -> ScrcpyInstall? {
-        for prefix in prefixes where exists("\(prefix)/bin/scrcpy") {
+        for prefix in prefixes() where exists("\(prefix)/bin/scrcpy") {
             let server = environment["SCRCPY_SERVER_PATH"] ?? "\(prefix)/share/scrcpy/scrcpy-server"
             guard exists(server),
                   let output = try? await runner.run("\(prefix)/bin/scrcpy", ["--version"]),
@@ -29,9 +32,7 @@ public struct ScrcpyInstall: Sendable, Equatable {
     }
 
     static func parseVersion(_ output: String) -> String? {
-        guard let line = output.split(whereSeparator: \.isNewline).first,
-              let range = line.range(of: #"\d+(\.\d+)+"#, options: .regularExpression) else { return nil }
-        return String(line[range])
+        ToolVersion.parse(output)
     }
 }
 
@@ -111,6 +112,27 @@ enum ScrcpyControl {
         data.append(contentsOf: bytes(Int32(0)))   // repeat
         data.append(contentsOf: bytes(Int32(meta)))
         return data
+    }
+
+    /// A key as a hand presses it: each modifier of `meta` (`META_SHIFT_ON` 0x1, `META_ALT_ON` 0x2, `META_CTRL_ON` 0x1000) goes down as a
+    /// key of its own first, the key goes down and up with them held, and the modifiers come up. A text field selects with Shift and an
+    /// arrow only when it has seen Shift go down: the meta state of the arrow alone is not enough.
+    static func keyPress(code: Int, meta: Int) -> [Data] {
+        // left shift, left ctrl, left alt, each with the meta bits it sets
+        let modifiers = [(meta: 0x1, key: 59, bits: 0x41), (0x1000, 113, 0x3000), (0x2, 57, 0x12)].filter { meta & $0.meta != 0 }
+        var held = 0
+        var messages: [Data] = []
+        for modifier in modifiers {
+            held |= modifier.bits
+            messages.append(key(code: modifier.key, action: 0, meta: held))
+        }
+        messages.append(key(code: code, action: 0, meta: held))
+        messages.append(key(code: code, action: 1, meta: held))
+        for modifier in modifiers.reversed() {
+            held &= ~modifier.bits
+            messages.append(key(code: modifier.key, action: 1, meta: held))
+        }
+        return messages
     }
 
     static let maxTextLength = 300
@@ -471,8 +493,7 @@ public final class ScrcpySession: @unchecked Sendable {
     /// An Android keycode (`KEYCODE_*`), optionally with meta state such as Ctrl (0x1000).
     public func press(keyCode: Int, meta: Int = 0) {
         guard let control = lock.withLock({ control }) else { return }
-        control.write(ScrcpyControl.key(code: keyCode, action: 0, meta: meta))
-        control.write(ScrcpyControl.key(code: keyCode, action: 1, meta: meta))
+        for message in ScrcpyControl.keyPress(code: keyCode, meta: meta) { control.write(message) }
     }
 
     public func type(_ text: String) {

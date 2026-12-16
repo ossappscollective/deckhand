@@ -121,7 +121,7 @@ struct StageView: View {
         devices.map { device -> StageItem in
             let picture = mirrors.controller(for: device, tools: tools).displaySize
             let aspect = picture.map { $0.height > 0 ? $0.width / $0.height : StageItem.defaultAspect } ?? StageItem.defaultAspect
-            let hasBar = device.platform == .android || !device.isPhysical
+            let hasBar = true
             return StageItem(id: device.id, aspect: aspect, bar: hasBar ? HubView.barHeight : 0,
                              minimumWidth: hasBar ? MirrorPane.compactBarWidth(for: device) : 0)
         }
@@ -218,7 +218,7 @@ struct MirrorPane: View {
     @Environment(DeviceListViewModel.self) private var list
     @Environment(VirtualCameraViewModel.self) private var camera
     @Environment(NetworkViewModel.self) private var network
-    @State private var toolHelp: OptionalTool?
+    @State private var toolHelp: ToolHelp?
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
 
     private var key: String { "\(device.id)|\(device.state)" }
@@ -244,7 +244,7 @@ struct MirrorPane: View {
                 DesignOverlay(device: device, controller: controller)
                 overlay
             }
-            if device.platform == .android || !device.isPhysical { buttonBar }
+            buttonBar
         }
         .overlay { if let chrome, chrome.isFocused { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1).allowsHitTesting(false) } }
         .task(id: key) {
@@ -395,6 +395,15 @@ struct MirrorPane: View {
                     key(.volumeUp, "speaker.wave.3", "Volume up")
                 }
                 key(.power, "power", "Power")
+            } else if controller.supportsInput, device.isPhysical {
+                // a phone takes touches only: its buttons are swipes from its edges
+                BarKey(symbol: "circle", help: "Home: swipe up from the bottom edge") { controller.perform(.home) }
+                BarKey(symbol: "square.on.square", help: "App Switcher: swipe up from the bottom edge and hold") { controller.perform(.appSwitcher) }
+                if volume {
+                    Divider().frame(height: 20)
+                    BarKey(symbol: "bell", help: "Notifications: swipe down from the top left") { controller.perform(.notifications) }
+                    BarKey(symbol: "switch.2", help: "Control Center: swipe down from the top right") { controller.perform(.controlCenter) }
+                }
             } else if controller.supportsInput {
                 simulatorKey(.home, "circle", "Home")
                 simulatorKey(.appSwitcher, "square.on.square", "App Switcher")
@@ -437,7 +446,7 @@ struct MirrorPane: View {
             }
             if device.platform == .android {
                 if let tool = controller.missingTool {
-                    Button("Faster mirror: install \(tool.displayName)…") { toolHelp = tool }
+                    Button("Faster mirror: install \(tool.displayName)…") { toolHelp = ToolHelp(tool: tool) }
                 }
                 if DeviceTool.scrcpy.isSupported(for: device) {
                     Button("Open scrcpy Window") { Task { await tools.perform(.scrcpy, on: device) } }
@@ -451,6 +460,13 @@ struct MirrorPane: View {
                     }
                     .pickerStyle(.inline)
                 }
+            } else if device.isPhysical {
+                if controller.phoneNeedsNewerBaguette {
+                    Button("Type instantly: update Baguette…") {
+                        toolHelp = ToolHelp(tool: .baguette, update: "This Baguette types on the phone by touching the keys of its on-screen keyboard, one at a time. A newer one sends the keys as a hardware keyboard does: at once, with the arrows, Tab and Escape, and no keyboard to bring up.")
+                    }
+                }
+                if let notice = controller.inputNotice { Text(notice) }
             } else {
                 Button("Open Simulator") { openSimulatorApp() }
                 if let notice = controller.inputNotice { Text(notice) }
@@ -472,7 +488,7 @@ struct MirrorPane: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("More")
-        .popover(item: $toolHelp, arrowEdge: .top) { MissingToolPopover(tool: $0) }
+        .popover(item: $toolHelp, arrowEdge: .top) { MissingToolPopover(tool: $0.tool, update: $0.update) }
     }
 
     private func simulatorKey(_ button: SimulatorInputSession.Button, _ symbol: String, _ help: String) -> some View {

@@ -96,8 +96,58 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     #expect(DeviceTool.rotate.isSupported(for: android))
     #expect(DeviceTool.screenshot.isSupported(for: android))
     #expect(DeviceTool.install("x").isSupported(for: android))
-    #expect(!DeviceTool.appearance(dark: true).isSupported(for: phone))
+    #expect(!DeviceTool.animations(enabled: true).isSupported(for: phone))
+    #expect(!DeviceTool.showTaps(enabled: true).isSupported(for: phone))
+    #expect(!DeviceTool.shell.isSupported(for: phone))
+    // devicectl answers a turn with success and the phone stays as its sensors hold it: a phone is turned by hand
+    #expect(!DeviceTool.rotate.isSupported(for: phone))
+    #expect(!DeviceTool.rotateLeft.isSupported(for: phone))
+    // not every iPhone can simulate its status bar
+    #expect(!DeviceTool.statusBar(clean: true).isSupported(for: phone))
     #expect(DeviceTool.launch(app: "x").isSupported(for: phone))
+}
+
+@Test func anIPhoneTakesWhatDevicectlCanDo() {
+    for tool in [DeviceTool.appearance(dark: true), .openURL("x"), .location(latitude: 0, longitude: 0), .clearLocation,
+                 .stopApp(app: "x"), .reboot, .screenshot, .install("x")] {
+        #expect(tool.isSupported(for: phone), "\(tool)")
+    }
+}
+
+@Test func physicalIOSCommandsAreDevicectlCommands() async throws {
+    let runner = MockShellRunner()
+    let tools = PhysicalIOSTools(runner: runner)
+    try await tools.setAppearance(phone, dark: true)
+    try await tools.openURL(phone, "https://example.com")
+    try await tools.setLocation(phone, latitude: 48.85, longitude: 2.35)
+    try await tools.clearLocation(phone)
+    try await tools.reboot(phone)
+    let prefix = "/usr/bin/xcrun devicectl device"
+    #expect(runner.commands == [
+        "\(prefix) settings appearance --device 0000-UDID --mode dark",
+        "\(prefix) process openURL --device 0000-UDID https://example.com",
+        "\(prefix) simulate location coordinate --device 0000-UDID --latitude 48.85 --longitude 2.35",
+        "\(prefix) simulate location clear --device 0000-UDID",
+        "\(prefix) reboot --device 0000-UDID"])
+}
+
+@Test func anAppOfAPhoneIsQuitThroughItsOwnProcess() async throws {
+    let runner = MockShellRunner()
+    let apps = """
+        {"result":{"apps":[{"bundleIdentifier":"com.example","url":"file:///private/var/containers/Bundle/Application/ABC/example.app/"}]}}
+        """
+    let processes = """
+        {"result":{"runningProcesses":[
+          {"executable":"file:///private/var/containers/Bundle/Application/ABC/example.app/Extensions/Share.appex/Share","processIdentifier":11},
+          {"executable":"file:///private/var/containers/Bundle/Application/ABC/example.app/example","processIdentifier":42},
+          {"executable":"file:///usr/libexec/logd","processIdentifier":35}]}}
+        """
+    let prefix = "/usr/bin/xcrun devicectl device"
+    runner.responses["\(prefix) info apps --device 0000-UDID -j - --omit-deprecated-fields-in-json --include-all-apps"] = .success(apps)
+    runner.responses["\(prefix) info processes --device 0000-UDID -j - --omit-deprecated-fields-in-json"] = .success(processes)
+    try await PhysicalIOSTools(runner: runner).terminate(phone, app: "com.example")
+    #expect(runner.commands.last == "\(prefix) process terminate --device 0000-UDID --pid 42")
+    await #expect(throws: ShellError.self) { try await PhysicalIOSTools(runner: runner).terminate(phone, app: "com.other") }
 }
 
 @MainActor
@@ -131,4 +181,100 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     let vm = DeviceListViewModel(runner: MockShellRunner()) { AndroidSDK(root: "/sdk") }
     await vm.perform(.start, on: phone)
     #expect(vm.rowErrors[phone.id]?.contains("Physical devices") == true)
+}
+
+@Test func aCapabilityThePhoneLacksIsSaidPlainly() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun devicectl device reboot --device 0000-UDID"] = .failure(ShellError(
+        command: "devicectl", exitCode: 1,
+        stderr: "ERROR: The capability “Reboot Device” is not supported by this device. (com.apple.dt.CoreDeviceError error 1001 (0x3E9))"))
+    do {
+        try await PhysicalIOSTools(runner: runner).reboot(phone)
+        Issue.record("it should have thrown")
+    } catch let error as ShellError {
+        #expect(error.stderr == "This phone does not support “Reboot Device”: its iOS or its model lacks it.")
+    } catch {
+        Issue.record("\(error)")
+    }
+}
+
+@Suite struct PhonePasteTests {
+    private func element(_ role: String, _ label: String?, traits: [String] = []) -> ScreenElement {
+        ScreenElement(role: role, label: label, x: 10, y: 10, width: 100, height: 40, interactive: true, traits: traits)
+    }
+
+    private func tree(_ elements: [ScreenElement]) -> ScreenTree {
+        ScreenTree(size: ScreenSize(width: 1170, height: 2532), app: nil, elements: elements)
+    }
+
+    @Test func theFocusedFieldIsTheOneToPasteInto() {
+        let focused = element("TextField", "Email", traits: ["focused"])
+        #expect(PhonePaste.field(in: tree([element("TextField", "Name"), focused, element("Button", "Go")])) == focused)
+    }
+
+    @Test func aLoneFieldIsTheOneEvenWithoutFocus() {
+        let only = element("SearchField", "Search")
+        #expect(PhonePaste.field(in: tree([element("Button", "Go"), only])) == only)
+        // two fields and no focus: it cannot be told which
+        #expect(PhonePaste.field(in: tree([element("TextField", "A"), element("TextField", "B")])) == nil)
+        #expect(PhonePaste.field(in: tree([element("Button", "Go")])) == nil)
+    }
+
+    @Test func pasteIsFoundInTheLanguageOfThePhone() {
+        let field = element("TextField", "Search", traits: ["focused"])
+        for label in ["Paste", "Coller", "Einfügen", "Pegar", "粘贴", "붙여넣기", "COLLER"] {
+            #expect(PhonePaste.pasteItem(in: tree([element("Button", "Select"), element("Button", label)]), near: field) != nil, "\(label)")
+        }
+        // the pill of newer iOS lists Paste as plain text: it counts next to the field and not elsewhere on the page
+        let pill = ScreenElement(role: "StaticText", label: "Coller", x: 60, y: field.y - 200, width: 200, height: 44)
+        #expect(PhonePaste.pasteItem(in: tree([pill]), near: field) == pill)
+        let farAway = ScreenElement(role: "StaticText", label: "Paste", x: 60, y: field.y + 2000, width: 200, height: 44)
+        #expect(PhonePaste.pasteItem(in: tree([farAway]), near: field) == nil)
+        #expect(PhonePaste.pasteItem(in: tree([element("Button", "Copy")]), near: field) == nil)
+        #expect(PhonePaste.isAllowPaste("Autoriser le collage"))
+        #expect(!PhonePaste.isAllowPaste("Don't Allow Paste"))
+    }
+}
+
+private actor Counter {
+    var running = 0
+    var peak = 0
+    var order: [Int] = []
+    func enter(_ id: Int) { running += 1; peak = max(peak, running); order.append(id) }
+    func leave() { running -= 1 }
+}
+
+@Test func readingsOfOneDeviceTakeTurnsAndTheOthersDoNot() async throws {
+    let gate = ReadingGate()
+    let counter = Counter()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for id in 0..<4 {
+            group.addTask {
+                try await gate.one(at: "phone") {
+                    await counter.enter(id)
+                    try await Task.sleep(for: .milliseconds(30))
+                    await counter.leave()
+                }
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await group.waitForAll()
+    }
+    #expect(await counter.peak == 1)
+    #expect(await counter.order == [0, 1, 2, 3])
+
+    let other = Counter()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for id in ["a", "b"] {
+            group.addTask {
+                try await gate.one(at: id) {
+                    await other.enter(0)
+                    try await Task.sleep(for: .milliseconds(50))
+                    await other.leave()
+                }
+            }
+        }
+        try await group.waitForAll()
+    }
+    #expect(await other.peak == 2)
 }

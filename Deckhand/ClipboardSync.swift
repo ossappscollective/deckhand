@@ -85,6 +85,27 @@ enum AndroidKeyMap {
         116: 92, 121: 93       // page up / down
     ]
 
+    /// An arrow of the Mac with what is held, as the Android key and meta state that do the same: Shift selects, Option moves by a word
+    /// (Ctrl on Android), Command goes to the start or end of the line (Home, End) or, with up and down, of the text (Ctrl + Home, End).
+    static func arrow(_ macKeyCode: UInt16, shift: Bool, option: Bool, command: Bool) -> (keyCode: Int, meta: Int)? {
+        guard (123...126).contains(macKeyCode), var keyCode = special[macKeyCode] else { return nil }
+        var meta = shift ? metaShift : 0
+        switch macKeyCode {
+        case 123, 124:
+            if command { keyCode = macKeyCode == 123 ? 122 : 123 } else if option { meta |= metaCtrl }
+        default:
+            if command { keyCode = macKeyCode == 126 ? 122 : 123; meta |= metaCtrl }
+        }
+        return (keyCode, meta)
+    }
+
+    /// `KEYCODE_A` to `KEYCODE_Z` for a letter.
+    static func letter(_ character: String) -> Int? {
+        guard character.count == 1, let scalar = character.unicodeScalars.first, ("a"..."z").contains(Character(scalar)) else { return nil }
+        return keyA + Int(scalar.value) - 97
+    }
+
+    static let metaShift = 0x1
     static let copy = 278
     static let cut = 277
     static let keyA = 29

@@ -152,6 +152,14 @@ public struct AndroidInput: Sendable {
         try await input(["keyevent", "\(keyCode)"])
     }
 
+    /// A key with modifiers held, as `meta` says (`META_SHIFT_ON` 0x1, `META_ALT_ON` 0x2, `META_CTRL_ON` 0x1000): `input keycombination`,
+    /// which Android 12 and later has.
+    public func press(keyCode: Int, meta: Int) async throws {
+        let modifiers = [(0x1, 59), (0x1000, 113), (0x2, 57)].filter { meta & $0.0 != 0 }.map(\.1)   // left shift, left ctrl, left alt
+        guard !modifiers.isEmpty else { return try await press(keyCode: keyCode) }
+        try await input(["keycombination"] + (modifiers + [keyCode]).map(String.init))
+    }
+
     private func input(_ arguments: [String]) async throws {
         try await runner.run(sdk.adbPath, ["-s", serial, "shell", "input"] + arguments)
     }

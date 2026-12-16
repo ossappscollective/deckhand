@@ -8,8 +8,27 @@ struct PlatformBadge: View {
     var size: CGFloat = 13
 
     var body: some View {
+        PlatformMark(platform: device.platform, size: size).help(Self.label(for: device))
+    }
+
+    static func label(for device: Device) -> String {
+        switch (device.platform, device.isPhysical) {
+        case (.ios, false): "iOS simulator"
+        case (.ios, true): "iPhone or iPad"
+        case (.android, false): "Android emulator"
+        case (.android, true): "Android phone"
+        }
+    }
+}
+
+/// The logo of a platform alone, for what only one of the two has: a tile of the tools, a row of a panel.
+struct PlatformMark: View {
+    let platform: Platform
+    var size: CGFloat = 13
+
+    var body: some View {
         Group {
-            switch device.platform {
+            switch platform {
             case .ios:
                 Image(systemName: "apple.logo").font(.system(size: size)).foregroundStyle(.primary)
             case .android:
@@ -22,16 +41,6 @@ struct PlatformBadge: View {
             }
         }
         .frame(width: size + 2, height: size + 2)
-        .help(Self.label(for: device))
-    }
-
-    static func label(for device: Device) -> String {
-        switch (device.platform, device.isPhysical) {
-        case (.ios, false): "iOS simulator"
-        case (.ios, true): "iPhone or iPad"
-        case (.android, false): "Android emulator"
-        case (.android, true): "Android phone"
-        }
     }
 }
 

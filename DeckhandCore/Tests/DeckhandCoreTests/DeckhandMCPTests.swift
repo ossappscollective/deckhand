@@ -789,3 +789,21 @@ func designTools() async throws {
     #expect(missing.isError)
     #expect(try await harness.call("measure", ["device": "emulator-5554"]).isError)
 }
+
+@Suite struct PhoneTreeTests {
+    @Test func aPhonesTreeIsInPointsAndTakesTheScaleOfItsScreenshot() throws {
+        // an iPhone's tree has the screen in points only, and no pixel size
+        let json = """
+            {"role":"AXApplication","label":"","screen":{"width":390,"height":844,"orientation":"portrait"},
+             "children":[{"role":"AXButton","label":"Safari","hidden":false,"enabled":true,
+                          "frame":{"x":100,"y":200,"width":50,"height":60},"children":[]}]}
+            """
+        let points = try #require(BaguetteTreeParser.parse(json))
+        #expect(points.size == ScreenSize(width: 390, height: 844))
+        let tree = try #require(BaguetteTreeParser.parse(json, fallbackPixels: ScreenSize(width: 1170, height: 2532)))
+        #expect(tree.scale == 3)
+        #expect(tree.size == ScreenSize(width: 1170, height: 2532))
+        let safari = try #require(tree.elements.first { $0.label == "Safari" })
+        #expect(safari.x == 300 && safari.y == 600 && safari.width == 150 && safari.height == 180)
+    }
+}

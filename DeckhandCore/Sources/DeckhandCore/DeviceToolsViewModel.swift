@@ -342,6 +342,12 @@ public final class DeviceToolsViewModel {
         case .install(let source): try await tools.install(device, source: source); return "Installed app"
         case .launch(let app): try await tools.launch(device, app: app); return nil
         case .uninstall(let app): try await tools.uninstall(device, app: app); return "Uninstalled \(app)"
+        case .stopApp(let app): try await tools.terminate(device, app: app); return nil
+        case .appearance(let dark): try await tools.setAppearance(device, dark: dark); return dark ? "Dark mode on" : "Light mode on"
+        case .openURL(let url): try await tools.openURL(device, url); return "Opened URL"
+        case .location(let latitude, let longitude): try await tools.setLocation(device, latitude: latitude, longitude: longitude); return "Location set"
+        case .clearLocation: try await tools.clearLocation(device); return "Location cleared"
+        case .reboot: try await tools.reboot(device); return "Rebooting"
         default: return nil
         }
     }

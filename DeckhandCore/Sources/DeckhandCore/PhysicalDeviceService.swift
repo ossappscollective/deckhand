@@ -56,6 +56,38 @@ public enum DeviceCtlParser {
         let result: Result
     }
 
+    private struct AppURLsRoot: Decodable {
+        struct Result: Decodable {
+            struct App: Decodable { let bundleIdentifier: String; let url: String? }
+            let apps: [App]
+        }
+        let result: Result
+    }
+
+    /// Where each app is on the phone, by bundle identifier.
+    public static func appURLs(json: String) -> [String: String] {
+        guard let root = try? JSONDecoder().decode(AppURLsRoot.self, from: Data(json.utf8)) else { return [:] }
+        return Dictionary(root.result.apps.compactMap { app in app.url.map { (app.bundleIdentifier, $0) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private struct ProcessesRoot: Decodable {
+        struct Result: Decodable {
+            struct Process: Decodable { let executable: String?; let processIdentifier: Int }
+            let runningProcesses: [Process]
+        }
+        let result: Result
+    }
+
+    /// The process that is the app's own program, and not one of its extensions or the helpers inside it.
+    public static func processID(ofAppAt bundleURL: String, json: String) -> Int? {
+        guard let root = try? JSONDecoder().decode(ProcessesRoot.self, from: Data(json.utf8)) else { return nil }
+        let prefix = bundleURL.hasSuffix("/") ? bundleURL : bundleURL + "/"
+        return root.result.runningProcesses.first { process in
+            guard let executable = process.executable, executable.hasPrefix(prefix) else { return false }
+            return !executable.dropFirst(prefix.count).contains("/")
+        }?.processIdentifier
+    }
+
     public static func parseApps(json: String) throws -> [InstalledApp] {
         try JSONDecoder().decode(AppsRoot.self, from: Data(json.utf8)).result.apps
             .map { InstalledApp(id: $0.bundleIdentifier, name: $0.name ?? $0.bundleIdentifier,
