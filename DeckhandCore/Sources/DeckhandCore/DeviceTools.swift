@@ -36,6 +36,8 @@ public enum DeviceTool: Sendable, Equatable {
     case rotate
     case rotateLeft
     case animations(enabled: Bool)
+    /// Switches an accessibility setting of a simulator or an Android device (see `AccessibilityOption`).
+    case accessibility(AccessibilityOption, enabled: Bool)
     case showTaps(enabled: Bool)
     case reboot
     case shell
@@ -83,6 +85,7 @@ public enum DeviceTool: Sendable, Equatable {
 
     /// Physical devices lack the emulator console and most simulator-only switches.
     public func isSupported(for device: Device) -> Bool {
+        if case .accessibility(let option, _) = self { return option.isSupported(for: device) }
         guard device.isPhysical else { return isSupported(on: device.platform) }
         switch (device.platform, self) {
         case (.ios, .screenshot), (.ios, .startRecording), (.ios, .stopRecording), (.ios, .install),
@@ -95,6 +98,7 @@ public enum DeviceTool: Sendable, Equatable {
 
     public func isSupported(on platform: Platform) -> Bool {
         switch self {
+        case .accessibility(let option, _): option.isSupported(on: platform)
         case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch: platform == .ios
         case .animations, .scrcpy, .pushFile, .share: platform == .android
         default: true
@@ -322,6 +326,25 @@ public struct SimulatorTools: Sendable {
 
     public func changeTextSize(_ device: Device, larger: Bool) async throws {
         try await simctl(["ui", device.id, "content_size", larger ? "increment" : "decrement"])
+    }
+
+    /// Writes the preference (or asks `simctl ui` for increased contrast). Apps that are running keep what they read when they
+    /// started: they see it after they are started again.
+    public func setAccessibility(_ device: Device, _ option: AccessibilityOption, enabled: Bool) async throws {
+        if option == .increaseContrast {
+            try await simctl(["ui", device.id, "increase_contrast", enabled ? "enabled" : "disabled"])
+        } else if let key = option.simulatorKey {
+            try await simctl(["spawn", device.id, "defaults", "write", "com.apple.Accessibility", key, "-bool", enabled ? "true" : "false"])
+        } else {
+            throw MCPToolError("\(option.title) is not a setting of an iOS simulator.")
+        }
+    }
+
+    public func accessibility(_ device: Device) async -> Set<AccessibilityOption> {
+        // a domain that was never written is not there to read
+        let defaults = (try? await simctl(["spawn", device.id, "defaults", "read", "com.apple.Accessibility"])) ?? ""
+        let contrast = (try? await simctl(["ui", device.id, "increase_contrast"]))?.trimmingCharacters(in: .whitespacesAndNewlines) == "enabled"
+        return AccessibilityState.simulator(defaults: defaults, increasedContrast: contrast)
     }
 
     /// One JPEG frame of the screen, for the polling mirror.
@@ -588,6 +611,28 @@ public struct EmulatorTools: Sendable {
         let index = Self.fontScales.enumerated().min { abs($0.element - current) < abs($1.element - current) }?.offset ?? 1
         let next = Self.fontScales[min(max(index + (larger ? 1 : -1), 0), Self.fontScales.count - 1)]
         try await adb(device, ["shell", "settings", "put", "system", "font_scale", String(next)])
+    }
+
+    public func setAccessibility(_ device: Device, _ option: AccessibilityOption, enabled: Bool) async throws {
+        func put(_ key: String, _ value: String) async throws { try await adb(device, ["shell", "settings", "put", "secure", key, value]) }
+        switch option {
+        case .reduceMotion: try await setAnimations(device, enabled: !enabled)
+        case .increaseContrast: try await put("high_text_contrast_enabled", enabled ? "1" : "0")
+        case .invertColors: try await put("accessibility_display_inversion_enabled", enabled ? "1" : "0")
+        case .grayscale:
+            // the color correction setting, in its monochromacy mode
+            if enabled { try await put("accessibility_display_daltonizer", "0") }
+            try await put("accessibility_display_daltonizer_enabled", enabled ? "1" : "0")
+        case .boldText: try await put("font_weight_adjustment", enabled ? "300" : "0")
+        case .reduceTransparency, .differentiateWithoutColor, .buttonShapes:
+            throw MCPToolError("\(option.title) is not a setting of Android.")
+        }
+    }
+
+    public func accessibility(_ device: Device) async -> Set<AccessibilityOption> {
+        let secure = (try? await adb(device, ["shell", "settings", "list", "secure"])) ?? ""
+        let global = (try? await adb(device, ["shell", "settings", "list", "global"])) ?? ""
+        return AccessibilityState.android(secure: secure, global: global)
     }
 
     public func openURL(_ device: Device, _ url: String) async throws {

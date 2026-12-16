@@ -103,6 +103,15 @@ public final class DeviceToolsViewModel {
 
     public func isWorking(on device: Device) -> Bool { working[device.id] != nil }
 
+    /// The accessibility settings that are on for a device now.
+    public func accessibility(of device: Device) async -> Set<AccessibilityOption> {
+        switch (device.platform, device.isPhysical) {
+        case (.ios, false): await SimulatorTools(runner: runner).accessibility(device)
+        case (.android, _): await (try? emulatorTools())?.accessibility(device) ?? []
+        case (.ios, true): []
+        }
+    }
+
     public func activity(for device: Device) -> Activity? { activities[device.id] }
 
     /// What the last action on `device` said, while it is still worth showing.
@@ -308,6 +317,9 @@ public final class DeviceToolsViewModel {
             didRotate?(device, clockwise)
             return nil
         case .showTaps(let enabled): return setTapsShown(enabled, on: device)
+        case .accessibility(let option, let enabled):
+            try await tools.setAccessibility(device, option, enabled: enabled)
+            return "\(option.title) \(enabled ? "on" : "off")" + (option == .increaseContrast ? "" : ". Apps that are running read it again when they start")
         case .reboot: try await tools.reboot(device); return "Rebooted"
         case .clearData(let app): try await tools.clearData(device, app: app); return "Cleared data of \(app)"
         case .shell, .scrcpy, .animations, .pushFile, .share: return nil
@@ -356,6 +368,9 @@ public final class DeviceToolsViewModel {
         case .rotate: try await tools.rotate(device); didRotate?(device, true); return nil
         case .rotateLeft: try await tools.rotate(device, clockwise: false); didRotate?(device, false); return nil
         case .animations(let enabled): try await tools.setAnimations(device, enabled: enabled); return enabled ? "Animations on" : "Animations off"
+        case .accessibility(let option, let enabled):
+            try await tools.setAccessibility(device, option, enabled: enabled)
+            return "\(option.title) \(enabled ? "on" : "off")"
         case .showTaps(let enabled): try await tools.setShowTaps(device, enabled: enabled); return setTapsShown(enabled, on: device)
         case .reboot: try await tools.reboot(device); return "Rebooting"
         case .shell: try await tools.openShell(device); return nil
