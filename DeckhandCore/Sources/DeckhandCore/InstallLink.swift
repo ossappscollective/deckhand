@@ -10,6 +10,26 @@ public struct InstallRequest: Equatable, Sendable {
         self.url = url
         self.platform = platform
     }
+
+    /// Whether a device can take this build: it is running, it is of the platform of the link, and on iOS the file is the kind it
+    /// runs (an `.ipa` is for a phone, a `.tar.gz` of a simulator build is for a simulator).
+    public func fits(_ device: Device) -> Bool {
+        guard device.state == .running else { return false }
+        if let platform, device.platform != platform { return false }
+        guard device.platform == .ios else { return true }
+        let path = url.path.lowercased()
+        if path.hasSuffix(".ipa") { return device.isPhysical }
+        if path.hasSuffix(".tar.gz") || path.hasSuffix(".tgz") { return !device.isPhysical }
+        return true
+    }
+
+    /// The devices of `devices` that can take it, in order.
+    public func targets(among devices: [Device]) -> [Device] { devices.filter(fits) }
+
+    /// What is ticked when the list opens: the simulators and emulators. A phone on a cable has to be asked for.
+    public func preselected(among devices: [Device]) -> Set<String> {
+        Set(targets(among: devices).filter { !$0.isPhysical }.map(\.id))
+    }
 }
 
 public enum InstallLink {

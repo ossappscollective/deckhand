@@ -51,6 +51,36 @@ extension DeckhandMCP {
                 let device = try await device(arguments)
                 return try await perform(.animations(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
             },
+            MCPTool(name: "set_accessibility",
+                    description: "Switches an accessibility setting, to check an app against it: reduce_motion, reduce_transparency, "
+                        + "increase_contrast, differentiate_without_color, button_shapes and invert_colors on an iOS simulator; reduce_motion "
+                        + "(the animation scales), increase_contrast, invert_colors, grayscale and bold_text on an Android device. "
+                        + "accessibility_settings says which a device has and which are on. An iOS app that is running reads a setting when it "
+                        + "starts: relaunch_app after.",
+                    properties: ["device": Schema.device,
+                                 "setting": Schema.string("The setting.", options: AccessibilityOption.allCases.map(\.rawValue)),
+                                 "enabled": Schema.boolean("true to switch it on.")],
+                    required: ["setting", "enabled"]) { arguments in
+                let device = try await device(arguments)
+                let name = try arguments.string("setting")
+                guard let option = AccessibilityOption(rawValue: name) else {
+                    throw MCPToolError("Setting is one of: \(AccessibilityOption.allCases.map(\.rawValue).joined(separator: ", ")).")
+                }
+                guard option.isSupported(for: device) else {
+                    let has = AccessibilityOption.options(for: device.platform).map(\.rawValue).joined(separator: ", ")
+                    throw MCPToolError("\(option.title) is not a setting of this device.\(device.isPhysical && device.platform == .ios ? " An iPhone or iPad on a cable has none." : " It has: \(has).")")
+                }
+                return try await perform(.accessibility(option, enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
+            },
+            MCPTool(name: "accessibility_settings",
+                    description: "Lists the accessibility settings a device has (see set_accessibility) and which of them are on.",
+                    properties: ["device": Schema.device]) { arguments in
+                let device = try await device(arguments)
+                let options = AccessibilityOption.allCases.filter { $0.isSupported(for: device) }
+                guard !options.isEmpty else { throw MCPToolError("An iPhone or iPad on a cable has no accessibility settings to switch from here.") }
+                let on = await tools.accessibility(of: device)
+                return .text(options.map { "\($0.rawValue): \(on.contains($0) ? "on" : "off")" }.joined(separator: "\n"))
+            },
             MCPTool(name: "set_show_taps",
                     description: "Shows a dot where the screen is touched, for recordings: in Deckhand\u{2019}s mirror under the pointer (taps made by the "
                         + "`tap` tool draw none), and on Android the system\u{2019}s own dots for a finger on the device.",
