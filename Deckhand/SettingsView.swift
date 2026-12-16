@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.menuBarIndicatorKey) private var menuBarIndicator = MenuBarIndicator.iconAndCount
     @AppStorage(Preferences.deviceClickKey) private var deviceClick = DeviceOpenMode.deckhand
     @AppStorage(Preferences.showPhysicalDevicesKey) private var showPhysicalDevices = true
+    @AppStorage(PhoneKeyboardSetting.defaultsKey) private var phoneKeyboard = PhoneKeyboardSetting.automatic.rawValue
     @AppStorage(Preferences.syncClipboardKey) private var syncClipboard = true
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
@@ -58,6 +59,12 @@ struct SettingsView: View {
             Section("Physical devices") {
                 Toggle("Show connected iPhones, iPads and Android phones", isOn: $showPhysicalDevices)
                 Text("Uses adb and devicectl. Turn off to only list simulators and emulators.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Keyboard layout of iPhones", selection: $phoneKeyboard) {
+                    ForEach(PhoneKeyboardSetting.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                Text("An iPhone reads the keys Deckhand types with the layout of its hardware keyboard (Settings, General, Keyboard, Hardware Keyboard), which follows its region: a French phone reads w as z. Automatic follows this Mac's region. Takes effect the next time the phone's mirror or an assistant starts typing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

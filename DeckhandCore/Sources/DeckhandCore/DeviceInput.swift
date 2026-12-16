@@ -69,7 +69,7 @@ public enum DeviceInputEvent: Sendable {
 
 /// Touch, keys and text for a running device, with no mirror open: `adb shell input` for Android, and Baguette's input
 /// process for a simulator or an iPhone on a cable (one for each, kept while it runs, because starting one costs about a second;
-/// an iPhone takes touches only).
+/// an iPhone takes touches, and keys when Baguette has them for phones, `SimulatorInputSession.phoneKeys`).
 /// Coordinates are screen pixels, the space of `DeviceScreen`'s pictures.
 public final class DeviceInput: @unchecked Sendable {
     private let runner: any ShellRunner
@@ -152,9 +152,14 @@ public final class DeviceInput: @unchecked Sendable {
             }
             try await android(device).type(text)
         case (.ios, true):
-            // a phone takes touches only: the text is typed by touching the keys of its keyboard (read once), and what the keys do not
-            // have (an emoji, a letter the keyboard lacks) goes through the pasteboard and the Paste of the field's menu
             let (session, _) = try await simulator(device)
+            // the phone's own keyboard through Baguette's HID keys: fast, and no keyboard to read
+            if await session.phoneKeys(text) {
+                await phoneTyper.forget(device)
+                break
+            }
+            // an older Baguette gives a phone touches only: the text is typed by touching the keys of its keyboard (read once), and
+            // what the keys do not have (an emoji, a letter the keyboard lacks) goes through the pasteboard and the Paste of the field's menu
             guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Typing on an iPhone") }
             let (runner, screen) = (self.runner, self.screen)
             try await phoneTyper.type(text, on: device, session: session, screen: screen, paste: { piece in
@@ -174,13 +179,17 @@ public final class DeviceInput: @unchecked Sendable {
         case (.android, _):
             try await android(device).press(keyCode: key.androidCode)
         case (.ios, true):
-            // the keys of its keyboard are what a phone has: Return and Backspace through them, nothing else
-            guard key == .enter || key == .backspace else { throw Self.noKeys }
             let (session, _) = try await simulator(device)
+            let text = key == .enter ? "\n" : "\u{8}"
+            if let code = Self.keyCode(of: key), await session.phoneKey(code: code) {
+                await phoneTyper.forget(device)
+                break
+            }
+            // without keys of its own, a phone has the keys of its keyboard on the screen: Return and Backspace through them, nothing else
+            guard key == .enter || key == .backspace else { throw Self.noKeys }
             let (runner, screen) = (self.runner, self.screen)
             guard let baguette = locateBaguette() else { throw MissingToolError(.baguette, for: "Pressing a key on an iPhone") }
-            try await phoneTyper.type(key == .enter ? "\n" : "\u{8}", on: device, session: session, screen: screen,
-                                      paste: { piece in
+            try await phoneTyper.type(text, on: device, session: session, screen: screen, paste: { piece in
                 try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
             })
         case (.ios, false):
@@ -222,9 +231,25 @@ public final class DeviceInput: @unchecked Sendable {
         ended.forEach { $0.stop() }
     }
 
+    /// The W3C `KeyboardEvent.code` of a key a keyboard has (not the phone's own buttons).
+    private static func keyCode(of key: DeviceKey) -> String? {
+        switch key {
+        case .enter: "Enter"
+        case .backspace: "Backspace"
+        case .tab: "Tab"
+        case .escape: "Escape"
+        case .up: "ArrowUp"
+        case .down: "ArrowDown"
+        case .left: "ArrowLeft"
+        case .right: "ArrowRight"
+        case .home, .back, .lock, .appSwitcher, .volumeUp, .volumeDown: nil
+        }
+    }
+
     private static let noKeys = MCPToolError(
-        "A real iPhone or iPad takes touches only (through Baguette): no keys or buttons from the Mac, except Return and Backspace, which "
-        + "touch the on-screen keyboard (it has to be up). type_text works the same way.")
+        "This Baguette gives a real iPhone or iPad touches only: no keys or buttons from the Mac, except Return and Backspace, which "
+        + "touch the on-screen keyboard (it has to be up), and type_text works the same way. A Baguette with keys for phones "
+        + "(see Deckhand's guide) types as a keyboard does, with Tab, Escape and the arrows too.")
 
     private func android(_ device: Device) throws -> AndroidInput {
         guard let sdk = locateSDK() else {

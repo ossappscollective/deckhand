@@ -86,3 +86,21 @@ import Testing
         #expect(plan.touches.map(\.name) == ["a", "b"] && plan.consumed == 2 && plan.stop == .missing("5"))
     }
 }
+
+@Test func theAutomaticPhoneKeyboardFollowsTheRegionOfTheMac() {
+    #expect(PhoneKeyboardSetting.automatic.resolved(region: "FR") == .frenchAzerty)
+    #expect(PhoneKeyboardSetting.automatic.resolved(region: "US") == .us)
+    #expect(PhoneKeyboardSetting.automatic.resolved(region: nil) == .us)
+    // a layout that was chosen is not second-guessed
+    #expect(PhoneKeyboardSetting.us.resolved(region: "FR") == .us)
+    #expect(PhoneKeyboardSetting.frenchAzerty.resolved(region: "US") == .frenchAzerty)
+}
+
+@Test func aShortcutUsesTheKeyThatTypesTheLetterOnThePhonesLayout() {
+    #expect(PhoneKeyboardSetting.us.keyCode(forLetter: "a", region: "FR") == "KeyA")
+    #expect(PhoneKeyboardSetting.frenchAzerty.keyCode(forLetter: "a", region: "US") == "KeyQ")
+    #expect(PhoneKeyboardSetting.frenchAzerty.keyCode(forLetter: "z", region: nil) == "KeyW")
+    #expect(PhoneKeyboardSetting.frenchAzerty.keyCode(forLetter: "c", region: nil) == "KeyC")
+    #expect(PhoneKeyboardSetting.automatic.keyCode(forLetter: "A", region: "FR") == "KeyQ")
+    #expect(PhoneKeyboardSetting.us.keyCode(forLetter: "1", region: nil) == nil)
+}
