@@ -128,6 +128,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **The question of an install link closes when you answer it, and takes several devices**: the sheet that opens for an `expo-orbit://` link used to stay open with its result after the install, and offered one device. It now lists every running simulator, emulator and phone that can take the build, with a box each (simulators and emulators ticked, a phone on a cable not), and **Download & Install** closes it and installs on all that are ticked at once; a banner over the window says what it is doing and how it went, also for a device that is not on the stage.
 - **An Android phone is found with adb alone**: with only `brew install --cask android-platform-tools`, Deckhand said "Android SDK not found" whatever path was set. An SDK is anything with adb now, the adb on the PATH or in Homebrew's folders is found when no path is set, and no emulator means no virtual devices instead of an error.
 - **A real Android phone's helper app no longer flashes on the screen**: slowing its network, or starting and stopping its capture, opened the Deckhand helper app and closed it again at each command. The commands now go to an activity with no window.
 - **Requests that failed when a simulator's network went back to No Limit**: Deckhand closed its proxy before it put the Mac's proxy setting back, so what the simulator's apps still sent to it (an open connection, a request on its way) failed until they noticed. The setting goes back first now, and the proxy answers for a moment longer.
