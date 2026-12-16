@@ -3,6 +3,7 @@ import DeckhandCore
 
 struct SettingsView: View {
     @AppStorage(Preferences.sdkPathKey) private var androidSdkPath = ""
+    @AppStorage("mcpClient") private var clientRaw = MCPClient.claudeCode.rawValue
     @AppStorage(Preferences.muteAudioKey) private var muteAudio = false
     @AppStorage(Preferences.hostGraphicsKey) private var hostGraphics = true
     @AppStorage(Preferences.extraArgumentsKey) private var extraArguments = ""
@@ -275,7 +276,7 @@ struct SettingsView: View {
         @Bindable var mcp = mcp
         Section("AI assistants") {
             Toggle("Let AI assistants drive devices (MCP server)", isOn: $mcp.isEnabled)
-            Text("Claude Code, Cursor and other MCP clients can then list and boot devices, look at their screen, tap and type, install apps, read logs and record network traffic. Deckhand listens on this Mac only (127.0.0.1), and a client needs the token below.")
+            Text("Claude Code, Codex, opencode, Cursor and other MCP clients can then list and boot devices, look at their screen, tap and type, install apps, read logs and record network traffic. Deckhand listens on this Mac only (127.0.0.1), and a client needs the token below.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Read-only: the AI can look but not change anything", isOn: $mcp.isReadOnly)
@@ -302,11 +303,21 @@ struct SettingsView: View {
         }
 
         Section("Connect a client") {
+            let client = MCPClient(rawValue: clientRaw) ?? .claudeCode
             LabeledContent("Address") { Text(mcp.endpoint).textSelection(.enabled).font(.system(.caption, design: .monospaced)) }
-            HStack {
-                Button("Copy Claude Code Command") { mcp.copy(mcp.claudeCodeCommand) }
-                Button("Copy JSON Config") { mcp.copy(mcp.jsonConfig) }
+            Picker("Assistant", selection: $clientRaw) {
+                ForEach(MCPClient.allCases) { Text($0.title).tag($0.rawValue) }
             }
+            Text(client.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(mcp.preview(for: client))
+                .font(.system(size: 10.5, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            Button("Copy for \(client.title)") { mcp.copy(mcp.snippet(for: client)) }
             HStack {
                 Button("Copy Token") { mcp.copy(mcp.token) }
                 Button("New Token…") { mcp.regenerateToken() }
