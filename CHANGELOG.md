@@ -6,6 +6,8 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **More tools work on a whole group of devices**: with **All** chosen in the tools column, **Apps** (launch, stop, relaunch or clear the data of an app by its id), **Share**, **Notifications** (a notification of the system on Android, a push for an app on a simulator) and **Tools** (reboot) now act on every device, where they were for one device only.
+- **A tile that only one platform has says so**: Share and APK Library carry the Android robot, and so do the rows of the Display card that only one platform has (Animations, Status bar).
 - **Connect any assistant to the MCP server**: Settings › MCP has a menu with Claude Code (now with `--scope user`, so it works in every project), Codex, opencode, Gemini CLI, Cursor, VS Code and Claude Desktop, with the command or the file entry for each and where it goes.
 - MCP tools `received_from_devices` (what devices shared to the Mac: the text, or the path of the file) and `shared_folders` (the Mac folders the devices can open).
 - **Accessibility settings to check an app against**: the new **Accessibility** tile has a switch for each setting the device has. An iOS simulator takes Reduce motion, Reduce transparency, Increase contrast, Differentiate without color, Button shapes and Invert colors; an Android emulator or phone takes Reduce motion (the animation scales), Increase contrast, Invert colors, Grayscale and Bold text. The switches show what is on, and with several devices in **All** one switch sets them all. An iOS app that is running reads a setting when it starts, so start it again. MCP gets `set_accessibility` and `accessibility_settings`.
