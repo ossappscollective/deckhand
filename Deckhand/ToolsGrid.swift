@@ -5,7 +5,7 @@ import SwiftUI
 /// The tools of a device, each a tile of the grid with its panel under it.
 enum ToolSection: String, CaseIterable, Hashable {
     case apps, install, url, share, library
-    case location, display, network, notifications, permissions, camera, hardware
+    case location, display, accessibility, network, notifications, permissions, camera, hardware
     case capture, design
     case tools, device
 
@@ -25,7 +25,7 @@ enum ToolSection: String, CaseIterable, Hashable {
     var group: Group {
         switch self {
         case .apps, .install, .url, .share, .library: .run
-        case .location, .display, .network, .notifications, .permissions, .camera, .hardware: .conditions
+        case .location, .display, .accessibility, .network, .notifications, .permissions, .camera, .hardware: .conditions
         case .capture, .design: .look
         case .tools, .device: .device
         }
@@ -40,6 +40,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .library: "shippingbox"
         case .location: "location"
         case .display: "paintbrush"
+        case .accessibility: "accessibility"
         case .network: "gauge.with.dots.needle.33percent"
         case .notifications: "bell"
         case .permissions: "hand.raised"
@@ -62,6 +63,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .library: "APK Library"
         case .location: "Location"
         case .display: "Display & Developer"
+        case .accessibility: "Accessibility"
         case .network: "Network"
         case .notifications: "Notifications"
         case .permissions: "Permissions & Language"
@@ -83,6 +85,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .permissions: "Permissions"
         case .hardware: device.platform == .ios ? "Face ID" : "Emulator"
         case .display: "Display"
+        case .accessibility: "Access"
         default: title(for: device)
         }
     }

@@ -88,6 +88,26 @@ final class InstallRequestCenter {
     var pending: InstallRequest?
     /// Bumped on every link so the menu bar label can open the window.
     private(set) var openCount = 0
+    /// The devices a build is being downloaded to and installed on, after the question was answered.
+    private(set) var installing: [Device] = []
+    /// What the last install said, until it is dismissed.
+    private(set) var outcome: DeviceToolsViewModel.Message?
+
+    /// Installs the build on each of `devices`, side by side, in the background: the question is closed by now, and the result is
+    /// told by `outcome` (a device that is not on the stage has no pane to tell it).
+    func install(_ request: InstallRequest, on devices: [Device], using tools: DeviceToolsViewModel) {
+        guard !devices.isEmpty else { return }
+        outcome = nil
+        installing = devices
+        Task {
+            await tools.perform(.install(request.url.absoluteString), on: devices)
+            installing = []
+            outcome = tools.message ?? DeviceToolsViewModel.Message(
+                text: devices.count == 1 ? "Installed on \(devices[0].name)" : "Installed on \(devices.count) devices", isError: false)
+        }
+    }
+
+    func dismissOutcome() { outcome = nil }
 
     func receive(_ request: InstallRequest) {
         pending = request

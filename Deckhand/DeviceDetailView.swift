@@ -79,6 +79,7 @@ struct DeviceManageContent: View {
         if !targets.isGroup, device.platform == .android { result.append(.library) }
         if targets.offers(.location(latitude: 0, longitude: 0)) { result.append(.location) }
         if targets.offers(.appearance(dark: true)) { result.append(.display) }
+        if AccessibilityOption.allCases.contains(where: { targets.offers(.accessibility($0, enabled: true)) }) { result.append(.accessibility) }
         result.append(.network)
         if !targets.isGroup, !device.isPhysical || device.platform == .android { result += [.notifications, .permissions] }
         if !targets.isGroup, device.platform == .ios && !device.isPhysical { result.append(.camera) }
@@ -195,6 +196,7 @@ struct DeviceManageContent: View {
         case .library: ApkLibrarySection(device: device, usable: usable)
         case .location: LocationToolView(targets: targets.devices, model: location)
         case .display: DisplayToolsView(targets: targets)
+        case .accessibility: AccessibilityToolsView(targets: targets)
         case .network: NetworkToolsView(targets: targets)
         case .notifications: NotificationsView(device: device)
         case .permissions: PermissionsView(device: device)
@@ -462,6 +464,62 @@ private struct DisplayToolsView: View {
 
     private func run(_ tool: DeviceTool) {
         Task { await tools.perform(tool, on: targets.devices) }
+    }
+}
+
+/// The accessibility settings a person can switch on, for checking an app against them: one switch for each that the devices have.
+private struct AccessibilityToolsView: View {
+    let targets: ToolTargets
+    @Environment(DeviceToolsViewModel.self) private var tools
+    /// What is on, as the first running device says.
+    @State private var on: Set<AccessibilityOption> = []
+    @State private var loaded = false
+
+    private var reader: Device? { targets.devices.first { $0.state == .running } }
+
+    private var options: [AccessibilityOption] {
+        AccessibilityOption.allCases.filter { targets.offers(.accessibility($0, enabled: true)) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(options) { option in
+                Toggle(isOn: Binding(get: { on.contains(option) }, set: { set(option, $0) })) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(option.title).font(.system(size: 12))
+                        Text(option.detail(on: reader?.platform ?? targets.primary.platform))
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!loaded || reader == nil)
+            }
+            if targets.includes(.ios) {
+                Text("An iOS app that is running reads these when it starts: start it again to see a change.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if targets.devices.contains(where: { $0.platform == .ios && $0.isPhysical }) {
+                Text("An iPhone or iPad on a cable has no accessibility settings to switch from here.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: reader?.id) { await load() }
+    }
+
+    private func load() async {
+        guard let reader else { loaded = false; return }
+        on = await tools.accessibility(of: reader)
+        loaded = true
+    }
+
+    private func set(_ option: AccessibilityOption, _ enabled: Bool) {
+        if enabled { on.insert(option) } else { on.remove(option) }
+        let devices = targets.devices
+        Task {
+            await tools.perform(.accessibility(option, enabled: enabled), on: devices)
+            await load()
+        }
     }
 }
 
