@@ -250,6 +250,32 @@ extension DeckhandMCP {
                 let note = await network.setupMessage
                 return .text("\(device.name): \(conditions.name) (\(conditions.summary))." + (note.map { "\n\($0)" } ?? ""))
             },
+            MCPTool(name: "network_radios",
+                    description: "Switches the Wi-Fi, mobile data, Bluetooth, NFC or airplane mode of an Android device (emulator or "
+                        + "phone) on or off, to test an app without it, and says which radios are on afterwards. With no radio, only "
+                        + "reports them. An emulator has no NFC; a simulator has none of these.",
+                    properties: ["device": Schema.device,
+                                 "radio": Schema.string("The radio to switch.", options: AndroidRadio.allCases.map(\.rawValue)),
+                                 "enabled": Schema.boolean("true switches it on, false off. Required with radio.")]) { arguments in
+                let device = try await device(arguments)
+                guard await network.hasRadios(device) else { throw RadioError.notRunningAndroid(device.name) }
+                var states: [AndroidRadio: Bool]
+                if let name = try arguments.optionalString("radio") {
+                    guard let radio = AndroidRadio(rawValue: name) else {
+                        throw MCPToolError("Unknown radio “\(name)”. Use one of: " + AndroidRadio.allCases.map(\.rawValue).joined(separator: ", "))
+                    }
+                    guard try arguments.optionalBool("enabled") != nil else { throw MCPToolError("Say whether to switch \(radio.title) on: enabled true or false.") }
+                    let enabled = try arguments.bool("enabled", default: true)
+                    states = try await network.setRadio(radio, enabled: enabled, on: device)
+                    if let now = states[radio], now != enabled {
+                        throw MCPToolError("\(device.name) did not switch \(radio.title) \(enabled ? "on" : "off"): it is still \(now ? "on" : "off"). "
+                                           + Self.radioLines(states))
+                    }
+                } else {
+                    states = await network.radioStates(device)
+                }
+                return .text("\(device.name): " + Self.radioLines(states))
+            },
             MCPTool(name: "network_repair",
                     description: "Brings back the internet of an Android emulator that lost it (often after the Mac slept: names no longer "
                         + "resolve) without restarting it. It looks a name up from inside the emulator and, when that fails, points its "
@@ -267,6 +293,11 @@ extension DeckhandMCP {
                 return .text(report)
             }
         ]
+    }
+
+    static func radioLines(_ states: [AndroidRadio: Bool]) -> String {
+        let known = AndroidRadio.allCases.compactMap { radio in states[radio].map { "\(radio.title) \($0 ? "on" : "off")" } }
+        return known.isEmpty ? "the device did not report its radios." : known.joined(separator: ", ") + "."
     }
 
     @MainActor

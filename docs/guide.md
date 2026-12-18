@@ -154,6 +154,10 @@ A rule has an address with `*` for any text and `?` for one character (`https://
 
 **Repeat** sends a request again as it was; **Edit and Repeat…** changes the method, address, headers or body first. It is sent from the Mac, not through the proxy, without following redirects, and the answer is added to the list as a request of "Deckhand (repeat)".
 
+### Wi-Fi, mobile data, Bluetooth, NFC and airplane mode
+
+On an Android device that runs (emulator or phone), the **Connections** switches of the Network card and the **Radios** menu of the Network panel turn each of them on or off, to see how an app takes losing one. The state shown is what the device reports after the switch, so a radio that did not change (an emulator has no NFC) shows as it is. A simulator has none of these. MCP: `network_radios`.
+
 ### An emulator that lost its internet
 
 After the Mac sleeps, an Android emulator can stop resolving names while everything else looks fine: apps cannot load, `adb shell ping 8.8.8.8` answers, `ping example.com` says `unknown host`. The emulator finds the DNS servers of the Mac once, when it starts, and its own forwarder (the `10.0.2.3` that the device is given) then keeps asking a server that no longer answers. Restarting it was the only cure.
@@ -322,7 +326,7 @@ The server is part of the app and works on the same devices and models as the wi
 | App data | `app_files`, `app_file_read`, `app_file_save`, `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database`, `execute_app_database` |
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
-| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
+| Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_radios` (switch an Android device's Wi-Fi, mobile data, Bluetooth, NFC or airplane mode, or report them), `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
 | Sharing | `received_from_devices` (what devices shared to the Mac), `shared_folders` (the Mac folders devices can open); `send_file` and `share_to_app` put something on a device, and `share_to_app` with `com.deckhand.helper` shares from an Android device to the Mac |
 | Camera | `camera_start`, `camera_stop` (iOS simulators), `set_emulator_camera`, `set_virtual_scene_image` (Android emulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |

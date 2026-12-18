@@ -128,6 +128,7 @@ struct NetworkPanelView: View {
             Spacer()
             rulesButton
             conditionsMenu
+            if model.hasRadios(device) { RadiosMenu(device: device) }
             Button { showSetup.toggle() } label: {
                 Label("Set Up", systemImage: "checklist")
                     .labelStyle(.titleAndIcon).font(.system(size: 11)).fixedSize()
