@@ -509,6 +509,55 @@ struct DeckhandMCPTests {
         #expect(try await harness.call("network_repair", ["device": "SIM-1"]).isError)
     }
 
+    @Test("device_info says what an emulator is, with what it reports of itself")
+    func deviceInfo() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell \(DeviceInfoReader.androidScript)"] =
+            .success("ro.product.manufacturer=Google\nro.product.model=sdk_gphone64_arm64\nro.build.version.release=17\n"
+                     + "ro.build.version.sdk=37\nwm_size=Physical size: 1080x2400\nwm_density=Physical density: 420\n")
+        let result = try await harness.call("device_info", ["device": "pixel"])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text.contains("Console port"))
+        #expect(result.text.contains("5554"))
+        #expect(result.text.contains("Google sdk_gphone64_arm64"))
+        #expect(result.text.contains("17 (API 37)"))
+        #expect(result.text.contains("1080×2400, 420 dpi"))
+    }
+
+    @Test("device_info works on a device that is stopped, with what the list knows")
+    func deviceInfoOfAStoppedDevice() async throws {
+        let harness = await Harness()
+        harness.runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(
+            #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-5":[{"udid":"SIM-2","name":"iPad Air","state":"Shutdown","isAvailable":true,"dataPath":"/data/SIM-2","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch"}]}}"#)
+        let result = try await harness.call("device_info", ["device": "iPad Air"])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text.contains("SIM-2"))
+        #expect(result.text.contains("/data/SIM-2"))
+        #expect(result.text.contains("iOS 18.5"))
+    }
+
+    @Test("device_restart stops an emulator and starts it again from its saved state")
+    func deviceRestart() async throws {
+        let harness = await Harness()
+        // once it is killed, the emulator is gone from the list
+        harness.runner.responses["\(adb) devices"] = .success("List of devices attached\n")
+        let result = try await harness.call("device_restart", ["device": "pixel", "wait": false])
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text == "Restarting Pixel_8.")
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) emu kill"))
+        #expect(harness.runner.commands.contains { $0.hasPrefix("detached /sdk/emulator/emulator -avd Pixel_8") && !$0.contains("-no-snapshot-load") })
+    }
+
+    @Test("device_restart restarts a simulator without opening its window")
+    func deviceRestartOfASimulator() async throws {
+        let harness = await Harness()
+        let result = try await harness.call("device_restart", ["device": "iPhone 16", "wait": false])
+        #expect(!result.isError, "\(result.text)")
+        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl shutdown SIM-1"))
+        #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl boot SIM-1"))
+        #expect(!harness.runner.commands.contains { $0.hasPrefix("/usr/bin/open") })
+    }
+
     @Test("the library says it is empty")
     func library() async throws {
         let harness = await Harness()

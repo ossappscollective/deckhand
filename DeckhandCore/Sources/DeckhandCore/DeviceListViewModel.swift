@@ -187,8 +187,8 @@ public final class DeviceListViewModel {
         case .start, .startWithAlternateAudio: try await simulatorService.boot(device.id)
         case .startHeadless: try await simulatorService.boot(device.id, showsWindow: false)
         case .stop: try await simulatorService.shutdown(device.id)
-        // a simulator keeps its state in its data folder: starting it again is all there is to a restart
-        case .restart, .coldBoot: try await simulatorService.coldBoot(device)
+        case .restart: try await simulatorService.restart(device)
+        case .coldBoot: try await simulatorService.coldBoot(device)
         case .erase: try await simulatorService.erase(device)
         }
     }
