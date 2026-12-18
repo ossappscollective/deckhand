@@ -87,7 +87,8 @@ struct DeviceManageContent: View {
         if !targets.isGroup, !device.isPhysical { result.append(.hardware) }
         if targets.offers(.screenshot) { result.append(.capture) }
         if !targets.isGroup, targets.offers(.screenshot) { result.append(.design) }
-        if targets.isGroup ? targets.offers(.reboot) : targets.offers(.logs, .shell, .revealStorage, .scrcpy, .reboot) { result.append(.tools) }
+        // alone, a device always has its name and identifiers to copy here, whatever else it can do
+        if targets.isGroup ? targets.offers(.reboot) : true { result.append(.tools) }
         if !targets.isGroup, !device.isPhysical { result.append(.device) }
         return result
     }
@@ -749,6 +750,7 @@ private struct CaptureToolsView: View {
 private struct SystemToolsView: View {
     let device: Device
     @Environment(DeviceToolsViewModel.self) private var tools
+    @Environment(DeviceListViewModel.self) private var list
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -767,10 +769,16 @@ private struct SystemToolsView: View {
                 if device.platform == .android {
                     ToolButton(title: "scrcpy", systemImage: "rectangle.on.rectangle") { run(.scrcpy) }
                 }
+                if !device.isPhysical, device.state == .running {
+                    ToolButton(title: "Restart", systemImage: "arrow.clockwise") { Task { await list.perform(.restart, on: device) } }
+                        .help("Stops the \(device.platform == .ios ? "simulator" : "emulator") and starts it again from its saved state")
+                }
                 if DeviceTool.reboot.isSupported(for: device) {
                     ToolButton(title: "Reboot", systemImage: "arrow.triangle.2.circlepath") { run(.reboot) }
                 }
             }
+            Divider()
+            DeviceInfoView(device: device)
         }
     }
 

@@ -181,7 +181,7 @@ struct MenuBarPanelView: View {
 
     private func performAction(_ action: DeviceAction, on device: Device) {
         switch action {
-        case .start, .startHeadless, .startWithAlternateAudio, .coldBoot: StatusPopover.shared.close()
+        case .start, .startHeadless, .startWithAlternateAudio, .restart, .coldBoot: StatusPopover.shared.close()
         default: break
         }
         Task { await viewModel.perform(action, on: device) }

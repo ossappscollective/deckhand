@@ -187,7 +187,8 @@ public final class DeviceListViewModel {
         case .start, .startWithAlternateAudio: try await simulatorService.boot(device.id)
         case .startHeadless: try await simulatorService.boot(device.id, showsWindow: false)
         case .stop: try await simulatorService.shutdown(device.id)
-        case .coldBoot: try await simulatorService.coldBoot(device)
+        // a simulator keeps its state in its data folder: starting it again is all there is to a restart
+        case .restart, .coldBoot: try await simulatorService.coldBoot(device)
         case .erase: try await simulatorService.erase(device)
         }
     }
@@ -201,6 +202,7 @@ public final class DeviceListViewModel {
         case .startWithAlternateAudio: try await service.start(device.name, muteAudio: !launchOptions().muteAudio)
         case .startHeadless: try await service.start(device.name, extraArguments: ["-no-window"])
         case .stop: try await service.stop(serial: try serial(of: device))
+        case .restart: try await service.restart(device)
         case .coldBoot: try await service.coldBoot(device)
         case .erase: try await service.wipe(device)
         }
@@ -216,7 +218,7 @@ public final class DeviceListViewModel {
 
     private func expectsBoot(_ action: DeviceAction, _ device: Device) -> Bool {
         switch action {
-        case .start, .startWithAlternateAudio, .startHeadless, .coldBoot: true
+        case .start, .startWithAlternateAudio, .startHeadless, .restart, .coldBoot: true
         case .erase: device.platform == .android
         case .stop: false
         }

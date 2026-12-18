@@ -246,6 +246,7 @@ struct MirrorPane: View {
             }
             buttonBar
         }
+        .contextMenu { DeviceContextMenu(device: device) }
         .overlay { if let chrome, chrome.isFocused { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1).allowsHitTesting(false) } }
         .task(id: key) {
             controller.stop()
@@ -289,7 +290,7 @@ struct MirrorPane: View {
     private var ending: String? {
         switch list.busyAction(for: device) {
         case .stop: "Stopping \(device.name)…"
-        case .coldBoot: "Restarting \(device.name)…"
+        case .restart, .coldBoot: "Restarting \(device.name)…"
         case .erase: device.platform == .ios ? "Erasing \(device.name)…" : "Wiping \(device.name)…"
         default: nil
         }

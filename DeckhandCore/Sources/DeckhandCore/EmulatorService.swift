@@ -65,10 +65,19 @@ public struct EmulatorService: Sendable {
     /// Starts the device again from nothing. One that ran without a window comes back without one: a restart does not open what the
     /// person did not want to see.
     public func coldBoot(_ device: Device) async throws {
+        try await relaunch(device, extraArguments: ["-no-snapshot-load"])
+    }
+
+    /// Stops the emulator, which saves its state, and starts it again from that state.
+    public func restart(_ device: Device) async throws {
+        try await relaunch(device, extraArguments: [])
+    }
+
+    private func relaunch(_ device: Device, extraArguments: [String]) async throws {
         var headless = false
         if device.serial != nil { headless = await runsWithoutWindow(device) }
         try await killIfRunning(device)
-        try await start(device.name, extraArguments: ["-no-snapshot-load"] + (headless ? ["-no-window"] : []))
+        try await start(device.name, extraArguments: extraArguments + (headless ? ["-no-window"] : []))
     }
 
     /// Whether the emulator of this device was started with `-no-window`, as its command line says.
