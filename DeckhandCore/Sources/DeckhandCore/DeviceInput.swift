@@ -168,10 +168,11 @@ public final class DeviceInput: @unchecked Sendable {
                 try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
             })
         case (.ios, false):
-            let (session, _) = try await simulator(device)
-            // Baguette types US-ASCII; anything else goes through the pasteboard
-            if text.unicodeScalars.allSatisfy({ $0.isASCII }) { session.type(text) } else { session.paste(text) }
-            try await settle(session)
+            try await onSimulator(device) { session, _ in
+                // Baguette types US-ASCII; anything else goes through the pasteboard
+                if text.unicodeScalars.allSatisfy({ $0.isASCII }) { session.type(text) } else { session.paste(text) }
+                try await settle(session)
+            }
         }
         noted(device, .type(text))
     }
@@ -198,24 +199,25 @@ public final class DeviceInput: @unchecked Sendable {
             guard key != .back else {
                 throw MCPToolError("iOS has no Back key. Tap the app's own back button, or swipe in from the left edge.")
             }
-            let (session, _) = try await simulator(device)
-            switch key {
-            case .home: session.press(.home)
-            case .lock: session.press(.lock)
-            case .appSwitcher: session.press(.appSwitcher)
-            case .volumeUp: session.press(.volumeUp)
-            case .volumeDown: session.press(.volumeDown)
-            case .enter: session.key(code: "Enter")
-            case .backspace: session.key(code: "Backspace")
-            case .tab: session.key(code: "Tab")
-            case .escape: session.key(code: "Escape")
-            case .up: session.key(code: "ArrowUp")
-            case .down: session.key(code: "ArrowDown")
-            case .left: session.key(code: "ArrowLeft")
-            case .right: session.key(code: "ArrowRight")
-            case .back: break
+            try await onSimulator(device) { session, _ in
+                switch key {
+                case .home: session.press(.home)
+                case .lock: session.press(.lock)
+                case .appSwitcher: session.press(.appSwitcher)
+                case .volumeUp: session.press(.volumeUp)
+                case .volumeDown: session.press(.volumeDown)
+                case .enter: session.key(code: "Enter")
+                case .backspace: session.key(code: "Backspace")
+                case .tab: session.key(code: "Tab")
+                case .escape: session.key(code: "Escape")
+                case .up: session.key(code: "ArrowUp")
+                case .down: session.key(code: "ArrowDown")
+                case .left: session.key(code: "ArrowLeft")
+                case .right: session.key(code: "ArrowRight")
+                case .back: break
+                }
+                try await settle(session)
             }
-            try await settle(session)
         }
         noted(device, .key(key))
     }

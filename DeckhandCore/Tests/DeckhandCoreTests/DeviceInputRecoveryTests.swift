@@ -18,7 +18,7 @@ private func makeStaleThenGoodBaguette(in directory: String) throws -> (path: St
     return (script, launches)
 }
 
-@Test func aTapOnASimulatorWhoseInputProcessWentStaleIsSentAgainOnAFreshOne() async throws {
+private func afterAStaleProcess(_ gesture: (DeviceInput, Device) async throws -> Void) async throws {
     let directory = NSTemporaryDirectory() + "bb-input-\(UUID().uuidString)"
     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: directory) }
@@ -32,9 +32,27 @@ private func makeStaleThenGoodBaguette(in directory: String) throws -> (path: St
     let input = DeviceInput(runner: runner, screen: screen, locateBaguette: { fake.path }, locateSDK: { nil })
     defer { input.stop() }
 
-    try await input.tap(device, x: 100, y: 300)
-    try await input.tap(device, x: 100, y: 300)   // and the fresh process is the one kept
+    try await gesture(input, device)
+    try await gesture(input, device)   // and the fresh process is the one kept
 
     let started = (try String(contentsOfFile: fake.launches, encoding: .utf8)).split(whereSeparator: \.isNewline).count
     #expect(started == 2)
+}
+
+@Test func aTapOnASimulatorWhoseInputProcessWentStaleIsSentAgainOnAFreshOne() async throws {
+    try await afterAStaleProcess { input, device in try await input.tap(device, x: 100, y: 300) }
+}
+
+@Test func aSwipeOnASimulatorWhoseInputProcessWentStaleIsSentAgainOnAFreshOne() async throws {
+    try await afterAStaleProcess { input, device in
+        try await input.swipe(device, from: (100, 300), to: (100, 900), duration: .milliseconds(100))
+    }
+}
+
+@Test func textOnASimulatorWhoseInputProcessWentStaleIsSentAgainOnAFreshOne() async throws {
+    try await afterAStaleProcess { input, device in try await input.type(device, text: "hello") }
+}
+
+@Test func aKeyOnASimulatorWhoseInputProcessWentStaleIsSentAgainOnAFreshOne() async throws {
+    try await afterAStaleProcess { input, device in try await input.press(device, key: .enter) }
 }
