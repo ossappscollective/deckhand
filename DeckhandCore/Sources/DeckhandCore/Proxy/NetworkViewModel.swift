@@ -97,6 +97,8 @@ public final class NetworkViewModel {
     @ObservationIgnored var repairSettle: Duration = .seconds(2)
     /// How long a guest's Wi-Fi is given to join its network again after it was switched off and on.
     @ObservationIgnored var wifiSettle: Duration = .seconds(6)
+    /// How long a radio is given to report its new state.
+    @ObservationIgnored var radioSettle: Duration = .seconds(1)
     @ObservationIgnored private var savedFilters: [String: HTTPFilter] = [:]
     @ObservationIgnored private var refilterTask: Task<Void, Never>?
     @ObservationIgnored private var configuredAndroid: [String: Device] = [:]
@@ -393,6 +395,26 @@ public final class NetworkViewModel {
     public func emulatorWifiStatus(_ device: Device) async -> String? {
         guard slowsEmulator(device), device.state == .running, let sdk = locateSDK() else { return nil }
         return await EmulatorTools(runner: runner, sdk: sdk).wifiStatus(device)
+    }
+
+    /// Whether the device has radios to switch: any Android device that runs, an emulator or a phone.
+    public func hasRadios(_ device: Device) -> Bool { device.platform == .android && device.state == .running }
+
+    /// Which radios of a running Android device are on.
+    public func radioStates(_ device: Device) async -> [AndroidRadio: Bool] {
+        guard hasRadios(device), let sdk = locateSDK() else { return [:] }
+        return await EmulatorTools(runner: runner, sdk: sdk).radioStates(of: device)
+    }
+
+    /// Switches a radio and says what the device reports after: the command can succeed and the radio stay as it was (an emulator
+    /// without NFC, a phone that asks the user first).
+    public func setRadio(_ radio: AndroidRadio, enabled: Bool, on device: Device) async throws -> [AndroidRadio: Bool] {
+        guard hasRadios(device) else { throw RadioError.notRunningAndroid(device.name) }
+        guard let sdk = locateSDK() else { throw RadioError.noSDK }
+        let tools = EmulatorTools(runner: runner, sdk: sdk)
+        try await tools.setRadio(radio, enabled: enabled, on: device)
+        try? await Task.sleep(for: radioSettle)
+        return await tools.radioStates(of: device)
     }
 
     /// `checkEmulatorNetwork` for every emulator that runs.
@@ -969,5 +991,17 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+public enum RadioError: Error, LocalizedError, Equatable {
+    case notRunningAndroid(String)
+    case noSDK
+
+    public var errorDescription: String? {
+        switch self {
+        case .notRunningAndroid(let name): "\(name) is not a running Android device: only those have radios to switch."
+        case .noSDK: AndroidSDK.notFound
+        }
     }
 }

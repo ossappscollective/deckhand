@@ -630,7 +630,19 @@ private struct NetworkToolsView: View {
             if targets.devices.contains(where: { !network.slowsEmulator($0) }), let message = network.setupMessage {
                 Text(message).font(.system(size: 11)).foregroundStyle(.blue).fixedSize(horizontal: false, vertical: true)
             }
+            if !radioDevices.isEmpty { radios }
             if !emulators.isEmpty { connection }
+        }
+    }
+
+    /// The Android devices among the targets that run: the ones that have radios to switch.
+    private var radioDevices: [Device] { targets.devices.filter { network.hasRadios($0) } }
+
+    private var radios: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            Text("Connections").font(.system(size: 11)).foregroundStyle(.secondary)
+            RadiosView(devices: radioDevices)
         }
     }
 

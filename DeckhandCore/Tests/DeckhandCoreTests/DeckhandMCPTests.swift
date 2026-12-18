@@ -42,6 +42,7 @@ private struct Harness {
         let tools = DeviceToolsViewModel(runner: runner, finalizeDelay: .milliseconds(1), captureDirectory: { "/nonexistent-deckhand" },
                                         locateFFmpeg: { "/opt/homebrew/bin/ffmpeg" }, locateSDK: sdk)
         let network = NetworkViewModel(runner: runner, locateSDK: sdk)
+        network.radioSettle = .zero
         let camera = VirtualCameraViewModel()
         let library = ApkLibraryViewModel(runner: runner, directory: NSTemporaryDirectory() + "mcp-library-\(UUID().uuidString)",
                                           locateSDK: sdk)
@@ -507,6 +508,28 @@ struct DeckhandMCPTests {
         #expect(result.text == "The network of Pixel_8 works.")
         #expect(!harness.runner.commands.contains { $0.contains("su 0") || $0.contains("airplane-mode") })
         #expect(try await harness.call("network_repair", ["device": "SIM-1"]).isError)
+    }
+
+    @Test("network_radios switches a radio, reports the ones that are on, and is for Android devices")
+    func radios() async throws {
+        let harness = await Harness()
+        harness.runner.responses["\(adb) -s \(serial) shell \(AndroidRadio.stateScript)"] =
+            .success("wifi=0\ndata=1\nbluetooth=1\nnfc=null\nairplane=0\n")
+        let result = try await harness.call("network_radios", ["device": "pixel", "radio": "wifi", "enabled": false])
+        #expect(!result.isError, "\(result.text)")
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell svc wifi disable"))
+        #expect(result.text == "Pixel_8: Wi-Fi off, Mobile Data on, Bluetooth on, Airplane Mode off.")
+        // a radio that did not change is an error, not a success
+        let stuck = try await harness.call("network_radios", ["device": "pixel", "radio": "wifi", "enabled": true])
+        #expect(stuck.isError)
+        #expect(stuck.text.contains("still off"))
+        // without a radio it only reports
+        let before = harness.runner.commands.count
+        let report = try await harness.call("network_radios", ["device": "pixel"])
+        #expect(!report.isError)
+        #expect(!harness.runner.commands.dropFirst(before).contains { $0.contains("svc ") })
+        #expect(try await harness.call("network_radios", ["device": "SIM-1", "radio": "wifi", "enabled": false]).isError)
+        #expect(try await harness.call("network_radios", ["device": "pixel", "radio": "wifi"]).isError)
     }
 
     @Test("device_info says what an emulator is, with what it reports of itself")

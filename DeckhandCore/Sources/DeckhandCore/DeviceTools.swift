@@ -885,6 +885,17 @@ public struct EmulatorTools: Sendable {
         return NetworkRepair.wifiLine(fromStatus: output)
     }
 
+    /// Switches a radio of the guest on or off, as the quick settings do.
+    public func setRadio(_ radio: AndroidRadio, enabled: Bool, on device: Device) async throws {
+        try await adb(device, ["shell", radio.command(enabled: enabled)])
+    }
+
+    /// Which radios are on. One the guest has no setting for is left out.
+    public func radioStates(of device: Device) async -> [AndroidRadio: Bool] {
+        guard let output = try? await adb(device, ["shell", AndroidRadio.stateScript]) else { return [:] }
+        return AndroidRadio.states(fromScript: output)
+    }
+
     /// The DNS servers to try for the guest, best first: the ones the Mac uses now, as the guest reaches them, then public ones.
     public func dnsCandidates() async -> [String] {
         let output = (try? await runner.run("/usr/sbin/scutil", ["--dns"])) ?? ""
