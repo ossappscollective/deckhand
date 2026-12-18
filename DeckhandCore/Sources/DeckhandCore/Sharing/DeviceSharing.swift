@@ -121,7 +121,7 @@ public final class DeviceSharing {
                 } else if let sdk {
                     try await prepare(device, sdk: sdk)
                 } else {
-                    throw SharingError("Android SDK not found — set path in Settings")
+                    throw SharingError(AndroidSDK.notFound)
                 }
                 failures[device.id] = nil
             } catch {

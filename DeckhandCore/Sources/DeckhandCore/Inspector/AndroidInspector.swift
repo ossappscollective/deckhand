@@ -59,7 +59,7 @@ public struct AndroidInspector: Sendable {
     /// Makes `package` load the inspector, and join `socketPath` (the socket Deckhand listens on for this device) through
     /// `adb reverse`. The app is asked to connect; whether it did is for the caller to see on the socket.
     public func attach(package: String, on device: Device, socketPath: String) async throws {
-        guard let sdk = locateSDK() else { throw AndroidInspectorError.unsupported("Android SDK not found — set path in Settings") }
+        guard let sdk = locateSDK() else { throw AndroidInspectorError.unsupported(AndroidSDK.notFound) }
         guard let serial = device.serial else { throw AndroidInspectorError.unsupported("\(device.name) is not running") }
         let files = try unpack()
         let adb = sdk.adbPath

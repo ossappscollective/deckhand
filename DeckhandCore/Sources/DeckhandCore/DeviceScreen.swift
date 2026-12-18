@@ -135,7 +135,7 @@ public struct DeviceScreen: Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             guard let sdk = locateSDK() else {
-                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+                throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
             }
             guard let serial = device.serial else {
                 throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
@@ -161,7 +161,7 @@ public struct DeviceScreen: Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             guard let sdk = locateSDK() else {
-                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+                throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
             }
             guard let serial = device.serial else {
                 throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
@@ -183,7 +183,7 @@ public struct DeviceScreen: Sendable {
 
     private func androidScreenshot(_ device: Device) async throws -> Data {
         guard let sdk = locateSDK() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         guard let serial = device.serial else {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
@@ -259,7 +259,7 @@ public struct DeviceScreen: Sendable {
 
     private func androidTree(_ device: Device) async throws -> ScreenTree {
         guard let sdk = locateSDK() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         guard let serial = device.serial else {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
@@ -327,7 +327,7 @@ public struct DeviceScreen: Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             guard let sdk = locateSDK() else {
-                throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+                throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
             }
             guard let serial = device.serial else {
                 throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")

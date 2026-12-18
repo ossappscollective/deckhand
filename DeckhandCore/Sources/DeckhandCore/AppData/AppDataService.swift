@@ -23,7 +23,7 @@ public struct AppDataService: Sendable {
         case (.ios, true): return try await PhysicalIOSTools(runner: runner).listApps(device, includeSystem: includeSystem)
         case (.ios, false): return try await SimulatorTools(runner: runner).listApps(device, includeSystem: includeSystem)
         case (.android, _):
-            guard let sdk = locateSDK() else { throw AppDataError.unsupported("Android SDK not found — set path in Settings") }
+            guard let sdk = locateSDK() else { throw AppDataError.unsupported(AndroidSDK.notFound) }
             return try await EmulatorTools(runner: runner, sdk: sdk).listApps(device, includeSystem: includeSystem)
         }
     }
@@ -55,7 +55,7 @@ public struct AppDataService: Sendable {
     }
 
     private func android(_ device: Device, _ app: String) throws -> Android {
-        guard let sdk = locateSDK() else { throw AppDataError.unsupported("Android SDK not found — set path in Settings") }
+        guard let sdk = locateSDK() else { throw AppDataError.unsupported(AndroidSDK.notFound) }
         guard let serial = device.serial else { throw AppDataError.unsupported("\(device.name) is not running") }
         return Android(adb: sdk.adbPath, serial: serial, package: app)
     }

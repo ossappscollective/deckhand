@@ -50,7 +50,7 @@ private func emptyAndroid(_ runner: MockShellRunner) {
     emptySimctl(runner)
     await vm.refresh()
     #expect(vm.iosError == nil)
-    #expect(vm.androidError == "Android SDK not found — set path in Settings")
+    #expect(vm.androidError == AndroidSDK.notFound)
     #expect(vm.androidDevices.isEmpty)
 }
 

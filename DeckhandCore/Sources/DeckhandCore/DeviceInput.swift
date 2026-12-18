@@ -111,11 +111,12 @@ public final class DeviceInput: @unchecked Sendable {
             }
         case (.ios, _):
             if device.isPhysical { await phoneTyper.forget(device) }
-            let (session, size) = try await simulator(device)
-            session.touch(.down, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
-            try await Task.sleep(for: hold)
-            session.touch(.up, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
-            try await settle(session)
+            try await onSimulator(device) { session, size in
+                session.touch(.down, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
+                try await Task.sleep(for: hold)
+                session.touch(.up, x: Double(x), y: Double(y), width: Double(size.width), height: Double(size.height))
+                try await settle(session)
+            }
         }
         noted(device, .tap(x: x, y: y, hold: hold, began: began))
     }
@@ -127,19 +128,20 @@ public final class DeviceInput: @unchecked Sendable {
             try await android(device).swipe(from: from, to: to, duration: duration)
         case (.ios, _):
             if device.isPhysical { await phoneTyper.forget(device) }
-            let (session, size) = try await simulator(device)
-            let width = Double(size.width), height = Double(size.height)
-            // a drag is a finger that moves: the steps are what scrolling and flicking measure their speed from
-            let steps = max(6, min(40, Int(duration / .milliseconds(16))))
-            session.touch(.down, x: Double(from.x), y: Double(from.y), width: width, height: height)
-            for step in 1...steps {
-                let fraction = Double(step) / Double(steps)
-                session.touch(.move, x: Double(from.x) + Double(to.x - from.x) * fraction,
-                              y: Double(from.y) + Double(to.y - from.y) * fraction, width: width, height: height)
-                try await Task.sleep(for: duration / steps)
+            try await onSimulator(device) { session, size in
+                let width = Double(size.width), height = Double(size.height)
+                // a drag is a finger that moves: the steps are what scrolling and flicking measure their speed from
+                let steps = max(6, min(40, Int(duration / .milliseconds(16))))
+                session.touch(.down, x: Double(from.x), y: Double(from.y), width: width, height: height)
+                for step in 1...steps {
+                    let fraction = Double(step) / Double(steps)
+                    session.touch(.move, x: Double(from.x) + Double(to.x - from.x) * fraction,
+                                  y: Double(from.y) + Double(to.y - from.y) * fraction, width: width, height: height)
+                    try await Task.sleep(for: duration / steps)
+                }
+                session.touch(.up, x: Double(to.x), y: Double(to.y), width: width, height: height)
+                try await settle(session)
             }
-            session.touch(.up, x: Double(to.x), y: Double(to.y), width: width, height: height)
-            try await settle(session)
         }
         noted(device, .swipe(from: from, to: to, duration: duration, began: began))
     }
@@ -166,10 +168,11 @@ public final class DeviceInput: @unchecked Sendable {
                 try await PhonePaste.paste(piece, on: device, session: session, screen: screen, runner: runner, baguette: baguette)
             })
         case (.ios, false):
-            let (session, _) = try await simulator(device)
-            // Baguette types US-ASCII; anything else goes through the pasteboard
-            if text.unicodeScalars.allSatisfy({ $0.isASCII }) { session.type(text) } else { session.paste(text) }
-            try await settle(session)
+            try await onSimulator(device) { session, _ in
+                // Baguette types US-ASCII; anything else goes through the pasteboard
+                if text.unicodeScalars.allSatisfy({ $0.isASCII }) { session.type(text) } else { session.paste(text) }
+                try await settle(session)
+            }
         }
         noted(device, .type(text))
     }
@@ -196,24 +199,25 @@ public final class DeviceInput: @unchecked Sendable {
             guard key != .back else {
                 throw MCPToolError("iOS has no Back key. Tap the app's own back button, or swipe in from the left edge.")
             }
-            let (session, _) = try await simulator(device)
-            switch key {
-            case .home: session.press(.home)
-            case .lock: session.press(.lock)
-            case .appSwitcher: session.press(.appSwitcher)
-            case .volumeUp: session.press(.volumeUp)
-            case .volumeDown: session.press(.volumeDown)
-            case .enter: session.key(code: "Enter")
-            case .backspace: session.key(code: "Backspace")
-            case .tab: session.key(code: "Tab")
-            case .escape: session.key(code: "Escape")
-            case .up: session.key(code: "ArrowUp")
-            case .down: session.key(code: "ArrowDown")
-            case .left: session.key(code: "ArrowLeft")
-            case .right: session.key(code: "ArrowRight")
-            case .back: break
+            try await onSimulator(device) { session, _ in
+                switch key {
+                case .home: session.press(.home)
+                case .lock: session.press(.lock)
+                case .appSwitcher: session.press(.appSwitcher)
+                case .volumeUp: session.press(.volumeUp)
+                case .volumeDown: session.press(.volumeDown)
+                case .enter: session.key(code: "Enter")
+                case .backspace: session.key(code: "Backspace")
+                case .tab: session.key(code: "Tab")
+                case .escape: session.key(code: "Escape")
+                case .up: session.key(code: "ArrowUp")
+                case .down: session.key(code: "ArrowDown")
+                case .left: session.key(code: "ArrowLeft")
+                case .right: session.key(code: "ArrowRight")
+                case .back: break
+                }
+                try await settle(session)
             }
-            try await settle(session)
         }
         noted(device, .key(key))
     }
@@ -253,7 +257,7 @@ public final class DeviceInput: @unchecked Sendable {
 
     private func android(_ device: Device) throws -> AndroidInput {
         guard let sdk = locateSDK() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         guard let serial = device.serial else {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
@@ -271,6 +275,20 @@ public final class DeviceInput: @unchecked Sendable {
         try await session.start()
         lock.withLock { sessions[device.id] = session }
         return (session, size)
+    }
+
+    /// Runs a gesture on a simulator's input process, and when Baguette refuses it, once more on a fresh one. An input process outlives
+    /// the boot it was started for (the simulator was restarted from Simulator.app, Xcode or Deckhand's menu): it keeps running, and
+    /// answers `{"ok":false}` to everything, for good, because the failure it reports is kept. A phone's process is the pool's, and is left.
+    private func onSimulator(_ device: Device, _ gesture: (SimulatorInputSession, ScreenSize) async throws -> Void) async throws {
+        let (session, size) = try await simulator(device)
+        do {
+            try await gesture(session, size)
+        } catch where session.failure != nil && !device.isPhysical {
+            stop(device)
+            let (fresh, size) = try await simulator(device)
+            try await gesture(fresh, size)
+        }
     }
 
     /// Baguette answers each gesture on its own time; a short wait lets the app react before the next call looks.

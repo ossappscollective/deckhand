@@ -161,7 +161,7 @@ public final class DeviceListViewModel {
 
     private func loadAndroid() async -> ([Device], String?) {
         guard let sdk = locateSDK(), let service = emulatorService() else {
-            return ([], "Android SDK not found — set path in Settings")
+            return ([], AndroidSDK.notFound)
         }
         do {
             return (try await withDeadline(listDeadline, "adb") { try await service.listDevices() }, nil)
@@ -194,7 +194,7 @@ public final class DeviceListViewModel {
 
     private func executeAndroid(_ action: DeviceAction, on device: Device) async throws {
         guard let service = emulatorService() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         switch action {
         case .start: try await service.start(device.name)

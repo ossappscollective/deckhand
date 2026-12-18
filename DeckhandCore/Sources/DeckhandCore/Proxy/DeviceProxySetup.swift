@@ -111,7 +111,7 @@ public struct DeviceProxySetup: Sendable {
     // MARK: Android
 
     private func adb(_ device: Device, _ arguments: [String]) async throws -> String {
-        guard let sdk, let serial = device.serial else { throw DeviceProxySetupError.unsupported("Android SDK not found — set path in Settings") }
+        guard let sdk, let serial = device.serial else { throw DeviceProxySetupError.unsupported(AndroidSDK.notFound) }
         return try await runner.run(sdk.adbPath, ["-s", serial] + arguments)
     }
 
@@ -290,7 +290,7 @@ public struct DeviceProxySetup: Sendable {
     }
 
     private func installHelperIfNeeded(_ device: Device, apk: String) async throws {
-        guard let sdk, let serial = device.serial else { throw DeviceProxySetupError.unsupported("Android SDK not found — set path in Settings") }
+        guard let sdk, let serial = device.serial else { throw DeviceProxySetupError.unsupported(AndroidSDK.notFound) }
         try await AndroidHelper(runner: runner, adbPath: sdk.adbPath, apk: apk).installIfNeeded(serial: serial)
     }
 }

@@ -97,7 +97,7 @@ extension DeckhandMCP {
                 case (.ios, false): reports = CrashReports.ios(udid: device.id, since: since, limit: limit)
                 case (.ios, true): throw MCPToolError("A real iPhone's crash reports are in Xcode's Devices window.")
                 case (.android, _):
-                    guard let sdk = locateSDK(), let serial = device.serial else { throw MCPToolError("Android SDK not found — set path in Settings") }
+                    guard let sdk = locateSDK(), let serial = device.serial else { throw MCPToolError(AndroidSDK.notFound) }
                     async let crashes = try? await runner.run(sdk.adbPath, ["-s", serial, "logcat", "-b", "crash", "-d", "-v", "threadtime", "-t", "600"])
                     async let events = try? await runner.run(sdk.adbPath, ["-s", serial, "shell", "logcat -b events -d -t 2000 | grep am_anr"])
                     reports = Array(CrashReports.android(crashLog: await crashes ?? "", events: await events ?? "").suffix(limit))

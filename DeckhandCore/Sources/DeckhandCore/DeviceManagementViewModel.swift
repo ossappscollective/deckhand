@@ -128,7 +128,7 @@ public final class DeviceManagementViewModel {
 
     private func avdManager() throws -> AvdManagerService {
         guard let sdk = locateSDK() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         return AvdManagerService(runner: runner, sdk: sdk)
     }
