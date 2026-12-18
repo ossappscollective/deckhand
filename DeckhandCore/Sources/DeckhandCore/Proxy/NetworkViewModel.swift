@@ -299,7 +299,7 @@ public final class NetworkViewModel {
     /// Slows the network of `device` down, or lifts it with `.online`.
     public func setConditions(_ new: NetworkConditions, for device: Device) async {
         if slowsEmulator(device) {
-            guard let sdk = locateSDK() else { setupMessage = "Android SDK not found — set path in Settings"; return }
+            guard let sdk = locateSDK() else { setupMessage = AndroidSDK.notFound; return }
             do {
                 try await EmulatorTools(runner: runner, sdk: sdk).setNetwork(device, new)
                 emulatorConditions[device.id] = new
@@ -414,8 +414,8 @@ public final class NetworkViewModel {
     public func repairEmulatorNetwork(_ device: Device) async -> String {
         guard slowsEmulator(device) else { return "\(device.name) is not an Android emulator." }
         guard let sdk = locateSDK() else {
-            setupMessage = "Android SDK not found — set path in Settings"
-            return "Android SDK not found."
+            setupMessage = AndroidSDK.notFound
+            return AndroidSDK.notFound
         }
         let before = emulatorIssues[device.id]
         emulatorIssues[device.id] = .repairing

@@ -87,7 +87,7 @@ public struct LogAppDiscovery: Sendable {
     }
 
     private func adbPath() throws -> String {
-        guard let sdk else { throw LogAppDiscoveryError.unavailable("Android SDK not found — set path in Settings") }
+        guard let sdk else { throw LogAppDiscoveryError.unavailable(AndroidSDK.notFound) }
         return sdk.adbPath
     }
 

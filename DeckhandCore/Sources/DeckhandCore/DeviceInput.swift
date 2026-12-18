@@ -255,7 +255,7 @@ public final class DeviceInput: @unchecked Sendable {
 
     private func android(_ device: Device) throws -> AndroidInput {
         guard let sdk = locateSDK() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         guard let serial = device.serial else {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")

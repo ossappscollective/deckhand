@@ -93,7 +93,7 @@ extension DeckhandMCP {
         case "emulated": return AndroidCameraSource(.emulated)
         case "virtual_scene": return AndroidCameraSource(.virtualScene)
         case "webcam":
-            guard let sdk = locateSDK() else { throw MCPToolError("Android SDK not found — set path in Settings") }
+            guard let sdk = locateSDK() else { throw MCPToolError(AndroidSDK.notFound) }
             let webcams = await EmulatorService(runner: runner, sdk: sdk).webcams()
             guard !webcams.isEmpty else { throw MCPToolError("This Mac has no camera the emulator can use.") }
             guard let wanted = try arguments.optionalString("webcam") else { return AndroidCameraSource(.webcam, value: webcams[0].name) }

@@ -60,7 +60,7 @@ public final class AndroidHierarchy: @unchecked Sendable {
     /// UI automation held by another program, is read the slow way.
     public func start(_ device: Device) async throws {
         guard !isRunning(device) else { return }
-        guard let sdk = locateSDK() else { throw HierarchyError.failed("Android SDK not found — set path in Settings") }
+        guard let sdk = locateSDK() else { throw HierarchyError.failed(AndroidSDK.notFound) }
         guard let serial = device.serial else { throw HierarchyError.failed("\(device.name) is not running") }
         let (version, directory): (String, String)
         do {

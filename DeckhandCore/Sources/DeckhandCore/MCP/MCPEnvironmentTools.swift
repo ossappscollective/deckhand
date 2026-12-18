@@ -146,7 +146,7 @@ extension DeckhandMCP {
                 guard device.platform == .android, let serial = device.serial else {
                     throw MCPToolError("adb_shell is for Android devices.")
                 }
-                guard let sdk = locateSDK() else { throw MCPToolError("Android SDK not found — set path in Settings") }
+                guard let sdk = locateSDK() else { throw MCPToolError(AndroidSDK.notFound) }
                 let command = try arguments.string("command")
                 let limit = Duration.seconds(min(max(try arguments.optionalInt("timeout_seconds") ?? 30, 1), 300))
                 let output = try await withDeadline(limit, "adb shell") {

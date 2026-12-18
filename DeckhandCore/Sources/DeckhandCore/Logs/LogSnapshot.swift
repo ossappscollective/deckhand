@@ -26,7 +26,7 @@ public struct LogSnapshot: Sendable {
 
     private func androidEntries(_ device: Device) async throws -> [LogEntry] {
         guard let sdk = locateSDK(), let serial = device.serial else {
-            throw LogSourceError.unsupported("Android SDK not found — set path in Settings")
+            throw LogSourceError.unsupported(AndroidSDK.notFound)
         }
         async let log = withDeadline(.seconds(20), "adb logcat") {
             try await runner.run(sdk.adbPath, ["-s", serial, "logcat", "-d", "-v", "threadtime", "-t", "6000"])

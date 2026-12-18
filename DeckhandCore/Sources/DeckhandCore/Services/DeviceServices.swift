@@ -105,7 +105,7 @@ public struct DeviceServices: Sendable {
     }
 
     private func adb(_ device: Device) throws -> (path: String, serial: String) {
-        guard let sdk = locateSDK() else { throw DeviceServicesError.unsupported("Android SDK not found — set path in Settings") }
+        guard let sdk = locateSDK() else { throw DeviceServicesError.unsupported(AndroidSDK.notFound) }
         guard let serial = device.serial else { throw DeviceServicesError.unsupported("\(device.name) is not running") }
         return (sdk.adbPath, serial)
     }

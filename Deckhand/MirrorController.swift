@@ -242,7 +242,7 @@ final class MirrorController {
 
     private func startAndroid(_ device: Device) {
         guard let sdk = Preferences.locateSDK(), let serial = device.serial else {
-            state = .failed("Android SDK not found — set path in Settings")
+            state = .failed(AndroidSDK.notFound)
             return
         }
         content = .video

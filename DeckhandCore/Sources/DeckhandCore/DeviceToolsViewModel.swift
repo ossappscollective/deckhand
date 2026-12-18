@@ -523,7 +523,7 @@ public final class DeviceToolsViewModel {
 
     private func emulatorTools() throws -> EmulatorTools {
         guard let sdk = locateSDK() else {
-            throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings")
+            throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound)
         }
         var tools = EmulatorTools(runner: runner, sdk: sdk)
         tools.terminal = terminalApp()

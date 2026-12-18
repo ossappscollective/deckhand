@@ -18,6 +18,11 @@ public struct AndroidSDK: Sendable, Equatable {
 }
 
 extension AndroidSDK {
+    /// What a person is told when no `adb` is found: what is looked for and where, because "set the path" says neither.
+    public static let notFound = "Android SDK not found: Deckhand needs platform-tools/adb, looked for in the folder set in Settings › Android, "
+        + "ANDROID_HOME, ANDROID_SDK_ROOT, ~/Library/Android/sdk, and as an adb on the PATH or in Homebrew's folders "
+        + "(brew install --cask android-platform-tools). A phone needs no emulator."
+
     /// Where `avdmanager` may live, newest layout first.
     func avdManagerCandidates(listDirectory: (String) -> [String]) -> [String] {
         let versioned = listDirectory(root + "/cmdline-tools").sorted().reversed()

@@ -547,7 +547,7 @@ public final class LocationViewModel {
         case .ios:
             try await SimulatorTools(runner: runner).setLocation(device, latitude: sample.point.latitude, longitude: sample.point.longitude)
         case .android:
-            guard let sdk else { throw ShellError(command: "android", exitCode: 1, stderr: "Android SDK not found — set path in Settings") }
+            guard let sdk else { throw ShellError(command: "android", exitCode: 1, stderr: AndroidSDK.notFound) }
             try await EmulatorTools(runner: runner, sdk: sdk).setLocation(device, sample: sample)
         }
     }

@@ -25,7 +25,7 @@ public struct LogSource: Sendable {
         switch (device.platform, device.isPhysical) {
         case (.android, _):
             guard let sdk, let serial = device.serial else {
-                throw LogSourceError.unsupported("Android SDK not found — set path in Settings")
+                throw LogSourceError.unsupported(AndroidSDK.notFound)
             }
             return LogSource(executable: sdk.adbPath,
                              arguments: ["-s", serial, "logcat", "-v", "threadtime", "-T", "500"],

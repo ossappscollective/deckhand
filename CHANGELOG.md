@@ -141,6 +141,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **"Android SDK not found" now says what is missing**: the message names `platform-tools/adb`, the places Deckhand looks for it (the folder set in Settings, `ANDROID_HOME`, Android Studio's folder, an `adb` on the PATH or in Homebrew's folders), the Homebrew cask that has it, and that a phone needs no emulator.
 - **Taps and swipes of the MCP tools fail with `The simulator did not take the input: {"ok":false}` after a simulator was restarted** (from Simulator.app, Xcode or the Deckhand menu): the input process kept for the simulator belonged to the earlier boot and refused everything until Deckhand quit. A refused gesture is now sent again on a fresh input process.
 - **Rotate was offered for a real iPhone and did nothing**: `devicectl` answers a turn with success and the phone stays as its sensors hold it. It is gone for a phone.
 - **The screen of an iPhone could not be shown, and the window said to plug it in and unlock it**: macOS gives the capture device of a phone an id of its own now, no longer the phone's UDID that Deckhand looked for. The device is found by its name too, and with no USB capture the mirror takes a screenshot every moment instead of giving up.
