@@ -52,6 +52,7 @@ resolver #3
 private func makeModel(_ runner: any ShellRunner) -> NetworkViewModel {
     let model = NetworkViewModel(runner: runner, locateSDK: { AndroidSDK(root: "/sdk") })
     model.repairSettle = .zero
+    model.wifiSettle = .zero
     return model
 }
 
@@ -297,4 +298,52 @@ private func runRedirect(to server: String, in directory: URL) throws -> (status
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub)
     let output = try await ProcessShellRunner().run("/bin/sh", ["-c", "PATH=\(directory):$PATH; \(NetworkRepair.probe)"])
     #expect(NetworkRepair.health(fromProbe: output) == .dnsDown)
+}
+
+private let wifiCycle = "\(adb) shell svc wifi disable; sleep 2; svc wifi enable"
+private let wifiStatusCommand = "\(adb) shell cmd wifi status"
+private let wifiStatus = """
+Wifi is enabled
+Wifi scanning is only available when wifi is enabled
+==== Primary ClientModeManager instance ====
+Wifi is connected to "AndroidWifi"
+WifiInfo: SSID: "AndroidWifi"
+"""
+
+@Test func theWifiLineOfTheGuestsStatusIsTheOneThatSaysWhetherItJoinedANetwork() {
+    #expect(NetworkRepair.wifiLine(fromStatus: wifiStatus) == "Wifi is connected to \"AndroidWifi\"")
+    #expect(NetworkRepair.wifiLine(fromStatus: "Wifi is enabled\n==== Primary ClientModeManager instance ====\nWifi is not connected\n") == "Wifi is not connected")
+    #expect(NetworkRepair.wifiLine(fromStatus: "Wifi is disabled\n") == "Wifi is disabled")
+    #expect(NetworkRepair.wifiLine(fromStatus: "") == nil)
+}
+
+@MainActor
+@Test func aForcedRepairSwitchesTheWifiOffAndOnEvenWhenTheLookupWorks() async {
+    // mobile data answers the lookup while the Wi-Fi never joined its network
+    let runner = ScriptedRunner([probe: [.success(answered)], wifiStatusCommand: [.success(wifiStatus)]])
+    let model = makeModel(runner)
+    let report = await model.repairEmulatorNetwork(pixel, force: true)
+    #expect(report == "The Wi-Fi and the network of Pixel_8 were switched off and on, and it has internet. Wifi is connected to \"AndroidWifi\".")
+    #expect(runner.commands.contains(wifiCycle))
+    #expect(!runner.commands.contains { $0.contains("su 0") || $0.contains("airplane-mode") })
+    #expect(model.bannerIssue(for: pixel) == nil)
+}
+
+@MainActor
+@Test func aRepairThatIsNotForcedLeavesTheWifiAlone() async {
+    let runner = ScriptedRunner([probe: [.success(answered)]])
+    let model = makeModel(runner)
+    _ = await model.repairEmulatorNetwork(pixel)
+    #expect(!runner.commands.contains(wifiCycle))
+}
+
+@MainActor
+@Test func aForcedRepairOfAStuckResolverPutsTheDNSRightAndThenTheWifi() async {
+    let runner = ScriptedRunner([probe: [.success(unknownHost), .success(answered), .success(answered)],
+                                 scutil: [.success(scutilOutput)], wifiStatusCommand: [.success(wifiStatus)]])
+    let model = makeModel(runner)
+    let report = await model.repairEmulatorNetwork(pixel, force: true)
+    #expect(report.hasPrefix("The Wi-Fi and the network of Pixel_8 were switched off and on"))
+    #expect(runner.commands.contains { $0.contains("su 0 sh -c") })
+    #expect(runner.commands.contains(wifiCycle))
 }

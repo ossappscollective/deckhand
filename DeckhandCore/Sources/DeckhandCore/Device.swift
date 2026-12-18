@@ -19,6 +19,8 @@ public enum DeviceAction: Sendable {
     /// and on iOS the Simulator app is not opened.
     case startHeadless
     case stop
+    /// Stops the device and starts it again from its saved state, in the mode it ran in: a device without a window comes back without one.
+    case restart
     case coldBoot
     case erase
 }

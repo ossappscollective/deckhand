@@ -260,13 +260,18 @@ private func ffmpegCommand(_ path: String, preset: String, ffmpeg: String = "/op
 }
 
 @MainActor
-@Test func toolsModelTracksRecordingLifecycle() async {
+@Test func toolsModelTracksRecordingLifecycle() async throws {
     let runner = MockShellRunner()
     let vm = makeToolsModel(runner)
+    #expect(vm.recordingStart(of: avd) == nil)
+    let before = Date()
     await vm.perform(.startRecording, on: avd)
     #expect(vm.isRecording(avd))
+    // the clock over the picture counts from here
+    #expect(try #require(vm.recordingStart(of: avd)) >= before)
     await vm.perform(.stopRecording, on: avd)
     #expect(!vm.isRecording(avd))
+    #expect(vm.recordingStart(of: avd) == nil)
     #expect(vm.message?.text.hasPrefix("Saved ") == true)
 }
 

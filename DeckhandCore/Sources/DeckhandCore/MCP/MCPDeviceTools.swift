@@ -37,6 +37,37 @@ extension DeckhandMCP {
                 guard try arguments.bool("wait", default: true) else { return .text("Starting \(device.name).") }
                 return try await waitUntilBooted(device, timeout: .seconds(try arguments.optionalInt("timeout_seconds") ?? 180))
             },
+            MCPTool(name: "device_restart",
+                    description: "Stops a running simulator or emulator and starts it again from its saved state: its apps and data stay, "
+                        + "and an emulator without a window comes back without one. Use it when the device is stuck, or after a change "
+                        + "that needs it. By default waits until it is ready to use. device_start with “cold_boot” starts an emulator "
+                        + "from nothing instead, and reboot restarts a phone.",
+                    properties: ["device": Schema.device,
+                                 "wait": Schema.boolean("Wait until the device has booted. Default true."),
+                                 "timeout_seconds": Schema.integer("How long to wait. Default 180.")]) { arguments in
+                let device = try await device(arguments)
+                guard !device.isPhysical else {
+                    throw MCPToolError("\(device.name) is a phone: device_restart is for simulators and emulators. reboot restarts a phone.")
+                }
+                try await run(.restart, on: device)
+                input.stop(device)
+                screen.geometry.forget(device)
+                guard try arguments.bool("wait", default: true) else { return .text("Restarting \(device.name).") }
+                return try await waitUntilBooted(device, timeout: .seconds(try arguments.optionalInt("timeout_seconds") ?? 180))
+            },
+            MCPTool(name: "device_info",
+                    description: "What a device is, for a report or to name it: its name, kind, identifiers (UDID, or the adb serial and "
+                        + "console port of an emulator), system and, for a running device, what it says of itself: the model, Android "
+                        + "version and API level, CPU, screen size and density, the AVD name and the build of an Android device; the "
+                        + "type, runtime and data folder of a simulator. Works on a device that is stopped, with what the list knows.",
+                    properties: ["device": Schema.device], readOnly: true) { arguments in
+                let device = try await device(arguments, running: false)
+                let info = await DeviceInfoReader(runner: runner, locateSDK: locateSDK).read(device)
+                return .json(.object([
+                    "device": Self.describe(device),
+                    "info": .array(info.entries.map { .object(["label": .string($0.label), "value": .string($0.value)]) })
+                ]))
+            },
             MCPTool(name: "device_stop", description: "Shuts a running simulator or emulator down.",
                     properties: ["device": Schema.device]) { arguments in
                 let device = try await device(arguments)

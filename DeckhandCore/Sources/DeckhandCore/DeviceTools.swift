@@ -873,6 +873,18 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["shell", "cmd connectivity airplane-mode enable; sleep 2; cmd connectivity airplane-mode disable"])
     }
 
+    /// Turns the guest's Wi-Fi off and on, which makes it join its network again: an emulator can stay without Wi-Fi ("not connected")
+    /// while its mobile data works, and the probe, which goes out by whatever works, says nothing is wrong.
+    public func resetGuestWifi(_ device: Device) async throws {
+        try await adb(device, ["shell", "svc wifi disable; sleep 2; svc wifi enable"])
+    }
+
+    /// What the guest says of its Wi-Fi (`Wifi is connected to "AndroidWifi"`, `Wifi is not connected`, `Wifi is disabled`), when it says.
+    public func wifiStatus(_ device: Device) async -> String? {
+        guard let output = try? await adb(device, ["shell", "cmd wifi status"]) else { return nil }
+        return NetworkRepair.wifiLine(fromStatus: output)
+    }
+
     /// The DNS servers to try for the guest, best first: the ones the Mac uses now, as the guest reaches them, then public ones.
     public func dnsCandidates() async -> [String] {
         let output = (try? await runner.run("/usr/sbin/scutil", ["--dns"])) ?? ""

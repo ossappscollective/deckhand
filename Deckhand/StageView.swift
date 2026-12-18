@@ -246,6 +246,7 @@ struct MirrorPane: View {
             }
             buttonBar
         }
+        .contextMenu { DeviceContextMenu(device: device) }
         .overlay { if let chrome, chrome.isFocused { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1).allowsHitTesting(false) } }
         .task(id: key) {
             controller.stop()
@@ -279,17 +280,24 @@ struct MirrorPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(10)
             }
+            if let start = tools.recordingStart(of: device) {
+                RecordingBadge(device: device, start: start)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(10)
+                    .transition(.opacity)
+            }
         }
         .animation(.easeOut(duration: 0.2), value: tools.activity(for: device))
         .animation(.easeOut(duration: 0.2), value: camera.prompt)
         .animation(.easeOut(duration: 0.2), value: network.bannerIssue(for: device))
+        .animation(.easeOut(duration: 0.2), value: tools.isRecording(device))
     }
 
     /// What is being done to the device that takes the picture away: the mirror ends or restarts with it.
     private var ending: String? {
         switch list.busyAction(for: device) {
         case .stop: "Stopping \(device.name)…"
-        case .coldBoot: "Restarting \(device.name)…"
+        case .restart, .coldBoot: "Restarting \(device.name)…"
         case .erase: device.platform == .ios ? "Erasing \(device.name)…" : "Wiping \(device.name)…"
         default: nil
         }

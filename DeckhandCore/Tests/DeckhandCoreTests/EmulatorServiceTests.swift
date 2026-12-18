@@ -112,6 +112,21 @@ private func makeWaitingService(_ runner: MockShellRunner, shutdownTimeout: Dura
     #expect(runner.commands.last == "detached /sdk/emulator/emulator -avd Pixel_9_Pro -no-snapshot-load")
 }
 
+@Test func restartStopsThenStartsFromTheSavedStateInTheModeItRanIn() async throws {
+    let (service, runner) = makeService()
+    try await service.restart(makeRunningDevice())
+    #expect(runner.commands == [
+        "/bin/ps -axo args=",
+        "/sdk/platform-tools/adb -s emulator-5554 emu kill",
+        "/sdk/platform-tools/adb devices",
+        "detached /sdk/emulator/emulator -avd Pixel_9_Pro"
+    ])
+
+    runner.responses["/bin/ps -axo args="] = .success("/sdk/emulator/qemu/x -avd Pixel_9_Pro -no-audio -no-window\n")
+    try await service.restart(makeRunningDevice())
+    #expect(runner.commands.last == "detached /sdk/emulator/emulator -avd Pixel_9_Pro -no-window")
+}
+
 @Test func coldBootWaitsForEmulatorToDetachBeforeRelaunching() async throws {
     let runner = MockShellRunner()
     let service = makeWaitingService(runner, shutdownTimeout: .seconds(60))

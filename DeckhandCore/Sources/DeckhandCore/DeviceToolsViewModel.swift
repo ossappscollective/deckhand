@@ -61,6 +61,7 @@ public final class DeviceToolsViewModel {
     /// How a simulator is held, as far as Deckhand knows: it cannot be asked.
     public func orientation(of device: Device) -> SimulatorOrientation { orientations[device.id] ?? .portrait }
     public private(set) var recordings: [String: String] = [:]
+    private var recordingStarts: [String: Date] = [:]
 
     private let runner: any ShellRunner
     private let locateSDK: @Sendable () -> AndroidSDK?
@@ -97,6 +98,9 @@ public final class DeviceToolsViewModel {
     public func isRecording(_ device: Device) -> Bool {
         recordings[device.id] != nil
     }
+
+    /// When the recording of `device` started, for the clock over its picture.
+    public func recordingStart(of device: Device) -> Date? { recordingStarts[device.id] }
 
     /// Whether anything is running on any device.
     public var isWorking: Bool { !working.isEmpty }
@@ -420,6 +424,7 @@ public final class DeviceToolsViewModel {
 
     private func beginRecording(_ device: Device, path: String) async throws -> String {
         recordings[device.id] = path
+        recordingStarts[device.id] = Date()
         return "Recording…"
     }
 
@@ -433,6 +438,7 @@ public final class DeviceToolsViewModel {
         }
         let parts = try await stop(path)
         recordings[device.id] = nil
+        recordingStarts[device.id] = nil
         try? await Task.sleep(for: finalizeDelay)
         var note = ""
         if let parts, parts.count > 1 {

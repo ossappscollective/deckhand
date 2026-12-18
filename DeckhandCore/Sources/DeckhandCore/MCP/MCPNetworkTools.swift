@@ -254,13 +254,15 @@ extension DeckhandMCP {
                     description: "Brings back the internet of an Android emulator that lost it (often after the Mac slept: names no longer "
                         + "resolve) without restarting it. It looks a name up from inside the emulator and, when that fails, points its "
                         + "DNS at the Mac's again (images with the Play Store have no root, so they need a restart instead). Does "
-                        + "nothing to a network that works.",
-                    properties: ["device": Schema.device]) { arguments in
+                        + "nothing to a network that works, unless force is set: an emulator can have mobile data and no Wi-Fi (Wi-Fi "
+                        + "\"not connected\", which a lookup does not show), and force switches its Wi-Fi off and on and says where the Wi-Fi ended.",
+                    properties: ["device": Schema.device,
+                                 "force": Schema.boolean("Repair even though the lookup works: switch the Wi-Fi off and on. Default false.")]) { arguments in
                 let device = try await device(arguments)
                 guard await network.slowsEmulator(device) else {
                     throw MCPToolError("\(device.name) is not an Android emulator: only those lose their network this way.")
                 }
-                let report = await network.repairEmulatorNetwork(device)
+                let report = await network.repairEmulatorNetwork(device, force: try arguments.bool("force", default: false))
                 if case .needsRestart = await network.emulatorIssues[device.id] { throw MCPToolError(report) }
                 return .text(report)
             }

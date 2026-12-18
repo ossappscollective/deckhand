@@ -37,6 +37,15 @@ public struct SimulatorService: Sendable {
         try await boot(device.id)
     }
 
+    /// Shuts the simulator down and boots it again. It keeps its data, and no window is opened for it: Deckhand's mirror is a screen of its own,
+    /// and the Simulator app shows a device that it already had.
+    public func restart(_ device: Device) async throws {
+        if device.state != .stopped {
+            try await shutdownDevice(device.id)
+        }
+        try await boot(device.id, showsWindow: false)
+    }
+
     public func erase(_ device: Device) async throws {
         if device.state != .stopped {
             try await shutdownDevice(device.id)
