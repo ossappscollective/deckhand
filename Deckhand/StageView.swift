@@ -280,10 +280,17 @@ struct MirrorPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(10)
             }
+            if let start = tools.recordingStart(of: device) {
+                RecordingBadge(device: device, start: start)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(10)
+                    .transition(.opacity)
+            }
         }
         .animation(.easeOut(duration: 0.2), value: tools.activity(for: device))
         .animation(.easeOut(duration: 0.2), value: camera.prompt)
         .animation(.easeOut(duration: 0.2), value: network.bannerIssue(for: device))
+        .animation(.easeOut(duration: 0.2), value: tools.isRecording(device))
     }
 
     /// What is being done to the device that takes the picture away: the mirror ends or restarts with it.

@@ -106,7 +106,7 @@ The window icon in the panel header (or **Open in the Deckhand window** on a dev
 | ⌥⌘= / ⌥⌘- | Larger / smaller text |
 | ⌘S | Screenshot (saved, and shown in the Finder) |
 | ⌃S | Screenshot with Thumbnail: a thumbnail slides in at the bottom right of the screen like macOS's own screenshot tool. The picture is not saved to the capture folder; its file is in a temporary folder (kept 3 days). Drag it into any app or folder, click it to open the file, swipe it to the right or wait a few seconds to send it away, right-click for Save (to the capture folder), Show in Finder, Copy and Move to Trash |
-| ⌥⌘R | Start / stop recording |
+| ⌥⌘R | Start / stop recording (while one runs, the picture shows a clock and a **Stop** button) |
 | ⌥⌘1 … 4 | Show the mirror, logs, network, tools |
 
 ### Logs
