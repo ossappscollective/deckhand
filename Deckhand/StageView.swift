@@ -282,8 +282,6 @@ struct MirrorPane: View {
             }
             if let start = tools.recordingStart(of: device) {
                 RecordingBadge(device: device, start: start)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(10)
                     .transition(.opacity)
             }
         }

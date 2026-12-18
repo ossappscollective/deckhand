@@ -800,6 +800,12 @@ private struct ManageDeviceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            DeviceInfoView(device: device)
+            if !device.isPhysical, device.state == .running {
+                ToolButton(title: "Restart", systemImage: "arrow.clockwise") { Task { await listModel.perform(.restart, on: device) } }
+                    .help("Stops the \(device.platform == .ios ? "simulator" : "emulator") and starts it again from its saved state")
+            }
+            Divider()
             if !stopped { Hint("Stop the device to rename, clone or delete it.") }
             HStack {
                 TextField("New name", text: $newName).textFieldStyle(.roundedBorder).controlSize(.small)
