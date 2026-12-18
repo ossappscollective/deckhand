@@ -95,6 +95,8 @@ public final class NetworkViewModel {
     private var dismissedIssues: Set<String> = []
     /// How long Android is given to notice a repair before the network is tried again.
     @ObservationIgnored var repairSettle: Duration = .seconds(2)
+    /// How long a guest's Wi-Fi is given to join its network again after it was switched off and on.
+    @ObservationIgnored var wifiSettle: Duration = .seconds(6)
     @ObservationIgnored private var savedFilters: [String: HTTPFilter] = [:]
     @ObservationIgnored private var refilterTask: Task<Void, Never>?
     @ObservationIgnored private var configuredAndroid: [String: Device] = [:]
@@ -386,6 +388,13 @@ public final class NetworkViewModel {
         return health
     }
 
+    /// What a running emulator says of its Wi-Fi, which the lookup of `checkEmulatorNetwork` cannot see: mobile data can work while the Wi-Fi
+    /// never joined its network.
+    public func emulatorWifiStatus(_ device: Device) async -> String? {
+        guard slowsEmulator(device), device.state == .running, let sdk = locateSDK() else { return nil }
+        return await EmulatorTools(runner: runner, sdk: sdk).wifiStatus(device)
+    }
+
     /// `checkEmulatorNetwork` for every emulator that runs.
     public func checkEmulatorNetworks(_ devices: [Device], confirmAfter: Duration? = nil) async {
         await withTaskGroup(of: Void.self) { group in
@@ -409,9 +418,11 @@ public final class NetworkViewModel {
 
     /// Brings the network of a running emulator back without restarting it, and says what happened. Names that no longer
     /// resolve are sent to the DNS server of the Mac (the emulator looks for it once, when it starts); a network that gives
-    /// nothing is switched off and on again.
+    /// nothing is switched off and on again. A network that seems to work is left alone, unless `force` is set: an emulator
+    /// can keep its mobile data and have no Wi-Fi, which a lookup does not show, so a forced repair also switches the guest's
+    /// Wi-Fi off and on (and its radios, when the lookup shows nothing gets out) and says where the Wi-Fi ended.
     @discardableResult
-    public func repairEmulatorNetwork(_ device: Device) async -> String {
+    public func repairEmulatorNetwork(_ device: Device, force: Bool = false) async -> String {
         guard slowsEmulator(device) else { return "\(device.name) is not an Android emulator." }
         guard let sdk = locateSDK() else {
             setupMessage = AndroidSDK.notFound
@@ -423,10 +434,13 @@ public final class NetworkViewModel {
         let tools = EmulatorTools(runner: runner, sdk: sdk)
         func restore() { emulatorIssues[device.id] = before }
         do {
+            var note = ""
             switch try await tools.networkHealth(device) {
             case .healthy:
-                emulatorIssues[device.id] = nil
-                return "The network of \(device.name) works."
+                guard force else {
+                    emulatorIssues[device.id] = nil
+                    return "The network of \(device.name) works."
+                }
             case .dnsDown:
                 // the Mac's own server first; one that does not answer (a network that changed again, or one the emulator
                 // cannot reach) is replaced by the next, so the repair ends on a server that works
@@ -440,15 +454,24 @@ public final class NetworkViewModel {
                     }
                 }
                 guard let used else { return failedRepair(of: device) }
-                emulatorIssues[device.id] = nil
-                return "The network of \(device.name) is back." + used
+                note = used
+                if !force {
+                    emulatorIssues[device.id] = nil
+                    return "The network of \(device.name) is back." + used
+                }
             case .unreachable:
                 try await tools.resetGuestNetwork(device)
+            }
+            if force {
+                try await tools.resetGuestWifi(device)
+                try? await Task.sleep(for: wifiSettle)
             }
             try? await Task.sleep(for: repairSettle)
             guard try await tools.networkHealth(device) == .healthy else { return failedRepair(of: device) }
             emulatorIssues[device.id] = nil
-            return "The network of \(device.name) is back."
+            guard force else { return "The network of \(device.name) is back." }
+            let wifi = await tools.wifiStatus(device).map { " " + $0 + "." } ?? ""
+            return "The Wi-Fi and the network of \(device.name) were switched off and on, and it has internet." + note + wifi
         } catch let error as NetworkRepairError {
             let reason = error.localizedDescription
             emulatorIssues[device.id] = .needsRestart(reason)

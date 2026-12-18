@@ -640,26 +640,30 @@ private struct NetworkToolsView: View {
                 Text("Internet").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 74, alignment: .leading)
                 Button("Check") { run(repairing: false) }.controlSize(.small)
                 Button("Repair") { run(repairing: true) }.controlSize(.small)
+                Button("Force Repair") { run(repairing: true, force: true) }.controlSize(.small)
+                    .help("Switches the Wi-Fi of the emulator off and on even when the internet seems to work: mobile data can work while the Wi-Fi never joined its network")
                 if isWorking { ProgressView().controlSize(.small) }
                 Spacer(minLength: 0)
             }
             .disabled(isWorking)
             Text(connectionNote ?? "After the Mac slept, an emulator can lose its DNS: apps cannot load and nothing says why. "
-                 + "Repair points it at your Mac's DNS again, without a restart.")
+                 + "Repair points it at your Mac's DNS again, without a restart. Force Repair also switches its Wi-Fi off and on, "
+                 + "when the Wi-Fi will not connect although mobile data works.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func run(repairing: Bool) {
+    private func run(repairing: Bool, force: Bool = false) {
         isWorking = true
         connectionNote = nil
         Task {
             var lines: [String] = []
             for emulator in emulators {
                 if repairing {
-                    lines.append(await network.repairEmulatorNetwork(emulator))
+                    lines.append(await network.repairEmulatorNetwork(emulator, force: force))
                 } else {
-                    lines.append(Self.describe(await network.checkEmulatorNetwork(emulator), of: emulator))
+                    let health = Self.describe(await network.checkEmulatorNetwork(emulator), of: emulator)
+                    lines.append(health + (await network.emulatorWifiStatus(emulator).map { " \($0)." } ?? ""))
                 }
             }
             connectionNote = lines.joined(separator: "\n")

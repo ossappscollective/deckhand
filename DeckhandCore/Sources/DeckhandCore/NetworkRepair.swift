@@ -61,6 +61,13 @@ enum NetworkRepair {
         return servers
     }
 
+    /// The line of `cmd wifi status` that says whether the guest has joined a network.
+    static func wifiLine(fromStatus output: String) -> String? {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.first { $0.hasPrefix("Wifi is connected") || $0.hasPrefix("Wifi is not connected") }
+            ?? lines.first { $0.hasPrefix("Wifi is disabled") }
+    }
+
     static func isIPv4(_ value: String) -> Bool {
         value.wholeMatch(of: /\d{1,3}(?:\.\d{1,3}){3}/) != nil
     }
