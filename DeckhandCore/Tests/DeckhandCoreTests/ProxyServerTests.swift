@@ -477,6 +477,47 @@ private let jsonHandler: UpstreamServer.Handler = { head, body in
     proxy.forgetPassedThroughHosts()
 }
 
+@Test func aHostThatRejectedTheCertificateStaysTunnelledAfterARestart() async throws {
+    let authority = try makeAuthority()
+    defer { try? FileManager.default.removeItem(atPath: authority.directory) }
+    let upstream = UpstreamServer(handler: jsonHandler)
+    try upstream.start()
+    defer { upstream.stop() }
+    let store = NSTemporaryDirectory() + "pinned-hosts-\(UUID().uuidString).json"
+    defer { try? FileManager.default.removeItem(atPath: store) }
+    var options = ProxyOptions()
+    options.learnedHostsPath = store
+    let first = try startProxy(authority, options: options, recorder: FlowRecorder())
+    let attempt = try await curl(proxyPort: first.port, url: "https://localhost:\(upstream.port)/x")
+    #expect(attempt.exit != 0)
+    try await Task.sleep(for: .milliseconds(400))
+    first.stop()
+    #expect(FileManager.default.fileExists(atPath: store))
+
+    // a new run starts with what the last one learned: the first connection is already left alone
+    let recorder = FlowRecorder()
+    let second = try startProxy(authority, options: options, recorder: recorder)
+    defer { second.stop() }
+    _ = try? await curl(proxyPort: second.port, url: "https://localhost:\(upstream.port)/x", timeout: 1)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(recorder.flows.allSatisfy { $0.state != .failed || !($0.error ?? "").hasPrefix("TLS handshake") })
+    #expect(recorder.flows.contains { $0.isTunnel && $0.path.contains("does not trust") })
+    second.forgetPassedThroughHosts()
+    #expect(!FileManager.default.fileExists(atPath: store))
+}
+
+@Test func theHostsOfPinningGoogleServicesAreNotDecrypted() {
+    let options = ProxyOptions()
+    #expect(options.bypasses("infinitedata-pa.googleapis.com"))
+    #expect(options.bypasses("firebaselogging-pa.googleapis.com"))
+    #expect(options.bypasses("region1.app-measurement.com"))
+    #expect(options.bypasses("firebase-settings.crashlytics.com"))
+    #expect(options.bypasses("android.apis.google.com"))
+    // the APIs an app of the person's own calls stay visible
+    #expect(!options.bypasses("firestore.googleapis.com"))
+    #expect(!options.bypasses("maps.googleapis.com"))
+}
+
 // MARK: Android trust
 
 private func trustSetup(_ runner: MockShellRunner) throws -> (DeviceProxySetup, CertificateAuthority, Device) {

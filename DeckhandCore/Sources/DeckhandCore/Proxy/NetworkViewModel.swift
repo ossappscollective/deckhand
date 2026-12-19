@@ -203,6 +203,7 @@ public final class NetworkViewModel {
             options.allowsNetworkClients = allowsNetworkDevices
             options.inspects = ProxyOptions.inspectsMobile
             options.rules = ruleSet
+            options.learnedHostsPath = NSHomeDirectory() + "/Library/Application Support/Deckhand/Proxy/pinned-hosts.json"
             let server = ProxyServer(authority: authority, options: options) { [weak self] flow in
                 Task { @MainActor in self?.receive(flow) }
             }
@@ -648,11 +649,13 @@ public final class NetworkViewModel {
         await start(routeMac: device.platform == .ios, for: device)
         guard isRunning, let authority else { return }
         let setup = makeSetup(authority)
-        // a certificate that has just been installed may now be trusted by the apps that rejected it
-        server?.forgetPassedThroughHosts()
         do {
             do {
-                if try await needsCertificate(device, setup) { setupMessage = try await setup.installCertificate(on: device) }
+                if try await needsCertificate(device, setup) {
+                    // a certificate that has just been installed may now be trusted by the apps that rejected it
+                    server?.forgetPassedThroughHosts()
+                    setupMessage = try await setup.installCertificate(on: device)
+                }
             } catch {
                 // the proxy setting is still worth applying: plain HTTP works without the certificate
                 setupMessage = ErrorMessage.friendly(error)

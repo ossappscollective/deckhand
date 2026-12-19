@@ -9,7 +9,7 @@ public struct ProxyOptions: Sendable {
     public var allowsNetworkClients = false
     /// Decrypt HTTPS (with the Deckhand certificate). When false every CONNECT is tunnelled untouched.
     public var interceptHTTPS = true
-    /// Hosts that are tunnelled untouched even when interception is on: `example.com` and `*.example.com`.
+    /// Hosts that are tunnelled untouched even when interception is on: `example.com`, `*.example.com` and `*-pa.example.com`.
     /// Apple's system services pin their certificates, so decrypting them only produces failures.
     public var bypassHosts: [String] = ProxyOptions.defaultBypassHosts
     /// Which clients are inspected. The rest are forwarded without being decrypted or shown: with the macOS proxy
@@ -24,11 +24,19 @@ public struct ProxyOptions: Sendable {
     public var maxConnections = 400
     /// What to answer, block or delay: asked about every request of an inspected client.
     public var rules: NetworkRuleSet?
+    /// Where the hosts that rejected the certificate are kept, so an app that pins its certificates fails once for
+    /// each host and not once per run. nil keeps them in memory only.
+    public var learnedHostsPath: String?
 
     public init() {}
 
+    /// Apple's services and the private APIs of Google Play services and Firebase pin their certificates, so
+    /// decrypting them only makes the first connection of each fail.
     public static let defaultBypassHosts = ["*.apple.com", "*.icloud.com", "*.mzstatic.com", "*.cdn-apple.com",
-                                            "*.apple-dns.net", "*.push.apple.com", "apple.com", "icloud.com"]
+                                            "*.apple-dns.net", "*.push.apple.com", "apple.com", "icloud.com",
+                                            "*-pa.googleapis.com", "android.apis.google.com", "app-measurement.com",
+                                            "*.app-measurement.com", "*.crashlytics.com",
+                                            "firebaseinstallations.googleapis.com"]
 
     /// Simulators, and Android devices and emulators reached through adb.
     public static let inspectsMobile: @Sendable (ClientInfo) -> Bool = { client in
@@ -39,7 +47,7 @@ public struct ProxyOptions: Sendable {
         let host = host.lowercased()
         return bypassHosts.contains { pattern in
             let pattern = pattern.lowercased().trimmingCharacters(in: .whitespaces)
-            if pattern.hasPrefix("*.") { return host.hasSuffix(String(pattern.dropFirst(1))) }
+            if pattern.hasPrefix("*") { return host.hasSuffix(String(pattern.dropFirst(1))) }
             return host == pattern
         }
     }
@@ -127,6 +135,11 @@ public final class ProxyServer: @unchecked Sendable {
         self.attribution = attribution
         self.options = options
         self.onFlow = onFlow
+        if let path = options.learnedHostsPath,
+           let data = FileManager.default.contents(atPath: path),
+           let hosts = try? JSONDecoder().decode([String].self, from: data) {
+            passedThrough = Set(hosts)
+        }
     }
 
     // MARK: Lifecycle
@@ -281,7 +294,13 @@ public final class ProxyServer: @unchecked Sendable {
     private func passThroughKey(_ host: String, _ client: ClientInfo) -> String { "\(client.app ?? "")|\(host.lowercased())" }
 
     fileprivate func passThrough(host: String, client: ClientInfo) {
-        _ = lock.withLock { passedThrough.insert(passThroughKey(host, client)) }
+        let (inserted, hosts) = lock.withLock { () -> (Bool, [String]) in
+            (passedThrough.insert(passThroughKey(host, client)).inserted, passedThrough.sorted())
+        }
+        guard inserted, let path = options.learnedHostsPath else { return }
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                 withIntermediateDirectories: true)
+        try? JSONEncoder().encode(hosts).write(to: URL(fileURLWithPath: path), options: .atomic)
     }
 
     fileprivate func isPassedThrough(host: String, client: ClientInfo) -> Bool {
@@ -291,6 +310,7 @@ public final class ProxyServer: @unchecked Sendable {
     /// Decrypt again the hosts that were let through because an app rejected the certificate, e.g. after it was installed.
     public func forgetPassedThroughHosts() {
         lock.withLock { passedThrough = [] }
+        if let path = options.learnedHostsPath { try? FileManager.default.removeItem(atPath: path) }
     }
 
     /// Whether a host name or address leads back to this proxy, so requests for it must not be forwarded to itself.

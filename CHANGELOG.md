@@ -147,6 +147,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Apps that pin their certificates fail once, not at every start**: the hosts that rejected Deckhand's certificate are remembered between runs, Set Up no longer forgets them unless it installs a new certificate, and the private APIs of Google Play services and Firebase (`*-pa.googleapis.com`, `app-measurement.com`, Crashlytics, `android.apis.google.com`), which always pin, are left undecrypted from the first connection. Before, every one of them failed its first connection with a failed `CONNECT` each time capturing started, and an app that does not retry showed an error.
 - **"Android SDK not found" now says what is missing**: the message names `platform-tools/adb`, the places Deckhand looks for it (the folder set in Settings, `ANDROID_HOME`, Android Studio's folder, an `adb` on the PATH or in Homebrew's folders), the Homebrew cask that has it, and that a phone needs no emulator.
 - **Taps, swipes, text and keys of the MCP tools fail with `The simulator did not take the input: {"ok":false}` after a simulator was restarted** (from Simulator.app, Xcode or the Deckhand menu): the input process kept for the simulator belonged to the earlier boot and refused everything until Deckhand quit. A refused tap, swipe, text or key is now sent again on a fresh input process.
 - **Rotate was offered for a real iPhone and did nothing**: `devicectl` answers a turn with success and the phone stays as its sensors hold it. It is gone for a phone.
