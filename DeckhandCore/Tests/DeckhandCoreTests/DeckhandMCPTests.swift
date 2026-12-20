@@ -277,6 +277,13 @@ struct DeckhandMCPTests {
         #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input tap 100 200"))
         #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input swipe 100 200 100 200 800"))
         #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input swipe 500 1800 500 600 300"))
+        // press-then-drag: Android's draganddrop presses for the long-press time, then moves for the rest of the duration
+        let dragged = try await harness.call("swipe", ["device": "pixel", "from_x": 300, "from_y": 1600, "to_x": 700, "to_y": 1600,
+                                                       "hold_ms": 600, "duration_ms": 400])
+        #expect(!dragged.isError && dragged.text.contains("after pressing and holding"))
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input draganddrop 300 1600 700 1600 1000"))
+        _ = try await harness.call("swipe", ["device": "pixel", "from_x": 300, "from_y": 1600, "to_x": 700, "to_y": 1600, "hold_ms": 100])
+        #expect(harness.runner.commands.contains("\(adb) -s \(serial) shell input draganddrop 300 1600 700 1600 800"))
         let outside = try await harness.call("tap", ["device": "pixel", "x": 5000, "y": 10])
         #expect(outside.isError)
         #expect(outside.text.contains("outside the screen, which is 1080x2400 px"))

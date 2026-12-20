@@ -112,10 +112,12 @@ private final class FrameCounter: @unchecked Sendable {
     let input = AndroidInput(runner: runner, sdk: AndroidSDK(root: "/sdk"), serial: "S")
     try await input.tap(x: 10, y: 20)
     try await input.swipe(from: (1, 2), to: (3, 4), duration: .milliseconds(250))
+    try await input.dragAndDrop(from: (1, 2), to: (3, 4), duration: .milliseconds(900))
     try await input.press(.home)
     #expect(runner.commands == [
         "/sdk/platform-tools/adb -s S shell input tap 10 20",
         "/sdk/platform-tools/adb -s S shell input swipe 1 2 3 4 250",
+        "/sdk/platform-tools/adb -s S shell input draganddrop 1 2 3 4 900",
         "/sdk/platform-tools/adb -s S shell input keyevent 3"])
 }
 
