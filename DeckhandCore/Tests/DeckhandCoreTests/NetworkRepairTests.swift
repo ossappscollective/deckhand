@@ -478,6 +478,33 @@ private let joinedWithout = "Wifi is enabled\nWifi is connected to \"AndroidWifi
     #expect(model.bannerIssue(for: pixel) == .wifiAccessPoint(report))
 }
 
+@MainActor
+@Test func aWifiThatNeverFindsItsNetworkIsPutRightByRestartingTheEmulatorAndKeepsSayingSo() async {
+    // an emulator that started before the shared access point did (another emulator was started after it) never sees it
+    let runner = ScriptedRunner([probe: [.success(answered)], wifiProbeCommand: [.success(notJoined)]])
+    let model = makeModel(runner)
+    await model.checkEmulatorNetwork(pixel)
+    let report = await model.repairEmulatorWifi(pixel)
+    #expect(report.contains("started before"))
+    #expect(model.bannerIssue(for: pixel) == .wifiNeverJoins(report))
+    // the next look does not take the offer back before the Wi-Fi works
+    await model.checkEmulatorNetwork(pixel)
+    #expect(model.bannerIssue(for: pixel) == .wifiNeverJoins(report))
+}
+
+@MainActor
+@Test func aForcedRepairThatLeavesTheWifiUnjoinedOffersTheRestartAndSaysSo() async {
+    let unjoined = "Wifi is enabled\n==== Primary ClientModeManager instance ====\nWifi is not connected\n"
+    let runner = ScriptedRunner([probe: [.success(answered)], wifiStatusCommand: [.success(unjoined)]])
+    let model = makeModel(runner)
+    let report = await model.repairEmulatorNetwork(pixel, force: true)
+    #expect(report.hasSuffix("Wifi is not connected. Restarting the emulator joins the Wi-Fi network again."))
+    guard case .wifiNeverJoins = model.bannerIssue(for: pixel) else {
+        Issue.record("no offer to restart: \(String(describing: model.bannerIssue(for: pixel)))")
+        return
+    }
+}
+
 @Test func theWifiAccessPointIsQuitByThePathOfTheSDKsOwn() async {
     let runner = MockShellRunner()
     await tools(runner).stopWifiDaemon()

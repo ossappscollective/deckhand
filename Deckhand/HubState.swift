@@ -197,6 +197,7 @@ struct MenuBarLabel: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in checkEmulatorNetworks() }
         .task { installTrayMenu() }
         .task { onLaunch() }
+        .task { await watchEmulatorNetworks() }
         .task(id: "\(indicator.rawValue)-\(sharesWithMac)") {
             // the popover refreshes the list only while it is open; the indicator needs it up to date all the time, and so does
             // sharing with the Mac, which sets up a device when it comes up
@@ -211,6 +212,17 @@ struct MenuBarLabel: View {
     private func showWindow() {
         AppActivation.bringToFront()
         openWindow(id: "hub")
+    }
+
+    /// What goes wrong without the Mac sleeping: an emulator that started before the Wi-Fi access point of the emulators (another one
+    /// was started after it) never sees it, and one whose network was cut stays so. Nothing wakes Deckhand for that, so it looks now and
+    /// then, and says so over the emulator, where it used to wait for the person to press Check.
+    private func watchEmulatorNetworks() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(45))
+            // two looks, ten seconds apart: an emulator that is still booting has not joined its Wi-Fi yet
+            await network.checkEmulatorNetworks(list.androidDevices, confirmAfter: .seconds(10))
+        }
     }
 
     /// A Mac that slept often leaves an emulator's DNS stuck, and the person finds out from an app that cannot load.

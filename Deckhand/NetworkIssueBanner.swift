@@ -17,6 +17,7 @@ struct NetworkIssueBanner: View {
             case .needsRestart(let reason): restart(reason)
             case .wifi(let health): joinWifi(health)
             case .wifiAccessPoint(let reason): restartWifi(reason)
+            case .wifiNeverJoins(let reason): restartForWifi(reason)
             }
         }
         .padding(12)
@@ -88,6 +89,19 @@ struct NetworkIssueBanner: View {
         detail(reason)
         HStack(spacing: 8) {
             Button("Restart Wi-Fi Network") { Task { await restartWifiNetwork() } }
+                .buttonStyle(.borderedProminent)
+            Button("Not Now") { network.dismissEmulatorIssue(device) }
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private func restartForWifi(_ reason: String) -> some View {
+        Label("\(device.name) still has no Wi-Fi", systemImage: "wifi.slash")
+            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        detail(reason)
+        HStack(spacing: 8) {
+            Button("Restart Emulator") { Task { await restartEmulator() } }
                 .buttonStyle(.borderedProminent)
             Button("Not Now") { network.dismissEmulatorIssue(device) }
         }
