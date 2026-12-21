@@ -1,6 +1,6 @@
 cask "deckhand" do
-  version "1.4.3"
-  sha256 "e01a67ee1daa7f49ba1025def9630651903ae8af6db72ed7b4f92a992debb745"
+  version "1.4.4"
+  sha256 "f1475079ecfc3c0850853462d67e5f27508a4b0a1a03b509d0cd2a18e5ee42b6"
 
   url "https://github.com/ossappscollective/deckhand/releases/download/v#{version}/Deckhand-#{version}.zip"
   name "Deckhand"
