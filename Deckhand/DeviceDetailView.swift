@@ -659,17 +659,23 @@ private struct NetworkToolsView: View {
                 Spacer(minLength: 0)
             }
             .disabled(isWorking)
+            if let warning = network.hostDNSWarning {
+                Label(warning.summary, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
             Text(connectionNote ?? "After the Mac slept, an emulator can lose its DNS: apps cannot load and nothing says why. "
                  + "Repair points it at your Mac's DNS again, without a restart. Force Repair also switches its Wi-Fi off and on, "
                  + "when the Wi-Fi will not connect although mobile data works.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+        .task { await network.refreshHostDNSWarning() }
     }
 
     private func run(repairing: Bool, force: Bool = false) {
         isWorking = true
         connectionNote = nil
         Task {
+            await network.refreshHostDNSWarning()
             var lines: [String] = []
             for emulator in emulators {
                 if repairing {
