@@ -16,6 +16,8 @@ struct SettingsView: View {
     @AppStorage(Preferences.deviceClickKey) private var deviceClick = DeviceOpenMode.deckhand
     @AppStorage(Preferences.showPhysicalDevicesKey) private var showPhysicalDevices = true
     @AppStorage(PhoneKeyboardSetting.defaultsKey) private var phoneKeyboard = PhoneKeyboardSetting.automatic.rawValue
+    @AppStorage(KeepAwakeSetting.intervalKey) private var keepAwakeInterval = KeepAwakeSetting.defaultInterval
+    @AppStorage(KeepAwakeSetting.minutesKey) private var keepAwakeMinutes = KeepAwakeSetting.defaultMinutes
     @AppStorage(Preferences.syncClipboardKey) private var syncClipboard = true
     @AppStorage(Preferences.keepCameraReadyKey) private var keepCameraReady = false
     @AppStorage(Preferences.logBufferKey) private var logBuffer = 50_000
@@ -65,6 +67,15 @@ struct SettingsView: View {
                     ForEach(PhoneKeyboardSetting.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 Text("An iPhone reads the keys Deckhand types with the layout of its hardware keyboard (Settings, General, Keyboard, Hardware Keyboard), which follows its region: a French phone reads w as z. Automatic follows this Mac's region. Takes effect the next time the phone's mirror or an assistant starts typing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Stepper(value: $keepAwakeInterval, in: 5...300, step: 5) {
+                    Text("Keep awake presses Shift every \(keepAwakeInterval) seconds")
+                }
+                Stepper(value: $keepAwakeMinutes, in: 1...1440, step: 5) {
+                    Text("and holds for \(keepAwakeMinutes) minutes at most")
+                }
+                Text("Keep awake (the Tools card of an iPhone, and the MCP tool keep_awake) presses Shift on the phone so it does not lock: it types nothing and counts as someone being there. Press more often than the phone's Auto-Lock delay (30 seconds at the shortest). The hold ends on its own, so a forgotten one does not keep the phone lit. It cannot unlock a phone that has locked already.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

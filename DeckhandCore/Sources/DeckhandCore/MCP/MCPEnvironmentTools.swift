@@ -45,6 +45,21 @@ extension DeckhandMCP {
                 let device = try await device(arguments)
                 return try await perform(.statusBar(clean: try arguments.bool("clean", default: true)), on: device, ok: "Done.")
             },
+            MCPTool(name: "keep_awake",
+                    description: "Keeps a real iPhone from locking while you work on it: Deckhand presses Shift on it at an interval (20 seconds "
+                        + "unless the person changed it in Settings), which types nothing and counts as someone being there. Call it with "
+                        + "enabled true before a long task on a phone and with enabled false when done. It ends by itself after “minutes” "
+                        + "(the person's setting, 30 by default; a day at the most), so a task that stops without saying so does not leave "
+                        + "the phone lit. It cannot unlock a phone that has locked already, which takes its passcode: unlock it, then call "
+                        + "this. The phone's Auto-Lock setting is not changed. iPhones and iPads only.",
+                    properties: ["device": Schema.device,
+                                 "enabled": Schema.boolean("true to keep the phone awake, false to let it lock again. Default true."),
+                                 "minutes": Schema.integer("How long to hold it at the most. Default is the person's setting.")]) { arguments in
+                let device = try await device(arguments)
+                let enabled = try arguments.bool("enabled", default: true)
+                return try await perform(.keepAwake(enabled: enabled, minutes: try arguments.optionalInt("minutes")), on: device,
+                                         ok: enabled ? "Keeping the phone awake." : "The phone may lock again.")
+            },
             MCPTool(name: "set_animations",
                     description: "Turns the system animations on or off, which makes UI tests faster and steadier. Android only.",
                     properties: ["device": Schema.device, "enabled": Schema.boolean("true for animations on.")],

@@ -72,6 +72,14 @@ public final class DeviceToolsViewModel {
     private let converter: VideoConverter
     private let finalizeDelay: Duration
     private var includeSystemApps = false
+    private let locateBaguette: @Sendable () -> String?
+    private let keepAwakeService: KeepAwake
+    private let keepAwakeInterval: @Sendable () -> Duration
+    private let keepAwakeDuration: @Sendable () -> Duration
+    /// Presses a key (a W3C `KeyboardEvent.code`) on a phone, and says whether the phone took it.
+    private let press: @Sendable (Device, String) async -> Bool
+    /// When the hold on each iPhone is up, by device id.
+    private var awakeUntil: [String: Date] = [:]
 
     public init(runner: any ShellRunner = ProcessShellRunner(),
                 finalizeDelay: Duration = .seconds(1),
@@ -80,8 +88,24 @@ public final class DeviceToolsViewModel {
                 recordingFormat: @escaping @Sendable () -> RecordingFormat = { .mp4VeryFast },
                 makesGIF: @escaping @Sendable () -> Bool = { false },
                 locateFFmpeg: @escaping @Sendable () -> String? = { VideoConverter.locate() },
+                locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
+                keepAwake: KeepAwake = .shared,
+                keepAwakeInterval: @escaping @Sendable () -> Duration = { KeepAwakeSetting.interval },
+                keepAwakeDuration: @escaping @Sendable () -> Duration = { KeepAwakeSetting.duration },
+                press: (@Sendable (Device, String) async -> Bool)? = nil,
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
+        self.locateBaguette = locateBaguette
+        keepAwakeService = keepAwake
+        self.keepAwakeInterval = keepAwakeInterval
+        self.keepAwakeDuration = keepAwakeDuration
+        // an answer is waited for, and a refusal does not count as the phone having no keys: typing on it goes on
+        self.press = press ?? { device, code in
+            guard let baguette = locateBaguette(),
+                  let session = try? await InputSessionPool.shared.session(for: device.id, executable: baguette, runner: runner)
+            else { return false }
+            return await session.sendAwaitingAnswer(["type": "key", "code": code], upTo: .seconds(5))
+        }
         self.recordingFormat = recordingFormat
         self.makesGIF = makesGIF
         converter = VideoConverter(runner: runner, locate: locateFFmpeg)
@@ -326,7 +350,7 @@ public final class DeviceToolsViewModel {
             return "\(option.title) \(enabled ? "on" : "off")" + (option == .increaseContrast ? "" : ". Apps that are running read it again when they start")
         case .reboot: try await tools.reboot(device); return "Rebooted"
         case .clearData(let app): try await tools.clearData(device, app: app); return "Cleared data of \(app)"
-        case .shell, .scrcpy, .animations, .pushFile, .share: return nil
+        case .shell, .scrcpy, .animations, .pushFile, .share, .keepAwake: return nil
         case .logs: try await tools.openLogs(device); return nil
         case .revealStorage: try await tools.revealStorage(device); return nil
         case .launch(let app): try await tools.launch(device, app: app); return nil
@@ -352,8 +376,34 @@ public final class DeviceToolsViewModel {
         case .location(let latitude, let longitude): try await tools.setLocation(device, latitude: latitude, longitude: longitude); return "Location set"
         case .clearLocation: try await tools.clearLocation(device); return "Location cleared"
         case .reboot: try await tools.reboot(device); return "Rebooting"
+        case .keepAwake(let enabled, let minutes): return try await keepAwake(device, enabled: enabled, minutes: minutes)
         default: return nil
         }
+    }
+
+    /// Whether Deckhand is pressing a key on `device` to keep it from locking.
+    public func isKeepingAwake(_ device: Device) -> Bool { keepingAwakeUntil(device) != nil }
+
+    /// When the hold on `device` is up, while there is one.
+    public func keepingAwakeUntil(_ device: Device) -> Date? { awakeUntil[device.id].flatMap { $0 > Date() ? $0 : nil } }
+
+    /// Starts or ends the hold that keeps an iPhone from locking: Shift pressed on it at an interval, which types nothing and counts as
+    /// someone being there. It does not wake a phone that is already locked (that takes its passcode), and the phone's own Auto-Lock
+    /// setting is left as it is.
+    private func keepAwake(_ device: Device, enabled: Bool, minutes: Int?) async throws -> String {
+        guard enabled else {
+            await keepAwakeService.stop(device.id)
+            awakeUntil[device.id] = nil
+            return "\(device.name) may lock again"
+        }
+        guard locateBaguette() != nil else { throw MissingToolError(.baguette, for: "Keeping an iPhone awake") }
+        let (interval, duration) = (keepAwakeInterval(), minutes.map { KeepAwakeSetting.duration(stored: $0) } ?? keepAwakeDuration())
+        let (press, id) = (self.press, device.id)
+        let hold = await keepAwakeService.start(id, every: interval, for: duration, ping: { await press(device, "ShiftLeft") },
+                                                 onEnd: { [weak self] in Task { @MainActor in self?.awakeUntil[id] = nil } })
+        guard let hold else { throw KeepAwakeRefused(device: device.name) }
+        awakeUntil[id] = hold.until
+        return "Keeping \(device.name) awake until \(hold.until.formatted(date: .omitted, time: .shortened)), a key pressed every \(interval.components.seconds) seconds"
     }
 
     private func runAndroid(_ tool: DeviceTool, on device: Device) async throws -> String? {
@@ -394,7 +444,7 @@ public final class DeviceToolsViewModel {
         case .pushFile(let path):
             let destination = try await tools.pushFile(device, path: path)
             return "Copied to \(destination)"
-        case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch: return nil
+        case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch, .keepAwake: return nil
         }
     }
 
@@ -541,5 +591,13 @@ public final class DeviceToolsViewModel {
 
     static func failure(_ error: Error) -> Message {
         Message(text: friendlyMessage(error), isError: true, missingTool: (error as? MissingToolError)?.tool)
+    }
+}
+
+/// An iPhone that did not take the key Deckhand presses to keep it awake.
+struct KeepAwakeRefused: LocalizedError {
+    let device: String
+    var errorDescription: String? {
+        "\(device) did not take the key. It needs to be unlocked, and a Baguette with keys for phones that knows the Shift key (Deckhand's guide, Tools)."
     }
 }
