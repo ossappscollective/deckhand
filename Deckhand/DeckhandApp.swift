@@ -43,6 +43,7 @@ struct DeckhandApp: App {
             launchOptions: { Preferences.androidLaunchOptions },
             cameraSetup: { AndroidCameraStore().setup(for: $0) },
             showPhysicalDevices: { Preferences.showPhysicalDevices },
+            locateBaguette: { SimulatorInputSession.locate() },
             locateSDK: { Preferences.locateSDK() })
         _viewModel = State(initialValue: list)
         let bridge = DeviceBridgeServer(

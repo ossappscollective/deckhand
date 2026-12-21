@@ -48,6 +48,26 @@ public enum DeviceCtlParser {
         .sorted { $0.name < $1.name }
     }
 
+    /// Physical iPhones and iPads from `baguette list` (one JSON object a line). Baguette reads them from CoreDevice itself,
+    /// so it can see a phone that `devicectl` does not list (an Xcode that is not the one `xcode-select` names, say).
+    public static func parseBaguetteDevices(_ output: String) -> [Device] {
+        struct Line: Decodable {
+            let udid: String
+            let name: String?
+            let state: String?
+            let reality: String?
+            let model: String?
+        }
+        return output.split(whereSeparator: \.isNewline).compactMap { line -> Device? in
+            guard let entry = try? JSONDecoder().decode(Line.self, from: Data(line.utf8)), entry.reality == "physical" else { return nil }
+            let reachable = entry.state != "unavailable"
+            return Device(id: entry.udid, name: entry.name ?? entry.model ?? "iOS device", platform: .ios, osVersion: "iOS",
+                          state: reachable ? .running : .unavailable, isPhysical: true,
+                          statusNote: reachable ? nil : unreachableNote)
+        }
+        .sorted { $0.name < $1.name }
+    }
+
     private struct AppsRoot: Decodable {
         struct Result: Decodable {
             struct App: Decodable {
@@ -117,6 +137,12 @@ public struct PhysicalDeviceService: Sendable {
             return await group.reduce(into: []) { $0.append($1) }
                 .sorted { $0.0 < $1.0 }.map(\.1)
         }
+    }
+
+    /// The phones Baguette lists, for the ones `devicectl` leaves out.
+    public func listIOSWithBaguette(_ executable: String) async -> [Device] {
+        guard let output = try? await runner.run(executable, ["list"]) else { return [] }
+        return DeviceCtlParser.parseBaguetteDevices(output)
     }
 
     public func listIOS() async throws -> [Device] {

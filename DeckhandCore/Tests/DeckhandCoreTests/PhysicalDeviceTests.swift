@@ -220,6 +220,35 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     }
 }
 
+private let baguetteList = """
+{"udid":"SIM-1","name":"iPhone 17 Pro","state":"Booted","runtime":"iOS 27.0"}
+{"udid":"0000-UDID","name":"My iPhone","state":"ready","runtime":"","reality":"physical","model":"iPhone 12"}
+{"udid":"0000-ASLEEP","name":"Locked iPhone","state":"unavailable","runtime":"","reality":"physical","model":"iPhone 12"}
+{"udid":"emulator","name":"sdk","state":"ready","runtime":"","reality":"emulated","model":"sdk"}
+"""
+
+@Test func parsesThePhysicalPhonesOfBaguette() {
+    let devices = DeviceCtlParser.parseBaguetteDevices(baguetteList)
+    #expect(devices.map(\.id) == ["0000-ASLEEP", "0000-UDID"])
+    #expect(devices.map(\.state) == [.unavailable, .running])
+    #expect(devices.allSatisfy { $0.isPhysical && $0.platform == .ios })
+}
+
+@MainActor @Test func aPhoneOnlyBaguetteSeesIsListedAndTheOneBothSeeIsNot() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(#"{"devices":{}}"#)
+    runner.responses["/sdk/emulator/emulator -list-avds"] = .success("")
+    runner.responses["/sdk/platform-tools/adb devices"] = .success("List of devices attached\n")
+    runner.responses["/sdk/platform-tools/adb devices -l"] = .success("List of devices attached\n")
+    runner.responses["/usr/bin/xcrun devicectl list devices --timeout 15 -j - --omit-deprecated-fields-in-json"] =
+        .failure(ShellError(command: "xcrun", exitCode: 72, stderr: "xcrun: error: unable to find utility \"devicectl\""))
+    runner.responses["/opt/bin/baguette list"] = .success(baguetteList)
+    let vm = DeviceListViewModel(runner: runner, showPhysicalDevices: { true }, locateBaguette: { "/opt/bin/baguette" }) { AndroidSDK(root: "/sdk") }
+    await vm.refresh()
+    #expect(vm.physicalDevices.map(\.id) == ["0000-ASLEEP", "0000-UDID"])
+    #expect(vm.physicalError?.contains("devicectl") == true)
+}
+
 @Suite struct PhonePasteTests {
     private func element(_ role: String, _ label: String?, traits: [String] = []) -> ScreenElement {
         ScreenElement(role: role, label: label, x: 10, y: 10, width: 100, height: 40, interactive: true, traits: traits)

@@ -27,6 +27,7 @@ public final class DeviceListViewModel {
     private let launchOptions: @Sendable () -> AndroidLaunchOptions
     private let cameraSetup: @Sendable (String) -> AndroidCameraSetup
     private let showPhysicalDevices: @Sendable () -> Bool
+    private let locateBaguette: @Sendable () -> String?
     private let physicalIOSInterval: Duration
     private var physicalIOSCache: (at: ContinuousClock.Instant, devices: [Device])?
     private let bootTimeout: Duration
@@ -45,6 +46,7 @@ public final class DeviceListViewModel {
                 launchOptions: @escaping @Sendable () -> AndroidLaunchOptions = { AndroidLaunchOptions() },
                 cameraSetup: @escaping @Sendable (String) -> AndroidCameraSetup = { _ in AndroidCameraSetup() },
                 showPhysicalDevices: @escaping @Sendable () -> Bool = { false },
+                locateBaguette: @escaping @Sendable () -> String? = { nil },
                 physicalIOSInterval: Duration = .seconds(15),
                 listDeadline: Duration = .seconds(20),
                 actionDeadline: Duration = .seconds(120),
@@ -56,6 +58,7 @@ public final class DeviceListViewModel {
         self.launchOptions = launchOptions
         self.cameraSetup = cameraSetup
         self.showPhysicalDevices = showPhysicalDevices
+        self.locateBaguette = locateBaguette
         self.physicalIOSInterval = physicalIOSInterval
         self.listDeadline = listDeadline
         self.actionDeadline = actionDeadline
@@ -138,14 +141,23 @@ public final class DeviceListViewModel {
         if let cache = physicalIOSCache, now() < cache.at + physicalIOSInterval {
             devices += cache.devices
         } else {
+            var ios: [Device] = []
+            var failed = false
             do {
-                let ios = try await withDeadline(deadline, "devicectl") { try await service.listIOS() }
-                physicalIOSCache = (now(), ios)
-                devices += ios
+                ios = try await withDeadline(deadline, "devicectl") { try await service.listIOS() }
             } catch {
                 errors.append(friendlyMessage(error))
-                devices += physicalIOSCache?.devices ?? []
+                ios = physicalIOSCache?.devices ?? []
+                failed = true
             }
+            // a phone Baguette sees and devicectl does not still gets touched and mirrored through Baguette
+            if let baguette = locateBaguette() {
+                let known = Set(ios.map(\.id))
+                let seen = (try? await withDeadline(deadline, "baguette list") { await service.listIOSWithBaguette(baguette) }) ?? []
+                ios += seen.filter { !known.contains($0.id) }
+            }
+            if !failed { physicalIOSCache = (now(), ios) }
+            devices += ios
         }
         return (devices, errors.first)
     }
