@@ -88,6 +88,16 @@ private let loginScreen = """
 @MainActor
 @Suite("Deckhand MCP tools")
 struct DeckhandMCPTests {
+    @Test("keep_awake is for an iPhone: on a simulator it says so")
+    func keepAwakeIsForPhones() async throws {
+        let harness = await Harness()
+
+        let result = try await harness.call("keep_awake", ["device": "SIM-1", "enabled": true])
+
+        #expect(result.isError)
+        #expect(result.text == "Not available for an iOS simulator.")
+    }
+
     @Test("list_devices shows every device with its kind and state")
     func listDevices() async throws {
         let harness = await Harness()

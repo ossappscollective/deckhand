@@ -39,6 +39,8 @@ public enum DeviceTool: Sendable, Equatable {
     /// Switches an accessibility setting of a simulator or an Android device (see `AccessibilityOption`).
     case accessibility(AccessibilityOption, enabled: Bool)
     case showTaps(enabled: Bool)
+    /// iPhone: keeps the phone from locking (a press of Shift at an interval) for `minutes`, or for as long as the setting says, or lets it lock again.
+    case keepAwake(enabled: Bool, minutes: Int?)
     case reboot
     case shell
     /// Opens scrcpy (if installed) for a full-speed mirror in its own window.
@@ -91,7 +93,7 @@ public enum DeviceTool: Sendable, Equatable {
         switch (device.platform, self) {
         case (.ios, .screenshot), (.ios, .startRecording), (.ios, .stopRecording), (.ios, .install),
              (.ios, .launch), (.ios, .uninstall), (.ios, .stopApp), (.ios, .appearance), (.ios, .openURL), (.ios, .location),
-             (.ios, .clearLocation), (.ios, .reboot): return true
+             (.ios, .clearLocation), (.ios, .reboot), (.ios, .keepAwake): return true
         case (.ios, _): return false
         case (.android, .location), (.android, .revealStorage): return false
         case (.android, _): return isSupported(on: .android)
@@ -103,6 +105,7 @@ public enum DeviceTool: Sendable, Equatable {
         case .accessibility(let option, _): option.isSupported(on: platform)
         case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch: platform == .ios
         case .animations, .scrcpy, .pushFile, .share: platform == .android
+        case .keepAwake: false
         default: true
         }
     }
