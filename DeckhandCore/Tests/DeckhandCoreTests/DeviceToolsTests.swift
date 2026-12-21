@@ -933,7 +933,7 @@ private func sharingTools(_ runner: MockShellRunner, apk: String? = "/app/Deckha
     // the helper reads Download, which Android lets an app do only with access to all files, and only adb can give it
     #expect(runner.commands.contains("\(adb) shell appops set com.deckhand.helper MANAGE_EXTERNAL_STORAGE allow"))
     #expect(runner.commands.last == "\(adb) shell am start -n com.deckhand.helper/.ShareOutActivity --es files "
-        + "'a.png\nb.png' --es mime 'image/png' --es app 'com.example.app'")
+        + "'a.png\nb.png' --es mime 'image/png' --es mimes 'image/png\nimage/png' --es app 'com.example.app'")
 }
 
 @Test func severalFilesOfOneKindShareAsThatKindAndOfManyAsTheirFamilyOrAnything() async throws {
@@ -942,11 +942,18 @@ private func sharingTools(_ runner: MockShellRunner, apk: String? = "/app/Deckha
     #expect(EmulatorTools.mimeType(ofFiles: ["/x/a.png", "/x/b.pdf"]) == "*/*")
 }
 
+@Test func eachOfSeveralFilesIsHandedOverWithItsOwnType() async throws {
+    let runner = MockShellRunner()
+    try await sharingTools(runner).share(avd, .files(["/x/a.png", "/x/b.pdf", "/x/c.unknownextension"]))
+    #expect(runner.commands.last == "\(adb) shell am start -n com.deckhand.helper/.ShareOutActivity --es files "
+        + "'a.png\nb.pdf\nc.unknownextension' --es mime '*/*' --es mimes 'image/png\napplication/pdf\n'")
+}
+
 @Test func sharingSeveralFilesWithNoAppLeavesThePickingToTheSystem() async throws {
     let runner = MockShellRunner()
     try await sharingTools(runner).share(avd, .files(["/Users/me/a.pdf", "/Users/me/b.pdf"]))
     #expect(runner.commands.last == "\(adb) shell am start -n com.deckhand.helper/.ShareOutActivity --es files "
-        + "'a.pdf\nb.pdf' --es mime 'application/pdf'")
+        + "'a.pdf\nb.pdf' --es mime 'application/pdf' --es mimes 'application/pdf\napplication/pdf'")
 }
 
 @Test func sharingSeveralFilesNeedsTheHelperAppOfTheBuild() async throws {
