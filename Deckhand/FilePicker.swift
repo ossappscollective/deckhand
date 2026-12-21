@@ -12,6 +12,19 @@ enum FilePicker {
         present(panel, completion: completion)
     }
 
+    /// Several files at once, for a tool that takes a list (the share tool).
+    static func chooseFiles(completion: @escaping ([String]) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { response in
+            guard response == .OK else { return }
+            completion(panel.urls.map(\.path))
+        }
+    }
+
     static func chooseDirectory(completion: @escaping (String) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false

@@ -919,6 +919,48 @@ private let phoneAdb = "/sdk/platform-tools/adb -s B651C2B2"
     await #expect(throws: ShellError.self) { try await emulatorTools(runner).share(avd, .text("hi"), app: "com.nope") }
 }
 
+private func sharingTools(_ runner: MockShellRunner, apk: String? = "/app/DeckhandHelper.apk") -> EmulatorTools {
+    var tools = emulatorTools(runner)
+    tools.helperAPK = { apk }
+    return tools
+}
+
+@Test func sharingSeveralFilesAsksTheHelperToSendThemInOneShare() async throws {
+    let runner = MockShellRunner()
+    try await sharingTools(runner).share(avd, .files(["/Users/me/a.png", "/Users/me/docs/b.png"]), app: "com.example.app")
+    #expect(runner.commands.contains("\(adb) push /Users/me/a.png /sdcard/Download/a.png"))
+    #expect(runner.commands.contains("\(adb) push /Users/me/docs/b.png /sdcard/Download/b.png"))
+    // the helper reads Download, which Android lets an app do only with access to all files, and only adb can give it
+    #expect(runner.commands.contains("\(adb) shell appops set com.deckhand.helper MANAGE_EXTERNAL_STORAGE allow"))
+    #expect(runner.commands.last == "\(adb) shell am start -n com.deckhand.helper/.ShareOutActivity --es files "
+        + "'a.png\nb.png' --es mime 'image/png' --es app 'com.example.app'")
+}
+
+@Test func severalFilesOfOneKindShareAsThatKindAndOfManyAsTheirFamilyOrAnything() async throws {
+    #expect(EmulatorTools.mimeType(ofFiles: ["/x/a.png", "/x/b.png"]) == "image/png")
+    #expect(EmulatorTools.mimeType(ofFiles: ["/x/a.png", "/x/b.jpg"]) == "image/*")
+    #expect(EmulatorTools.mimeType(ofFiles: ["/x/a.png", "/x/b.pdf"]) == "*/*")
+}
+
+@Test func sharingSeveralFilesWithNoAppLeavesThePickingToTheSystem() async throws {
+    let runner = MockShellRunner()
+    try await sharingTools(runner).share(avd, .files(["/Users/me/a.pdf", "/Users/me/b.pdf"]))
+    #expect(runner.commands.last == "\(adb) shell am start -n com.deckhand.helper/.ShareOutActivity --es files "
+        + "'a.pdf\nb.pdf' --es mime 'application/pdf'")
+}
+
+@Test func sharingSeveralFilesNeedsTheHelperAppOfTheBuild() async throws {
+    let runner = MockShellRunner()
+    await #expect(throws: ShellError.self) { try await sharingTools(runner, apk: nil).share(avd, .files(["/x/a.png", "/x/b.png"])) }
+    #expect(runner.commands.isEmpty)
+}
+
+@Test func twoFilesOfTheSameNameCannotShareAFolder() async throws {
+    let runner = MockShellRunner()
+    await #expect(throws: ShellError.self) { try await sharingTools(runner).share(avd, .files(["/a/x.png", "/b/x.png"])) }
+    #expect(runner.commands.isEmpty)
+}
+
 @Test func theIdOfAMediaRowIsReadFromTheQuery() {
     #expect(EmulatorTools.mediaID(inQuery: "Row: 0 _id=42\n") == 42)
     #expect(EmulatorTools.mediaID(inQuery: "No result found.\n") == nil)
@@ -930,6 +972,7 @@ private let phoneAdb = "/sdk/platform-tools/adb -s B651C2B2"
     #expect(!DeviceTool.share(.text("x"), app: nil).isSupported(on: .ios))
     #expect(DeviceTool.share(.file("/tmp/shot.png"), app: nil).activityTitle == "Sharing shot.png")
     #expect(DeviceTool.share(.text("x"), app: nil).activityTitle == nil)
+    #expect(DeviceTool.share(.files(["/tmp/a.png", "/tmp/b.png", "/tmp/c.png"]), app: nil).activityTitle == "Sharing 3 files")
 }
 
 @Test func simulatorRebootShutsDownAndBootsAndWaits() async throws {

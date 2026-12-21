@@ -375,6 +375,28 @@ struct DeckhandMCPTests {
         #expect(harness.runner.commands.contains("/usr/bin/xcrun simctl launch SIM-1 com.example.app"))
     }
 
+    @Test("share_to_app takes one of text, a file and a list of files, and checks the files are there")
+    func sharingSeveralFiles() async throws {
+        let harness = await Harness(android: true)
+        let first = NSTemporaryDirectory() + "share-a-\(UUID().uuidString).txt", second = NSTemporaryDirectory() + "share-b-\(UUID().uuidString).txt"
+        for path in [first, second] { try "x".write(toFile: path, atomically: true, encoding: .utf8) }
+        defer { for path in [first, second] { try? FileManager.default.removeItem(atPath: path) } }
+
+        let both = try await harness.call("share_to_app", ["device": "Pixel_8", "text": "hi", "paths": [.string(first), .string(second)]])
+        #expect(both.isError)
+        #expect(both.text.contains("one of `text`, `path` and `paths`"))
+        let missing = try await harness.call("share_to_app", ["device": "Pixel_8", "paths": [.string(first), "/nonexistent/b.png"]])
+        #expect(missing.isError)
+        #expect(missing.text.contains("There is no file at /nonexistent/b.png"))
+        let notAList = try await harness.call("share_to_app", ["device": "Pixel_8", "paths": "a.png"])
+        #expect(notAList.isError)
+        #expect(notAList.text.contains("must be a list of strings"))
+        // this harness has no helper app, which several files need
+        let several = try await harness.call("share_to_app", ["device": "Pixel_8", "paths": [.string(first), .string(second)]])
+        #expect(several.isError)
+        #expect(several.text.contains("no helper app"))
+    }
+
     @Test("a failing command is reported as it failed")
     func failure() async throws {
         let harness = await Harness()
