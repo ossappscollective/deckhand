@@ -25,8 +25,8 @@ public enum DeviceTool: Sendable, Equatable {
     /// One step up or down in the system text size.
     case textSize(larger: Bool)
     case openURL(String)
-    /// Android: hands text or a file to an app as if it had been shared to it (`ACTION_SEND`), to the app of this package or,
-    /// with none, to the one the system asks the person to pick.
+    /// Android: hands text, a file or several files to an app as if they had been shared to it (`ACTION_SEND`, or
+    /// `ACTION_SEND_MULTIPLE` for several), to the app of this package or, with none, to the one the system asks the person to pick.
     case share(ShareContent, app: String?)
     /// A local `.app` / `.apk` / `.tar.gz` / `.zip`, or an http(s) URL to one.
     case install(String)
@@ -70,6 +70,7 @@ public enum DeviceTool: Sendable, Equatable {
         case .pushFile(let path), .copyToFiles(let path): return "Copying \(name(path))"
         case .addMedia(let path): return "Adding \(name(path))"
         case .share(.file(let path), _): return "Sharing \(name(path))"
+        case .share(.files(let paths), _): return "Sharing \(paths.count) files"
         default: return nil
         }
     }
@@ -112,11 +113,14 @@ public enum ShareContent: Sendable, Equatable {
     case text(String)
     /// A file on this Mac: an image, a video, a PDF, anything an app takes in.
     case file(String)
+    /// Several files, handed over in one share the way a gallery shares a selection.
+    case files([String])
 
     var kind: String {
         switch self {
         case .text: "text"
         case .file: "file"
+        case .files(let paths): paths.count == 1 ? "file" : "\(paths.count) files"
         }
     }
 }
@@ -489,6 +493,8 @@ public struct SimulatorTools: Sendable {
 public struct EmulatorTools: Sendable {
     /// Where `openShell` and `openLogs` run.
     public var terminal: TerminalApp = .terminal
+    /// The helper app's APK, which shares several files at once (`am start` cannot carry a list of files).
+    public var helperAPK: @Sendable () -> String? = { nil }
     private let runner: any ShellRunner
     private let sdk: AndroidSDK
     private let avdHome: String
@@ -644,7 +650,14 @@ public struct EmulatorTools: Sendable {
     /// address of the media store with permission to read it, which is what an app expects (a `file://` one is refused).
     public func share(_ device: Device, _ content: ShareContent, app: String? = nil) async throws {
         var arguments = ["shell", "am", "start", "-a", "android.intent.action.SEND"]
+        var viaHelper = false
         switch content {
+        case .files(let paths) where paths.count != 1:
+            arguments = try await shareSeveral(device, paths, app: app)
+            viaHelper = true
+        case .files(let paths):
+            try await share(device, .file(paths[0]), app: app)
+            return
         case .text(let text):
             arguments += ["-t", "text/plain", "--es", "android.intent.extra.TEXT", RemoteShell.quote(text)]
         case .file(let path):
@@ -653,13 +666,48 @@ public struct EmulatorTools: Sendable {
             arguments += ["-t", Self.mimeType(ofFile: path), "--eu", "android.intent.extra.STREAM", RemoteShell.quote(uri),
                           "--grant-read-uri-permission"]
         }
-        if let app, !app.isEmpty { arguments += ["-p", RemoteShell.quote(app)] }
+        if !viaHelper, let app, !app.isEmpty { arguments += ["-p", RemoteShell.quote(app)] }
         let output = try await adb(device, arguments)
         // `am start` says it could not start anything on its standard output and still exits with 0
         if let problem = output.split(separator: "\n").first(where: { $0.hasPrefix("Error") }) {
             throw ShellError(command: "am start", exitCode: 1, stderr: app.map { "\($0) takes no shared \(content.kind): \(problem)" }
                                 ?? "No app takes shared \(content.kind): \(problem)")
         }
+    }
+
+    /// Several files are shared by the helper app, which builds the `ACTION_SEND_MULTIPLE` that `am start` cannot (it has no
+    /// extra that holds a list of addresses). The files go to Download, where the helper reads them once adb has given it access
+    /// to all files, and are handed over as the helper's own addresses. Returns the `am start` that asks it to.
+    private func shareSeveral(_ device: Device, _ paths: [String], app: String?) async throws -> [String] {
+        guard let apk = helperAPK() else {
+            throw ShellError(command: "share", exitCode: 1, stderr: "This build of Deckhand has no helper app for Android")
+        }
+        let names = paths.map { ($0 as NSString).lastPathComponent }
+        // the files of a share land in one folder, where a second of the same name would replace the first
+        if let twice = Dictionary(grouping: names, by: { $0 }).first(where: { $0.value.count > 1 })?.key {
+            throw ShellError(command: "share", exitCode: 1, stderr: "Two of the files are named \(twice): rename one to share both.")
+        }
+        if names.contains(where: { $0.contains("\n") }) {
+            throw ShellError(command: "share", exitCode: 1, stderr: "A file name with a line break cannot be shared.")
+        }
+        try await AndroidHelper(runner: runner, adbPath: sdk.adbPath, apk: apk).installIfNeeded(serial: try serial(of: device))
+        // unknown to an Android before 11, where the permission to read storage the helper asks for is enough
+        _ = try? await adb(device, ["shell", "appops", "set", AndroidHelper.package, "MANAGE_EXTERNAL_STORAGE", "allow"])
+        for path in paths { _ = try await pushFile(device, path: path) }
+        var arguments = ["shell", "am", "start", "-n", "\(AndroidHelper.package)/.ShareOutActivity",
+                         "--es", "files", RemoteShell.quote(names.joined(separator: "\n")),
+                         "--es", "mime", RemoteShell.quote(Self.mimeType(ofFiles: paths))]
+        if let app, !app.isEmpty { arguments += ["--es", "app", RemoteShell.quote(app)] }
+        return arguments
+    }
+
+    /// The type of a list of files: theirs when they are all one, `image/*` when they are of a kind, and anything otherwise.
+    static func mimeType(ofFiles paths: [String]) -> String {
+        let types = Set(paths.map { mimeType(ofFile: $0) })
+        if types.count == 1, let only = types.first { return only }
+        let kinds = Set(types.map { $0.split(separator: "/").first.map(String.init) ?? "" })
+        if kinds.count == 1, let kind = kinds.first, !kind.isEmpty { return "\(kind)/*" }
+        return "*/*"
     }
 
     static func mimeType(ofFile path: String) -> String {

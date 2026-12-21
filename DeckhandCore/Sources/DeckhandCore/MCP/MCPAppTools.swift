@@ -75,23 +75,32 @@ extension DeckhandMCP {
                 return try await perform(.openURL(url), on: device, ok: "Opened \(url).")
             },
             MCPTool(name: "share_to_app",
-                    description: "Android only: shares text or a file (an image, a video, a PDF) to an app the way another app's Share "
-                        + "button does (ACTION_SEND), to test how it receives it. Give `app` (a package name) to send it straight "
-                        + "to that app, or leave it out to have the system's picker open. Exactly one of `text` and `path`.",
+                    description: "Android only: shares text, a file or several files (images, videos, PDFs) to an app the way another "
+                        + "app's Share button does (ACTION_SEND, or ACTION_SEND_MULTIPLE for several), to test how it receives it. "
+                        + "Give `app` (a package name) to send it straight to that app, or leave it out to have the system's picker "
+                        + "open. Exactly one of `text`, `path` and `paths`.",
                     properties: ["device": Schema.device,
                                  "text": Schema.string("The text to share."),
                                  "path": Schema.string("An absolute path of a file on this Mac to share."),
+                                 "paths": ["type": "array", "items": ["type": "string"], "minItems": 2,
+                                           "description": "Absolute paths of several files on this Mac to share in one go. Their names must differ."],
                                  "app": Schema.string("The package that receives it, such as com.example.app.")]) { arguments in
                 let device = try await device(arguments)
                 let text = try arguments.optionalString("text"), path = try arguments.optionalString("path")
+                let paths = try arguments.optionalStrings("paths")
                 let app = try arguments.optionalString("app")
                 let content: ShareContent
-                switch (text, path) {
-                case (let text?, nil): content = .text(text)
-                case (nil, let path?):
+                switch (text, path, paths) {
+                case (let text?, nil, nil): content = .text(text)
+                case (nil, let path?, nil):
                     guard FileManager.default.fileExists(atPath: path) else { throw MCPToolError("There is no file at \(path).") }
                     content = .file(path)
-                default: throw MCPToolError("Give either `text` or `path`.")
+                case (nil, nil, let paths?) where !paths.isEmpty:
+                    if let missing = paths.first(where: { !FileManager.default.fileExists(atPath: $0) }) {
+                        throw MCPToolError("There is no file at \(missing).")
+                    }
+                    content = .files(paths)
+                default: throw MCPToolError("Give one of `text`, `path` and `paths`.")
                 }
                 return try await perform(.share(content, app: app), on: device, ok: "Shared \(content.kind)\(app.map { " to \($0)" } ?? "").")
             },

@@ -183,12 +183,12 @@ struct ShareToAppView: View {
     @Environment(DeviceToolsViewModel.self) private var tools
     @State private var isFile = false
     @State private var text = ""
-    @State private var path = ""
+    @State private var paths: [String] = []
     @State private var app = ""
     @State private var picks = false
 
     private var canShare: Bool {
-        (isFile ? !path.isEmpty : !text.isEmpty) && (picks || !app.trimmingCharacters(in: .whitespaces).isEmpty)
+        (isFile ? !paths.isEmpty : !text.isEmpty) && (picks || !app.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     var body: some View {
@@ -200,8 +200,8 @@ struct ShareToAppView: View {
             .pickerStyle(.segmented).labelsHidden().controlSize(.small)
             if isFile {
                 HStack {
-                    ToolButton(title: "Choose File…", systemImage: "photo") { FilePicker.chooseFile(extensions: []) { path = $0 } }
-                    Text(path.isEmpty ? "An image, a video, a PDF…" : (path as NSString).lastPathComponent)
+                    ToolButton(title: "Choose Files…", systemImage: "photo") { FilePicker.chooseFiles { paths = $0 } }
+                    Text(filesSummary)
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             } else {
@@ -220,12 +220,20 @@ struct ShareToAppView: View {
                 Spacer()
                 ToolButton(title: "Share", systemImage: "square.and.arrow.up", action: share).disabled(!canShare)
             }
-            Hint("The app gets it as ACTION_SEND, the way another app's Share button sends it. A file is copied to Download first.")
+            Hint("The app gets it as ACTION_SEND (ACTION_SEND_MULTIPLE for several files), the way another app's Share button sends it. Files are copied to Download first.")
+        }
+    }
+
+    private var filesSummary: String {
+        switch paths.count {
+        case 0: "Images, videos, PDFs… one or several"
+        case 1: (paths[0] as NSString).lastPathComponent
+        default: "\(paths.count) files: " + paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
         }
     }
 
     private func share() {
-        let content: ShareContent = isFile ? .file(path) : .text(text)
+        let content: ShareContent = isFile ? (paths.count == 1 ? .file(paths[0]) : .files(paths)) : .text(text)
         let package = picks ? nil : app.trimmingCharacters(in: .whitespaces)
         Task { await tools.perform(.share(content, app: package), on: targets.devices) }
     }

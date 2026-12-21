@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- to read the files that Deckhand pushes to Download for the share tool: adb allows it (appops), the app cannot ask -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
         android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
@@ -50,6 +52,23 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- several files shared to an app, for Deckhand's Share tool: only adb has the DUMP permission -->
+        <activity
+            android:name=".ShareOutActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <!-- the files it shares, readable only by the app that was given permission with the share -->
+        <provider
+            android:name=".ShareOutProvider"
+            android:authorities="com.deckhand.helper.shareout"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- only adb has the DUMP permission: apps cannot set the token -->
         <receiver

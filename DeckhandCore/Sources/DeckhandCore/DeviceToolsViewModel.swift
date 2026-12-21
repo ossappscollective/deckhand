@@ -65,6 +65,7 @@ public final class DeviceToolsViewModel {
 
     private let runner: any ShellRunner
     private let locateSDK: @Sendable () -> AndroidSDK?
+    private let helperAPK: @Sendable () -> String?
     private let captureDirectory: @Sendable () -> String
     private let terminalApp: @Sendable () -> TerminalApp
     private let recordingFormat: @Sendable () -> RecordingFormat
@@ -80,6 +81,7 @@ public final class DeviceToolsViewModel {
                 recordingFormat: @escaping @Sendable () -> RecordingFormat = { .mp4VeryFast },
                 makesGIF: @escaping @Sendable () -> Bool = { false },
                 locateFFmpeg: @escaping @Sendable () -> String? = { VideoConverter.locate() },
+                helperAPK: @escaping @Sendable () -> String? = { nil },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.recordingFormat = recordingFormat
@@ -88,6 +90,7 @@ public final class DeviceToolsViewModel {
         self.finalizeDelay = finalizeDelay
         self.captureDirectory = captureDirectory
         self.terminalApp = terminalApp
+        self.helperAPK = helperAPK
         self.locateSDK = locateSDK
     }
 
@@ -533,6 +536,7 @@ public final class DeviceToolsViewModel {
         }
         var tools = EmulatorTools(runner: runner, sdk: sdk)
         tools.terminal = terminalApp()
+        tools.helperAPK = helperAPK
         tools.phoneRecordingSettle = finalizeDelay * 1.5
         return tools
     }

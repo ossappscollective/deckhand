@@ -64,6 +64,14 @@ public struct MCPArguments: Sendable {
         return text
     }
 
+    public func optionalStrings(_ key: String) throws -> [String]? {
+        guard let value = values[key], value != .null else { return nil }
+        guard let items = value.array, let texts = items.map(\.string) as? [String] else {
+            throw MCPToolError("Argument “\(key)” must be a list of strings")
+        }
+        return texts
+    }
+
     public func double(_ key: String) throws -> Double {
         guard let value = values[key], value != .null else { throw MCPToolError("Missing argument “\(key)”") }
         guard let number = value.double else { throw MCPToolError("Argument “\(key)” must be a number") }
