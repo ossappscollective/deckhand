@@ -15,6 +15,8 @@ struct NetworkIssueBanner: View {
             case .broken(let health): offer(for: health)
             case .repairing: repairing
             case .needsRestart(let reason): restart(reason)
+            case .wifi(let health): joinWifi(health)
+            case .wifiAccessPoint(let reason): restartWifi(reason)
             }
         }
         .padding(12)
@@ -34,6 +36,7 @@ struct NetworkIssueBanner: View {
         detail(health == .dnsDown
                ? "Names no longer resolve, which happens when the Mac sleeps. Repair points the emulator at your Mac's DNS again, without restarting it."
                : "Nothing gets out of the emulator. Repair turns its network off and on again, without restarting it.")
+        if health == .dnsDown, let warning = network.hostDNSWarning { detail(warning.summary) }
         HStack(spacing: 8) {
             Button("Repair") { Task { await network.repairEmulatorNetwork(device) } }
                 .buttonStyle(.borderedProminent)
@@ -63,6 +66,34 @@ struct NetworkIssueBanner: View {
         .controlSize(.small)
     }
 
+    @ViewBuilder
+    private func joinWifi(_ health: EmulatorWifiHealth) -> some View {
+        Label("\(device.name) has no Wi-Fi", systemImage: "wifi.slash")
+            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        detail(health == .noAddress
+               ? "The Wi-Fi joined its network and got no address, so the emulator runs on mobile data only. Join asks for the network again."
+               : "The Wi-Fi is on and not joined to its network, so the emulator runs on mobile data only. After one failed address request Android stops trying. Join asks for the network again.")
+        HStack(spacing: 8) {
+            Button("Join Wi-Fi") { Task { await network.repairEmulatorWifi(device) } }
+                .buttonStyle(.borderedProminent)
+            Button("Not Now") { network.dismissEmulatorIssue(device) }
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private func restartWifi(_ reason: String) -> some View {
+        Label("\(device.name) still has no Wi-Fi", systemImage: "wifi.slash")
+            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        detail(reason)
+        HStack(spacing: 8) {
+            Button("Restart Wi-Fi Network") { Task { await restartWifiNetwork() } }
+                .buttonStyle(.borderedProminent)
+            Button("Not Now") { network.dismissEmulatorIssue(device) }
+        }
+        .controlSize(.small)
+    }
+
     private func detail(_ text: String) -> some View {
         Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.75)).fixedSize(horizontal: false, vertical: true)
     }
@@ -71,5 +102,14 @@ struct NetworkIssueBanner: View {
     private func restartEmulator() async {
         await list.perform(.stop, on: device)
         await list.perform(.start, on: device)
+    }
+
+    /// Stops every emulator that runs, quits the access point they share, and starts them again from their saved state: the one that
+    /// starts first launches a new access point, with the DNS servers that answer. Everything open in them is kept by the saved state.
+    private func restartWifiNetwork() async {
+        let running = list.androidDevices.filter { $0.state == .running }
+        for emulator in running { await list.perform(.stop, on: emulator) }
+        await network.quitWifiAccessPoint()
+        for emulator in running { await list.perform(.start, on: emulator) }
     }
 }

@@ -388,3 +388,98 @@ WifiInfo: SSID: "AndroidWifi"
     try await tools(runner).redirectDNS(pixel, to: "1.1.1.1")
     #expect(runner.commands.first == "\(adb) shell \(NetworkRepair.privateDNSOffScript)")
 }
+
+private let wifiProbeCommand = "\(adb) shell \(NetworkRepair.wifiProbe)"
+private let joinCommand = "\(adb) shell cmd wifi connect-network AndroidWifi open"
+private let notJoined = "Wifi is enabled\n==== Primary ClientModeManager instance ====\nWifi is not connected\n---\n16: wlan0: <NO-CARRIER> mtu 1500\n"
+private let joinedWithAddress = "Wifi is enabled\nWifi is connected to \"AndroidWifi\"\n---\n16: wlan0: <UP>\n    inet 10.0.2.16/24 brd 10.0.2.255 scope global wlan0\n"
+private let joinedWithout = "Wifi is enabled\nWifi is connected to \"AndroidWifi\"\n---\n16: wlan0: <UP,LOWER_UP> mtu 1500\n"
+
+@Test func theWifiOfAnEmulatorIsToldFromWhatItSaysAndWhatItHas() {
+    #expect(NetworkRepair.wifiHealth(fromProbe: notJoined) == .notJoined)
+    #expect(NetworkRepair.wifiHealth(fromProbe: joinedWithAddress) == .joined)
+    #expect(NetworkRepair.wifiHealth(fromProbe: joinedWithout) == .noAddress)
+    // switched off on purpose, or not said at all: nothing to put right
+    #expect(NetworkRepair.wifiHealth(fromProbe: "Wifi is disabled\n---\n") == .off)
+    #expect(NetworkRepair.wifiHealth(fromProbe: "") == .joined)
+    #expect(!EmulatorWifiHealth.off.isProblem)
+    #expect(EmulatorWifiHealth.notJoined.isProblem && EmulatorWifiHealth.noAddress.isProblem)
+}
+
+@Test func theDHCPServerThatHandedOutTheDNSIsReadFromThePacket() {
+    let packet = """
+    op = BOOTREPLY
+    server_identifier (ip): 192.168.1.254
+    router (ip_mult): {192.168.1.254}
+    domain_name_server (ip_mult): {9.9.9.9, 1.1.1.1}
+    """
+    let lease = NetworkRepair.dhcpDNS(fromPacket: packet)
+    #expect(lease.server == "192.168.1.254")
+    #expect(lease.dns == ["9.9.9.9", "1.1.1.1"])
+    #expect(NetworkRepair.firstResolverInterface(fromScutil: "resolver #1\n  nameserver[0] : 9.9.9.9\n  if_index : 15 (en0)\n") == "en0")
+    #expect(NetworkRepair.dhcpDNS(fromPacket: "").server == nil)
+}
+
+@Test func aFirstDNSServerThatRefusesIsWarnedAboutWithWhereItComesFrom() async {
+    let scutilText = "resolver #1\n  nameserver[0] : 9.9.9.9\n  nameserver[1] : 1.1.1.1\n  if_index : 15 (en0)\n"
+    let packet = "server_identifier (ip): 192.168.1.254\ndomain_name_server (ip_mult): {9.9.9.9, 1.1.1.1}\n"
+    func dig(_ server: String) -> String { "/usr/bin/dig +time=2 +tries=1 +short @\(server) example.com" }
+    let runner = ScriptedRunner([scutil: [.success(scutilText)], dig("9.9.9.9"): [.success("")], dig("1.1.1.1"): [.success("104.20.23.154\n")],
+                                 "/usr/sbin/ipconfig getpacket en0": [.success(packet)]])
+    let warning = await NetworkRepair.hostDNSWarning(runner: runner)
+    #expect(warning == HostDNSWarning(server: "9.9.9.9", working: ["1.1.1.1", "8.8.8.8"], givenBy: "192.168.1.254"))
+    #expect(warning?.summary.contains("192.168.1.254") == true)
+
+    // a setting of the Mac's own (not in the lease) has no one to blame
+    let manual = ScriptedRunner([scutil: [.success(scutilText)], dig("9.9.9.9"): [.success("")], dig("1.1.1.1"): [.success("104.20.23.154\n")],
+                                 "/usr/sbin/ipconfig getpacket en0": [.success("domain_name_server (ip_mult): {8.8.4.4}\n")]])
+    #expect(await NetworkRepair.hostDNSWarning(runner: manual)?.givenBy == nil)
+
+    // everything answers, or nothing does (the Mac is offline): no warning
+    let fine = ScriptedRunner([scutil: [.success(scutilText)], dig("9.9.9.9"): [.success("1.2.3.4\n")], dig("1.1.1.1"): [.success("1.2.3.4\n")]])
+    #expect(await NetworkRepair.hostDNSWarning(runner: fine) == nil)
+    let offline = ScriptedRunner([scutil: [.success(scutilText)]])
+    #expect(await NetworkRepair.hostDNSWarning(runner: offline) == nil)
+}
+
+@MainActor
+@Test func anEmulatorWithoutWifiWhoseLookupWorksIsOfferedTheWifi() async {
+    let runner = ScriptedRunner([probe: [.success(answered)], wifiProbeCommand: [.success(notJoined)]])
+    let model = makeModel(runner)
+    await model.checkEmulatorNetwork(pixel)
+    #expect(model.bannerIssue(for: pixel) == .wifi(.notJoined))
+    // a broken lookup is the bigger problem
+    let both = ScriptedRunner([probe: [.success(unknownHost)], wifiProbeCommand: [.success(notJoined)]])
+    let other = makeModel(both)
+    await other.checkEmulatorNetwork(pixel)
+    #expect(other.bannerIssue(for: pixel) == .broken(.dnsDown))
+}
+
+@MainActor
+@Test func joiningTheWifiClearsTheOfferWhenTheEmulatorGetsAnAddress() async {
+    let runner = ScriptedRunner([probe: [.success(answered)], wifiProbeCommand: [.success(notJoined), .success(joinedWithAddress)]])
+    let model = makeModel(runner)
+    await model.checkEmulatorNetwork(pixel)
+    #expect(await model.repairEmulatorWifi(pixel) == "The Wi-Fi of Pixel_8 is back.")
+    #expect(runner.commands.contains(joinCommand))
+    #expect(model.bannerIssue(for: pixel) == nil)
+}
+
+@MainActor
+@Test func aWifiThatJoinsWithoutAnAddressBlamesTheSharedAccessPointAndKeepsSayingSo() async {
+    let runner = ScriptedRunner([probe: [.success(answered)], wifiProbeCommand: [.success(notJoined), .success(joinedWithout)]])
+    let model = makeModel(runner)
+    await model.checkEmulatorNetwork(pixel)
+    let report = await model.repairEmulatorWifi(pixel)
+    #expect(report.contains("access point that the emulators share"))
+    #expect(model.bannerIssue(for: pixel) == .wifiAccessPoint(report))
+    // the next look does not take the offer back before the Wi-Fi works
+    await model.checkEmulatorNetwork(pixel)
+    #expect(model.bannerIssue(for: pixel) == .wifiAccessPoint(report))
+}
+
+@Test func theWifiAccessPointIsQuitByThePathOfTheSDKsOwn() async {
+    let runner = MockShellRunner()
+    await tools(runner).stopWifiDaemon()
+    #expect(runner.commands == ["/usr/bin/pkill -f /sdk/emulator/netsimd"])
+}

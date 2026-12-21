@@ -220,6 +220,7 @@ struct MenuBarLabel: View {
             // the Mac needs a moment to find its network again, and the emulators to notice it
             try? await Task.sleep(for: .seconds(8))
             await list.refresh()
+            await network.refreshHostDNSWarning()
             await network.checkEmulatorNetworks(list.androidDevices, confirmAfter: .seconds(10))
         }
     }

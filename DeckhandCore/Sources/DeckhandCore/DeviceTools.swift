@@ -880,6 +880,21 @@ public struct EmulatorTools: Sendable {
         try await adb(device, ["shell", "svc wifi disable; sleep 2; svc wifi enable"])
     }
 
+    /// What the guest's Wi-Fi is doing; nil when it could not be asked.
+    public func wifiHealth(_ device: Device) async -> EmulatorWifiHealth? {
+        // the probe ends well whatever the guest says
+        guard let output = try? await adb(device, ["shell", NetworkRepair.wifiProbe]) else { return nil }
+        return NetworkRepair.wifiHealth(fromProbe: output)
+    }
+
+    /// Quits the Wi-Fi access point that all emulators share (`netsimd`), which the next emulator to start launches again, with the
+    /// DNS servers that emulator was given. The emulators that run do not find it again: they have to be stopped first and started after.
+    public func stopWifiDaemon() async {
+        let daemon = URL(fileURLWithPath: sdk.emulatorPath).deletingLastPathComponent().appendingPathComponent("netsimd").path
+        // pkill exits 1 when nothing runs, which is what was asked for
+        _ = try? await runner.run("/usr/bin/pkill", ["-f", daemon])
+    }
+
     /// Joins the emulator's Wi-Fi by name. Android switches a network off for a while when its DHCP fails once (and finds "No candidates"
     /// at every scan), which turning the Wi-Fi off and on does not undo; asking for the network does. `AndroidWifi` is the access point
     /// every emulator has.

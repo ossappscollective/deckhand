@@ -7,6 +7,11 @@ public enum EmulatorNetworkIssue: Equatable, Sendable {
     case repairing
     /// The repair is not possible while the emulator runs, or did not work: starting it again is what is left.
     case needsRestart(String)
+    /// Mobile data works and the Wi-Fi does not: not joined, or joined without an address. Joining it by name is the offer.
+    case wifi(EmulatorWifiHealth)
+    /// Joining did not give the Wi-Fi an address: the access point that all emulators share does not answer. The emulators have to be
+    /// stopped, it quit, and the emulators started again.
+    case wifiAccessPoint(String)
 }
 
 /// Runs the capture proxy and keeps what it sees: the flows, their filter and the setup of devices.
@@ -91,6 +96,8 @@ public final class NetworkViewModel {
     private var emulatorConditions: [String: NetworkConditions] = [:]
     /// What is wrong with the network of an emulator that was found not to work, for the banner over it.
     public private(set) var emulatorIssues: [String: EmulatorNetworkIssue] = [:]
+    /// Set when the first DNS server of the Mac refuses what the next one answers: the emulators that are not started by Deckhand take it.
+    public private(set) var hostDNSWarning: HostDNSWarning?
     /// Emulators whose banner was closed: it stays closed until their network works, and breaks again.
     private var dismissedIssues: Set<String> = []
     /// How long Android is given to notice a repair before the network is tried again.
@@ -382,13 +389,57 @@ public final class NetworkViewModel {
               emulatorConditions[device.id]?.offline != true, let sdk = locateSDK() else { return nil }
         let tools = EmulatorTools(runner: runner, sdk: sdk)
         var health = try? await tools.networkHealth(device)
-        if let confirmAfter, let first = health, first != .healthy {
+        var wifi = await tools.wifiHealth(device)
+        if let confirmAfter, (health.map { $0 != .healthy } ?? false) || wifi?.isProblem == true {
             try? await Task.sleep(for: confirmAfter)
             health = try? await tools.networkHealth(device)
+            wifi = await tools.wifiHealth(device)
         }
         guard let health else { return nil }
-        record(health, for: device)
+        record(health, wifi: wifi, for: device)
         return health
+    }
+
+    /// Looks at the DNS servers of the Mac, to say so when the first one refuses (see `HostDNSWarning`).
+    public func refreshHostDNSWarning() async {
+        hostDNSWarning = await NetworkRepair.hostDNSWarning(runner: runner)
+    }
+
+    /// Asks an emulator that has no Wi-Fi to join `AndroidWifi`, and says what happened. When it still has no address the access point that
+    /// all emulators share is what is stuck, which only a restart of it puts right (`quitWifiAccessPoint`).
+    @discardableResult
+    public func repairEmulatorWifi(_ device: Device) async -> String {
+        guard slowsEmulator(device) else { return "\(device.name) is not an Android emulator." }
+        guard let sdk = locateSDK() else {
+            setupMessage = AndroidSDK.notFound
+            return AndroidSDK.notFound
+        }
+        let before = emulatorIssues[device.id]
+        emulatorIssues[device.id] = .repairing
+        dismissedIssues.remove(device.id)
+        let tools = EmulatorTools(runner: runner, sdk: sdk)
+        do {
+            try await tools.joinGuestWifi(device)
+        } catch {
+            emulatorIssues[device.id] = before
+            return ErrorMessage.friendly(error)
+        }
+        try? await Task.sleep(for: wifiSettle)
+        guard await tools.wifiHealth(device) == .joined else {
+            let reason = "The Wi-Fi of \(device.name) joins its network and gets no address: the Wi-Fi access point that the emulators share does not answer, "
+                + "usually after the Mac slept for a long time. Restarting it needs the emulators to stop and start again."
+            emulatorIssues[device.id] = .wifiAccessPoint(reason)
+            return reason
+        }
+        emulatorIssues[device.id] = nil
+        return "The Wi-Fi of \(device.name) is back."
+    }
+
+    /// Quits the Wi-Fi access point that the emulators share. Stop the emulators before, and start them after: the next one that starts
+    /// launches it again, with the DNS servers that answer.
+    public func quitWifiAccessPoint() async {
+        guard let sdk = locateSDK() else { return }
+        await EmulatorTools(runner: runner, sdk: sdk).stopWifiDaemon()
     }
 
     /// What a running emulator says of its Wi-Fi, which the lookup of `checkEmulatorNetwork` cannot see: mobile data can work while the Wi-Fi
@@ -427,15 +478,21 @@ public final class NetworkViewModel {
         }
     }
 
-    private func record(_ health: EmulatorNetworkHealth, for device: Device) {
+    private func record(_ health: EmulatorNetworkHealth, wifi: EmulatorWifiHealth?, for device: Device) {
         guard emulatorIssues[device.id] != .repairing else { return }
-        if health == .healthy {
+        if case .needsRestart = emulatorIssues[device.id], health != .healthy {
+            // a repair that failed is still what is left to do until the network works
+            return
+        }
+        if health != .healthy {
+            emulatorIssues[device.id] = .broken(health)
+        } else if let wifi, wifi.isProblem {
+            // a stuck access point stays what is offered until the Wi-Fi gets an address
+            if case .wifiAccessPoint = emulatorIssues[device.id] { return }
+            emulatorIssues[device.id] = .wifi(wifi)
+        } else {
             emulatorIssues[device.id] = nil
             dismissedIssues.remove(device.id)
-        } else if case .needsRestart = emulatorIssues[device.id] {
-            // a repair that failed is still what is left to do until the network works
-        } else {
-            emulatorIssues[device.id] = .broken(health)
         }
     }
 

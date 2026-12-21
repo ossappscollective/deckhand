@@ -11,6 +11,43 @@ public enum EmulatorNetworkHealth: Equatable, Sendable {
     case unreachable
 }
 
+/// What an emulator's Wi-Fi is doing, which a lookup cannot tell: mobile data answers it all while the Wi-Fi never joined.
+public enum EmulatorWifiHealth: Equatable, Sendable {
+    /// Joined, with an address.
+    case joined
+    /// Switched on, and not joined to any network. Android pauses a network after one failed DHCP and then finds "No candidates".
+    case notJoined
+    /// Joined, and `wlan0` has no address: nothing answered its DHCP.
+    case noAddress
+    /// Switched off (or the guest has no Wi-Fi to ask): the person's choice.
+    case off
+
+    public var isProblem: Bool { self == .notJoined || self == .noAddress }
+}
+
+/// A DNS server of the Mac that refuses what the Mac itself gets answered by the next server. The emulator takes the first server of the
+/// Mac only, so that one decides what an emulator can resolve.
+public struct HostDNSWarning: Equatable, Sendable {
+    /// The first server of the Mac, which does not answer.
+    public let server: String
+    /// The servers of the Mac that do answer, if any, and the ones Deckhand uses for an emulator it starts.
+    public let working: [String]
+    /// The DHCP server of the network that hands `server` out, or nil when the setting is the Mac's own (a manual setting, a VPN).
+    public let givenBy: String?
+
+    public init(server: String, working: [String], givenBy: String?) {
+        self.server = server
+        self.working = working
+        self.givenBy = givenBy
+    }
+
+    public var summary: String {
+        let origin = givenBy.map { "The network gives it out (its DHCP server, \($0))" } ?? "It is set on this Mac"
+        return "The first DNS server of your Mac, \(server), refuses to answer. \(origin); the Mac falls back to the next one without telling, "
+            + "but an emulator takes the first only. Emulators that Deckhand starts use \(working.joined(separator: ", ")) instead."
+    }
+}
+
 /// Why an emulator's DNS could not be put right while it runs.
 public enum NetworkRepairError: Error, Equatable, Sendable, LocalizedError {
     /// The system image has no `su`: Play Store images are built without it.
@@ -107,9 +144,58 @@ enum NetworkRepair {
         return launchDNSServers(mac: mac, answering: await answeringServers(mac, runner: runner))
     }
 
+    /// Whether the first DNS server of the Mac refuses while another answers, and where the setting comes from.
+    static func hostDNSWarning(runner: any ShellRunner) async -> HostDNSWarning? {
+        let scutil = (try? await runner.run("/usr/sbin/scutil", ["--dns"])) ?? ""
+        let mac = macDNSServers(fromScutil: scutil)
+        guard let first = mac.first else { return nil }
+        let answering = await answeringServers(mac, runner: runner)
+        guard !answering.isEmpty, !answering.contains(first),
+              let used = launchDNSServers(mac: mac, answering: answering) else { return nil }
+        var givenBy: String?
+        if let interface = firstResolverInterface(fromScutil: scutil),
+           let packet = try? await runner.run("/usr/sbin/ipconfig", ["getpacket", interface]) {
+            let lease = dhcpDNS(fromPacket: packet)
+            if lease.dns.contains(first) { givenBy = lease.server }
+        }
+        return HostDNSWarning(server: first, working: used, givenBy: givenBy)
+    }
+
     /// Android asks the emulator's forwarder over TLS (port 853) first and goes on doing so while that connects, which a redirect of
     /// port 53 never sees. Switches that off unless the person chose a provider of their own.
     static let privateDNSOffScript = #"case "$(settings get global private_dns_mode)" in null|""|opportunistic) settings put global private_dns_mode off;; esac"#
+
+    /// What the guest says of its Wi-Fi, and then what `wlan0` has, in one go.
+    static let wifiProbe = "cmd wifi status 2>&1; echo ---; ip -4 addr show wlan0 2>&1"
+
+    static func wifiHealth(fromProbe output: String) -> EmulatorWifiHealth {
+        let parts = output.components(separatedBy: "\n---")
+        let status = parts[0]
+        if status.contains("Wifi is not connected") { return .notJoined }
+        if status.contains("Wifi is connected") {
+            return parts.count > 1 && parts[1].contains("inet ") ? .joined : .noAddress
+        }
+        // disabled, or the guest does not say: nothing to put right
+        return status.contains("Wifi is disabled") ? .off : .joined
+    }
+
+    /// The interface the Mac's first resolver uses, as `scutil --dns` says it (`if_index : 15 (en0)`).
+    static func firstResolverInterface(fromScutil output: String) -> String? {
+        output.firstMatch(of: /if_index\s*:\s*\d+\s*\((\w+)\)/).map { String($0.1) }
+    }
+
+    /// The DHCP server and the DNS servers it handed out, from `ipconfig getpacket`.
+    static func dhcpDNS(fromPacket output: String) -> (server: String?, dns: [String]) {
+        var server: String?
+        var dns: [String] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            if let match = line.firstMatch(of: /server_identifier \(ip\):\s*(\S+)/) { server = String(match.1) }
+            if let match = line.firstMatch(of: /domain_name_server \(ip_mult\):\s*\{([^}]*)\}/) {
+                dns = match.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            }
+        }
+        return (server, dns)
+    }
 
     /// The line of `cmd wifi status` that says whether the guest has joined a network.
     static func wifiLine(fromStatus output: String) -> String? {
