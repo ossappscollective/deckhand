@@ -148,6 +148,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **A phone whose live stream cannot start can still be touched**: when Baguette's stream fails ("CoreDevice is not available on this Mac": the private CoreDevice parts it needs are not in every Xcode), the mirror falls back to what macOS captures of the phone, and the touches were dropped because that picture had no size. The size is read from the capture now, and the mirror says why the stream is not there.
 - **An iPhone is listed with Xcode 27.3**: its `devicectl` calls what Deckhand read as `reality` `fidelity`, so every phone was left out of the sidebar and of `list_devices`; both names are read now.
 - **An iPhone that Baguette sees is listed too**: a phone that `baguette list` shows and `devicectl` does not (an Xcode that `xcode-select` does not name, say) used to be missing from the sidebar and from `list_devices`; Deckhand now adds the phones of Baguette to its list, and the `devicectl` error stays on screen with the reason.
 - **A phone Deckhand cannot reach says so**: an iPhone or iPad that is paired but locked, asleep or badly connected is now listed as unavailable ("Not reachable — unlock the phone, check the cable and tap Trust if it asks"), and a screenshot, recording or install that fails because of it says the same instead of CoreDevice error 4016.
