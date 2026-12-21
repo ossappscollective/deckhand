@@ -254,6 +254,12 @@ public final class DeviceListViewModel {
         }
     }
 
+    /// Whether an emulator runs without a window, so that starting it again does not open one.
+    public func runsWithoutWindow(_ emulator: Device) async -> Bool {
+        guard emulator.platform == .android, let service = emulatorService() else { return false }
+        return await service.runsWithoutWindow(emulator)
+    }
+
     private func emulatorService() -> EmulatorService? {
         locateSDK().map { EmulatorService(runner: runner, sdk: $0, launchOptions: launchOptions(), cameraSetup: cameraSetup,
                         launchDNS: { [runner] in await NetworkRepair.launchDNSServers(runner: runner) }) }
