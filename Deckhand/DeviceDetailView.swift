@@ -795,6 +795,20 @@ private struct SystemToolsView: View {
                     ToolButton(title: "Reboot", systemImage: "arrow.triangle.2.circlepath") { run(.reboot) }
                 }
             }
+            if DeviceTool.keepAwake(enabled: true, minutes: nil).isSupported(for: device) {
+                let holding = tools.isKeepingAwake(device)
+                HStack {
+                    ToolButton(title: holding ? "Let it lock" : "Keep awake", systemImage: holding ? "lock" : "sun.max") {
+                        run(.keepAwake(enabled: !holding, minutes: nil))
+                    }
+                    .help("Presses Shift on the phone every few seconds so it does not lock. Settings › Physical devices sets how often and for how long.")
+                    if let until = tools.keepingAwakeUntil(device) {
+                        Text("until \(until.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             Divider()
             DeviceInfoView(device: device)
         }

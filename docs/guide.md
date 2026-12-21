@@ -322,7 +322,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Devices | `list_devices`, `device_start` (headless unless a window is asked for, or cold boot; waits until the device has booted), `device_restart` (stops a simulator or emulator and starts it again from its saved state, in the mode it ran in; waits until it is ready), `device_info` (name, identifiers, system and what the device reports of itself), `device_stop`, `device_erase` |
 | Screen | `screenshot`, `ui_tree`, `view_tree` (the real views with classes), `attach_view_inspector` (Android), `accessibility_audit`, `view_properties`, `set_view_property`, `reset_view_properties` (apps with the inspector), `tap`, `tap_element`, `swipe` (with `hold_ms` it presses first and drags after: moves an icon, reorders a list, starts a drag and drop; Android holds for its long-press time, about half a second), `type_text`, `press_key`, `rotate` |
 | Apps | `list_apps`, `launch_app`, `stop_app`, `relaunch_app`, `install_app`, `uninstall_app`, `clear_app_data`, `open_url`, `share_to_app`, `send_file` |
-| Environment | `set_location`, `clear_location`, `play_route`, `route_playback`, `set_appearance`, `set_text_size`, `set_status_bar`, `set_animations`, `set_accessibility`, `accessibility_settings`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
+| Environment | `set_location`, `clear_location`, `play_route`, `route_playback`, `set_appearance`, `set_text_size`, `set_status_bar`, `keep_awake`, `set_animations`, `set_accessibility`, `accessibility_settings`, `set_show_taps`, `reboot`, `start_recording`, `stop_recording`, `make_gif`, `adb_shell` |
 | Services | `current_app`, `send_notification`, `app_permissions`, `set_app_permission`, `set_app_language`, `set_battery`, `emulator_sms`, `emulator_call`, `biometric` |
 | Design | `display_info`, `pick_color`, `measure` |
 | Flows | `flow_record_start`, `flow_record_stop`, `flow_steps`, `flow_export`, `flow_import`, `flow_replay` |
@@ -344,7 +344,7 @@ An assistant can do anything a person can do here, including `adb shell`, erase 
 
 ### Physical devices
 
-Shown in their own section of the sidebar (Settings → Physical devices turns it off). A phone is not started, stopped or erased from here, and has no emulator console, so what is offered is what a real device can do. What follows is exactly that.
+Shown in their own section of the sidebar (Settings → Physical devices turns it off). **Keep awake** (the Tools card of an iPhone, and the MCP tool `keep_awake`) keeps a phone from locking while you or an assistant work on it: Deckhand presses Shift on it every 20 seconds, which types nothing and counts as someone being there, until the time is up (30 minutes) or you let it lock again. Settings → Physical devices sets the interval (5 to 300 seconds, shorter than the phone's Auto-Lock delay) and the time. It needs a Baguette that has keys for phones and takes the Shift key on its own ([tddworks/baguette#222](https://github.com/tddworks/baguette/pull/222)), and it cannot unlock a phone that has locked already: that takes its passcode. The phone's Auto-Lock setting is not changed. A phone is not started, stopped or erased from here, and has no emulator console, so what is offered is what a real device can do. What follows is exactly that.
 
 **Before anything works**
 

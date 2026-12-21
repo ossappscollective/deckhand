@@ -98,6 +98,8 @@ final class MirrorController {
     private var simFrames: SimulatorFrameStream?
     /// Why a simulator cannot be touched yet ("Preparing input…", or the Baguette install hint).
     private(set) var inputNotice: String?
+    /// Why a phone's live stream did not start, while its picture comes from what macOS captures (touches still go through Baguette).
+    private var streamNote: String?
     /// A program that would improve this mirror and is not installed: scrcpy for Android, Baguette for a simulator.
     private(set) var missingTool: OptionalTool?
     /// The Baguette of this Mac has no keys for a phone (it touches the on-screen keyboard instead): a newer one types at once.
@@ -218,6 +220,7 @@ final class MirrorController {
         simFrames?.stop()
         simFrames = nil
         inputNotice = nil
+        streamNote = nil
         missingTool = nil
         phoneNeedsNewerBaguette = false
         clipboard.stop()
@@ -475,7 +478,7 @@ final class MirrorController {
     }
 
     /// Baguette's H.264 stream: up to 60 fps instead of a screenshot every few hundred milliseconds.
-    private func startSimulatorStream(_ device: Device, executable: String, fallback: ((Device) -> Void)? = nil) {
+    private func startSimulatorStream(_ device: Device, executable: String, fallback: ((Device, String?) -> Void)? = nil) {
         let session = SimulatorMirrorSession(executable: executable, udid: device.id)
         simStream = session
         engine = "baguette"
@@ -493,7 +496,7 @@ final class MirrorController {
                     self.state = .failed(message ?? "The stream ended")
                 } else {
                     // Baguette could not stream: a simulator falls back to screenshots, a phone to what macOS shows of it
-                    if let fallback { fallback(device) } else { self.startSimulatorPolling(device) }
+                    if let fallback { fallback(device, message) } else { self.startSimulatorPolling(device) }
                 }
             }
         })
@@ -542,7 +545,7 @@ final class MirrorController {
                 guard let self, self.generation == token else { if !shared { session.stop() }; return }
                 self.simInputIsShared = shared
                 self.simInput = session
-                self.inputNotice = nil
+                self.inputNotice = self.streamNote
             } catch {
                 if !shared { session.stop() }
                 guard let self, self.generation == token else { return }
@@ -603,11 +606,22 @@ final class MirrorController {
             return
         }
         startSimulatorInput(device)
-        startSimulatorStream(device, executable: executable, fallback: { [weak self] in self?.startIOSDeviceCapture($0) })
+        startSimulatorStream(device, executable: executable, fallback: { [weak self] device, message in
+            self?.noteStreamFailure(message)
+            self?.startIOSDeviceCapture(device)
+        })
         // the first read of a phone's screen is the slowest (its size, its accessibility service waking up): done now, behind the
         // picture, so that the first key typed does not wait for it
         let screen = phoneScreen(runner: ProcessShellRunner(), baguette: executable)
         Task { _ = try? await screen.tree(device) }
+    }
+
+    /// Baguette's stream needs private parts of Xcode's CoreDevice that some Xcode versions do not have: the picture then comes from
+    /// macOS, and the person is told why, since the touches do not depend on it.
+    private func noteStreamFailure(_ message: String?) {
+        let reason = message.map { ": \($0)" } ?? ""
+        streamNote = "Baguette cannot stream this phone\(reason). The picture is what macOS captures; touches still go through Baguette."
+        if simInput != nil { inputNotice = streamNote }
     }
 
     private func startIOSDeviceCapture(_ device: Device) {
@@ -675,6 +689,11 @@ final class MirrorController {
             let session = AVCaptureSession()
             session.addInput(try AVCaptureDeviceInput(device: capture))
             captureSession = session
+            // the size is what the touches are measured against: without it they are dropped
+            let dimensions = CMVideoFormatDescriptionGetDimensions(capture.activeFormat.formatDescription)
+            if dimensions.width > 0, dimensions.height > 0 {
+                frameSize = CGSize(width: CGFloat(dimensions.width), height: CGFloat(dimensions.height))
+            }
             content = .capture(session)
             state = .live
             Task.detached { session.startRunning() }
