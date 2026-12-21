@@ -121,11 +121,22 @@ public final class DeviceInput: @unchecked Sendable {
         noted(device, .tap(x: x, y: y, hold: hold, began: began))
     }
 
-    public func swipe(_ device: Device, from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration) async throws {
+    /// The shortest Android holds before a drag: its own long-press time, which `input draganddrop` waits for, is about 400 ms.
+    static let androidMinimumHold = Duration.milliseconds(500)
+
+    /// A finger that moves from one point to another. With a `hold` it presses first and drags after: the long press that moves
+    /// an icon, reorders a list or starts a drag and drop. Android holds for the system's long-press time whatever `hold` is
+    /// (it only chooses to press first), and a swipe that is slower than that is a long press as well.
+    public func swipe(_ device: Device, from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration,
+                      hold: Duration = .zero) async throws {
         let began = Date()
         switch (device.platform, device.isPhysical) {
         case (.android, _):
-            try await android(device).swipe(from: from, to: to, duration: duration)
+            if hold > .zero {
+                try await android(device).dragAndDrop(from: from, to: to, duration: max(hold, Self.androidMinimumHold) + duration)
+            } else {
+                try await android(device).swipe(from: from, to: to, duration: duration)
+            }
         case (.ios, _):
             if device.isPhysical { await phoneTyper.forget(device) }
             try await onSimulator(device) { session, size in
@@ -133,6 +144,7 @@ public final class DeviceInput: @unchecked Sendable {
                 // a drag is a finger that moves: the steps are what scrolling and flicking measure their speed from
                 let steps = max(6, min(40, Int(duration / .milliseconds(16))))
                 session.touch(.down, x: Double(from.x), y: Double(from.y), width: width, height: height)
+                if hold > .zero { try await Task.sleep(for: hold) }
                 for step in 1...steps {
                     let fraction = Double(step) / Double(steps)
                     session.touch(.move, x: Double(from.x) + Double(to.x - from.x) * fraction,

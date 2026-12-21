@@ -36,7 +36,7 @@ private let devicectlJSON = """
 {"result":{"devices":[
 {"identifier":"SIM-1","properties":{"hardware":{"reality":"simulated","udid":"SIM-1","platform":"iOS","marketingName":"iPhone 17"},"state":{"name":"iPhone 17"}}},
 {"identifier":"CORE-1","properties":{
- "connection":{"pairingState":"paired"},
+ "connection":{"pairingState":"paired","state":"connected"},
  "hardware":{"reality":"physical","udid":"0000-UDID","platform":"iOS","marketingName":"iPhone 12"},
  "software":{"osVersionNumber":{"stringValue":"27.0.1"}},
  "state":{"name":"My iPhone"}}},
@@ -44,17 +44,37 @@ private let devicectlJSON = """
  "connection":{"pairingState":"unpaired"},
  "hardware":{"reality":"physical","udid":"0000-OTHER","platform":"iOS","marketingName":"iPad"},
  "state":{"name":"Old iPad"}}},
+{"identifier":"CORE-3","properties":{
+ "connection":{"pairingState":"paired","state":"unavailable"},
+ "hardware":{"reality":"physical","udid":"0000-ASLEEP","platform":"iOS","marketingName":"iPhone 12"},
+ "state":{"name":"Locked iPhone"}}},
 {"identifier":"WATCH","properties":{"hardware":{"reality":"physical","udid":"W","platform":"watchOS"},"state":{"name":"Watch"}}}
 ]}}
 """
 
 @Test func parsesPhysicalIOSDevicesOnly() throws {
     let devices = try DeviceCtlParser.parseDevices(json: devicectlJSON)
-    #expect(devices.map(\.name) == ["My iPhone", "Old iPad"])
-    #expect(devices[0].id == "0000-UDID")
-    #expect(devices[0].osVersion == "iOS 27.0.1")
-    #expect(devices.map(\.state) == [.running, .unavailable])
+    #expect(devices.map(\.name) == ["Locked iPhone", "My iPhone", "Old iPad"])
+    #expect(devices[1].id == "0000-UDID")
+    #expect(devices[1].osVersion == "iOS 27.0.1")
+    #expect(devices.map(\.state) == [.unavailable, .running, .unavailable])
+    #expect(devices[0].statusNote?.contains("unlock the phone") == true)
     #expect(devices.allSatisfy { $0.isPhysical })
+}
+
+@Test func parsesAPhoneThatXcode273CallsFidelityNotReality() throws {
+    let json = """
+    {"result":{"devices":[
+    {"identifier":"SIM-1","properties":{"hardware":{"fidelity":"simulated","udid":"SIM-1","platform":"iOS"},"state":{"name":"iPhone 17"}}},
+    {"identifier":"CORE-1","properties":{
+     "connection":{"pairingState":"paired","state":"connected"},
+     "hardware":{"fidelity":"physical","udid":"00008150-UDID","platform":"iOS","marketingName":"iPhone 17"},
+     "state":{"name":"iPhone de Valentin"}}}
+    ]}}
+    """
+    let devices = try DeviceCtlParser.parseDevices(json: json)
+    #expect(devices.map(\.name) == ["iPhone de Valentin"])
+    #expect(devices.first?.state == .running)
 }
 
 @Test func parsesDeviceAppList() throws {
@@ -161,7 +181,7 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
         .success(devicectlJSON)
     let vm = DeviceListViewModel(runner: runner, showPhysicalDevices: { true }) { AndroidSDK(root: "/sdk") }
     await vm.refresh()
-    #expect(vm.physicalDevices.count == 5)
+    #expect(vm.physicalDevices.count == 6)
     #expect(vm.device(id: "0000-UDID")?.name == "My iPhone")
     await vm.refresh()
     #expect(runner.commands.filter { $0.contains("devicectl list") }.count == 1)
@@ -196,6 +216,52 @@ private let noNamer = CaptureNamer(now: { Date(timeIntervalSince1970: 0) }, prep
     } catch {
         Issue.record("\(error)")
     }
+}
+
+@Test func aPhoneCoreDeviceCannotReachIsSaidPlainly() async {
+    let runner = MockShellRunner()
+    let tools = PhysicalIOSTools(runner: runner, namer: noNamer, temporaryDirectory: "/tmp")
+    let shot = noNamer.path(in: "/out", device: phone, fileExtension: "png")
+    runner.responses["/usr/bin/xcrun devicectl device capture screenshot --device 0000-UDID --destination \(shot)"] = .failure(ShellError(
+        command: "devicectl", exitCode: 1,
+        stderr: "ERROR: The device is not able to fulfill the requested usage assertion requirements. (com.apple.dt.CoreDeviceError error 4016 (0xFB0))"))
+    do {
+        _ = try await tools.screenshot(phone, directory: "/out")
+        Issue.record("it should have thrown")
+    } catch let error as ShellError {
+        #expect(error.stderr.contains("unlock the phone"))
+    } catch {
+        Issue.record("\(error)")
+    }
+}
+
+private let baguetteList = """
+{"udid":"SIM-1","name":"iPhone 17 Pro","state":"Booted","runtime":"iOS 27.0"}
+{"udid":"0000-UDID","name":"My iPhone","state":"ready","runtime":"","reality":"physical","model":"iPhone 12"}
+{"udid":"0000-ASLEEP","name":"Locked iPhone","state":"unavailable","runtime":"","reality":"physical","model":"iPhone 12"}
+{"udid":"emulator","name":"sdk","state":"ready","runtime":"","reality":"emulated","model":"sdk"}
+"""
+
+@Test func parsesThePhysicalPhonesOfBaguette() {
+    let devices = DeviceCtlParser.parseBaguetteDevices(baguetteList)
+    #expect(devices.map(\.id) == ["0000-ASLEEP", "0000-UDID"])
+    #expect(devices.map(\.state) == [.unavailable, .running])
+    #expect(devices.allSatisfy { $0.isPhysical && $0.platform == .ios })
+}
+
+@MainActor @Test func aPhoneOnlyBaguetteSeesIsListedAndTheOneBothSeeIsNot() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(#"{"devices":{}}"#)
+    runner.responses["/sdk/emulator/emulator -list-avds"] = .success("")
+    runner.responses["/sdk/platform-tools/adb devices"] = .success("List of devices attached\n")
+    runner.responses["/sdk/platform-tools/adb devices -l"] = .success("List of devices attached\n")
+    runner.responses["/usr/bin/xcrun devicectl list devices --timeout 15 -j - --omit-deprecated-fields-in-json"] =
+        .failure(ShellError(command: "xcrun", exitCode: 72, stderr: "xcrun: error: unable to find utility \"devicectl\""))
+    runner.responses["/opt/bin/baguette list"] = .success(baguetteList)
+    let vm = DeviceListViewModel(runner: runner, showPhysicalDevices: { true }, locateBaguette: { "/opt/bin/baguette" }) { AndroidSDK(root: "/sdk") }
+    await vm.refresh()
+    #expect(vm.physicalDevices.map(\.id) == ["0000-ASLEEP", "0000-UDID"])
+    #expect(vm.physicalError?.contains("devicectl") == true)
 }
 
 @Suite struct PhonePasteTests {

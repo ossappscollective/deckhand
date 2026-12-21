@@ -1083,6 +1083,10 @@ public struct PhysicalIOSTools: Sendable {
                 throw ShellError(command: error.command, exitCode: error.exitCode,
                                  stderr: "This phone does not support “\(capability)”: its iOS or its model lacks it.")
             }
+            // CoreDevice answers "not able to fulfill the requested usage assertion" for a phone it cannot reach
+            if error.stderr.contains("error 4016") {
+                throw ShellError(command: error.command, exitCode: error.exitCode, stderr: DeviceCtlParser.unreachableNote + ".")
+            }
             throw error
         }
     }

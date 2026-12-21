@@ -135,6 +135,14 @@ public struct AndroidInput: Sendable {
                          "\(Int(duration / .milliseconds(1)))"])
     }
 
+    /// Presses at `from`, holds, then drags to `to` and lets go (`input draganddrop`): what moves an icon, reorders a list or
+    /// starts a drag and drop. `duration` counts from the touch down, and Android holds for the system's long-press time (about 400 ms)
+    /// first, so it has to be longer than that for the finger to move at all.
+    public func dragAndDrop(from: (x: Int, y: Int), to: (x: Int, y: Int), duration: Duration) async throws {
+        try await input(["draganddrop", "\(from.x)", "\(from.y)", "\(to.x)", "\(to.y)",
+                         "\(Int(duration / .milliseconds(1)))"])
+    }
+
     public func press(_ key: Key) async throws {
         try await input(["keyevent", "\(key.rawValue)"])
     }

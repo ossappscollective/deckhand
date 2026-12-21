@@ -70,18 +70,24 @@ extension DeckhandMCP {
             },
             MCPTool(name: "swipe",
                     description: "Drags a finger from one point to another: scrolls (swipe up to see further down), pulls, flicks, or "
-                        + "opens a drawer from an edge.",
+                        + "opens a drawer from an edge. With hold_ms it presses and holds first, then drags: press-then-drag moves an icon, "
+                        + "reorders a list or starts a drag and drop.",
                     properties: ["device": Schema.device,
                                  "from_x": point, "from_y": pointY, "to_x": point, "to_y": pointY,
-                                 "duration_ms": Schema.integer("How long the drag takes. Default 300; longer scrolls slower.")],
+                                 "duration_ms": Schema.integer("How long the drag takes. Default 300; longer scrolls slower."),
+                                 "hold_ms": Schema.integer("Press and hold this long before the drag starts (long press, then drag). Default 0: "
+                                    + "the finger moves at once. Android holds for the system's long-press time (about half a second) "
+                                    + "whatever the value, so any value above 0 only chooses to press first.")],
                     required: ["from_x", "from_y", "to_x", "to_y"]) { arguments in
                 let device = try await device(arguments)
                 let from = (x: try arguments.int("from_x"), y: try arguments.int("from_y"))
                 let to = (x: try arguments.int("to_x"), y: try arguments.int("to_y"))
                 try await checkInside(device, x: from.x, y: from.y)
                 let duration = Duration.milliseconds(min(max(try arguments.optionalInt("duration_ms") ?? 300, 50), 5000))
-                try await input.swipe(device, from: from, to: to, duration: duration)
-                return .text("Swiped (\(from.x), \(from.y)) to (\(to.x), \(to.y)) on \(device.name).")
+                let hold = Duration.milliseconds(min(max(try arguments.optionalInt("hold_ms") ?? 0, 0), 5000))
+                try await input.swipe(device, from: from, to: to, duration: duration, hold: hold)
+                let pressed = hold > .zero ? " after pressing and holding" : ""
+                return .text("Swiped (\(from.x), \(from.y)) to (\(to.x), \(to.y))\(pressed) on \(device.name).")
             },
             MCPTool(name: "type_text",
                     description: "Types text into the field that has the focus: tap the field first. Android takes ASCII only. On a real iPhone the text "
