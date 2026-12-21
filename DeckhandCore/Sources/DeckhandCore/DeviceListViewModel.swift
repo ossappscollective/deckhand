@@ -255,7 +255,8 @@ public final class DeviceListViewModel {
     }
 
     private func emulatorService() -> EmulatorService? {
-        locateSDK().map { EmulatorService(runner: runner, sdk: $0, launchOptions: launchOptions(), cameraSetup: cameraSetup) }
+        locateSDK().map { EmulatorService(runner: runner, sdk: $0, launchOptions: launchOptions(), cameraSetup: cameraSetup,
+                        launchDNS: { [runner] in await NetworkRepair.launchDNSServers(runner: runner) }) }
     }
 
     private func friendlyMessage(_ error: Error) -> String {

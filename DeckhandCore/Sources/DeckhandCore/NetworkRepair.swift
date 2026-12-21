@@ -48,18 +48,68 @@ enum NetworkRepair {
         return .healthy
     }
 
-    /// The IPv4 DNS servers `scutil --dns` lists, the ones that serve every name first. A server on the Mac's own loopback
-    /// (a local resolver or a VPN's) is reached at the address the emulator gives the Mac.
-    static func hostDNSServers(fromScutil output: String) -> [String] {
+    /// The IPv4 DNS servers `scutil --dns` lists, the ones that serve every name first, as the Mac itself reaches them.
+    static func macDNSServers(fromScutil output: String) -> [String] {
         var servers: [String] = []
         for line in output.split(whereSeparator: \.isNewline) {
             guard let match = line.firstMatch(of: /nameserver\[\d+\]\s*:\s*(\d{1,3}(?:\.\d{1,3}){3})\s*$/) else { continue }
-            var address = String(match.1)
-            if address.hasPrefix("127.") { address = hostAlias }
+            let address = String(match.1)
             if !servers.contains(address) { servers.append(address) }
         }
         return servers
     }
+
+    /// The same servers as a guest reaches them: one on the Mac's own loopback (a local resolver or a VPN's) is at the address
+    /// the emulator gives the Mac.
+    static func hostDNSServers(fromScutil output: String) -> [String] {
+        var servers: [String] = []
+        for address in macDNSServers(fromScutil: output) {
+            let reached = address.hasPrefix("127.") ? hostAlias : address
+            if !servers.contains(reached) { servers.append(reached) }
+        }
+        return servers
+    }
+
+    /// Whether `dig +short` got an address back: a server that refuses, or says nothing, leaves it empty.
+    static func answers(fromDig output: String) -> Bool {
+        output.split(whereSeparator: \.isNewline).contains { isIPv4($0.trimmingCharacters(in: .whitespaces)) }
+    }
+
+    /// What to hand `emulator -dns-server`, or nil to leave the emulator to find the Mac's servers itself. The emulator asks the
+    /// first server of the Mac only, and a Mac whose first server refuses what the Mac itself gets answered by the next one
+    /// (a resolver that blocks by law, a VPN that left its server behind) leaves every name unresolved in the guest, restart or not.
+    static func launchDNSServers(mac: [String], answering: Set<String>) -> [String]? {
+        guard !mac.isEmpty, !mac.allSatisfy(answering.contains) else { return nil }
+        var servers = mac.filter(answering.contains)
+        for server in publicDNS where !servers.contains(server) { servers.append(server) }
+        return Array(servers.prefix(4))
+    }
+
+    /// Which of `servers` answer a lookup from this Mac.
+    static func answeringServers(_ servers: [String], runner: any ShellRunner) async -> Set<String> {
+        var answering = Set<String>()
+        await withTaskGroup(of: String?.self) { group in
+            for server in servers {
+                group.addTask {
+                    let output = try? await runner.run("/usr/bin/dig", ["+time=2", "+tries=1", "+short", "@" + server, "example.com"])
+                    return output.map(answers(fromDig:)) == true ? server : nil
+                }
+            }
+            for await server in group { if let server { answering.insert(server) } }
+        }
+        return answering
+    }
+
+    /// The DNS servers an emulator should be started with, when the Mac's own cannot be trusted to answer it (see `launchDNSServers`).
+    static func launchDNSServers(runner: any ShellRunner) async -> [String]? {
+        let mac = macDNSServers(fromScutil: (try? await runner.run("/usr/sbin/scutil", ["--dns"])) ?? "")
+        guard !mac.isEmpty else { return nil }
+        return launchDNSServers(mac: mac, answering: await answeringServers(mac, runner: runner))
+    }
+
+    /// Android asks the emulator's forwarder over TLS (port 853) first and goes on doing so while that connects, which a redirect of
+    /// port 53 never sees. Switches that off unless the person chose a provider of their own.
+    static let privateDNSOffScript = #"case "$(settings get global private_dns_mode)" in null|""|opportunistic) settings put global private_dns_mode off;; esac"#
 
     /// The line of `cmd wifi status` that says whether the guest has joined a network.
     static func wifiLine(fromStatus output: String) -> String? {

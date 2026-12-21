@@ -857,8 +857,9 @@ public struct EmulatorTools: Sendable {
     }
 
     /// Points the guest's lookups at `server`, a DNS server that answers, instead of the emulator's stuck forwarder. It lasts
-    /// until the emulator restarts, and needs an image that has `su` (`NetworkRepairError.needsRoot` otherwise).
+    /// until the emulator restarts (Private DNS stays off), and needs an image that has `su` (`NetworkRepairError.needsRoot` otherwise).
     public func redirectDNS(_ device: Device, to server: String) async throws {
+        try await adb(device, ["shell", NetworkRepair.privateDNSOffScript])
         do {
             try await adb(device, ["shell", "su 0 sh -c " + RemoteShell.quote(NetworkRepair.redirectDNSScript(to: server))])
         } catch let error as ShellError {
@@ -877,6 +878,13 @@ public struct EmulatorTools: Sendable {
     /// while its mobile data works, and the probe, which goes out by whatever works, says nothing is wrong.
     public func resetGuestWifi(_ device: Device) async throws {
         try await adb(device, ["shell", "svc wifi disable; sleep 2; svc wifi enable"])
+    }
+
+    /// Joins the emulator's Wi-Fi by name. Android switches a network off for a while when its DHCP fails once (and finds "No candidates"
+    /// at every scan), which turning the Wi-Fi off and on does not undo; asking for the network does. `AndroidWifi` is the access point
+    /// every emulator has.
+    public func joinGuestWifi(_ device: Device) async throws {
+        try await adb(device, ["shell", "cmd wifi connect-network AndroidWifi open"])
     }
 
     /// What the guest says of its Wi-Fi (`Wifi is connected to "AndroidWifi"`, `Wifi is not connected`, `Wifi is disabled`), when it says.

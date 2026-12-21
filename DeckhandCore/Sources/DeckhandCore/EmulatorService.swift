@@ -11,6 +11,7 @@ public struct EmulatorService: Sendable {
     private let shutdownPollInterval: Duration
     private let launchFailureWindow: Duration
     private let readFile: @Sendable (String) -> String?
+    private let launchDNS: @Sendable () async -> [String]?
 
     public init(runner: any ShellRunner, sdk: AndroidSDK,
                 launchOptions: AndroidLaunchOptions = AndroidLaunchOptions(),
@@ -20,11 +21,13 @@ public struct EmulatorService: Sendable {
                 shutdownPollInterval: Duration = .milliseconds(500),
                 launchFailureWindow: Duration = .seconds(2),
                 readFile: @escaping @Sendable (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) },
-                cameraSetup: @escaping @Sendable (String) -> AndroidCameraSetup = { _ in AndroidCameraSetup() }) {
+                cameraSetup: @escaping @Sendable (String) -> AndroidCameraSetup = { _ in AndroidCameraSetup() },
+                launchDNS: @escaping @Sendable () async -> [String]? = { nil }) {
         self.runner = runner
         self.sdk = sdk
         self.launchOptions = launchOptions
         self.cameraSetup = cameraSetup
+        self.launchDNS = launchDNS
         self.avdHome = avdHome
         self.consoleTimeout = consoleTimeout
         self.shutdownTimeout = shutdownTimeout
@@ -50,7 +53,10 @@ public struct EmulatorService: Sendable {
         let setup = cameraSetup(name)
         // a webcam is named by the label the emulator gives it today
         let cameraArguments = setup.arguments(typed: typed, webcams: setup.usesWebcam ? await webcams() : [])
-        try await runner.launchDetached(sdk.emulatorPath, ["-avd", name] + typed + cameraArguments, failureWindow: launchFailureWindow)
+        // the emulator takes the first DNS server of the Mac and no other: when that one refuses, give it the ones that answer
+        var dnsArguments: [String] = []
+        if !typed.contains("-dns-server"), let servers = await launchDNS() { dnsArguments = ["-dns-server", servers.joined(separator: ",")] }
+        try await runner.launchDetached(sdk.emulatorPath, ["-avd", name] + typed + cameraArguments + dnsArguments, failureWindow: launchFailureWindow)
     }
 
     /// The cameras of this Mac that an emulator can use.

@@ -347,3 +347,44 @@ WifiInfo: SSID: "AndroidWifi"
     #expect(runner.commands.contains { $0.contains("su 0 sh -c") })
     #expect(runner.commands.contains(wifiCycle))
 }
+
+@Test func theMacsDNSServersKeepTheLoopbackForTheEmulatorItselfAndTheGuestAliasForTheGuest() {
+    let output = "resolver #1\n  nameserver[0] : 127.0.0.1\n  nameserver[1] : 9.9.9.9\n"
+    #expect(NetworkRepair.macDNSServers(fromScutil: output) == ["127.0.0.1", "9.9.9.9"])
+    #expect(NetworkRepair.hostDNSServers(fromScutil: output) == ["10.0.2.2", "9.9.9.9"])
+}
+
+@Test func aServerThatRefusesLeavesDigWithNothingToShow() {
+    #expect(NetworkRepair.answers(fromDig: "104.20.23.154\n172.66.147.243\n"))
+    #expect(!NetworkRepair.answers(fromDig: ""))
+}
+
+@Test func anEmulatorIsStartedWithTheServersThatAnswerWhenTheFirstOfTheMacRefuses() {
+    // everything the Mac lists answers: the emulator finds them itself
+    #expect(NetworkRepair.launchDNSServers(mac: ["192.168.1.254"], answering: ["192.168.1.254"]) == nil)
+    #expect(NetworkRepair.launchDNSServers(mac: [], answering: []) == nil)
+    // the first one refuses (Quad9 here), the second answers: it comes first, then the public ones
+    #expect(NetworkRepair.launchDNSServers(mac: ["9.9.9.9", "1.1.1.1"], answering: ["1.1.1.1"]) == ["1.1.1.1", "8.8.8.8"])
+    // none answers: the public ones are all that is left
+    #expect(NetworkRepair.launchDNSServers(mac: ["9.9.9.9"], answering: []) == ["8.8.8.8", "1.1.1.1"])
+}
+
+@Test func startPassesTheDNSServersThatAnswerUnlessTheLaunchOptionsChoseSome() async throws {
+    let runner = MockShellRunner()
+    let service = EmulatorService(runner: runner, sdk: AndroidSDK(root: "/sdk"), avdHome: "/avd", readFile: { _ in nil },
+                                  launchDNS: { ["1.1.1.1", "8.8.8.8"] })
+    try await service.start("Pixel_8")
+    #expect(runner.commands == ["detached /sdk/emulator/emulator -avd Pixel_8 -dns-server 1.1.1.1,8.8.8.8"])
+
+    let chosen = EmulatorService(runner: runner, sdk: AndroidSDK(root: "/sdk"),
+                                 launchOptions: AndroidLaunchOptions(extraArguments: "-dns-server 9.9.9.9"), avdHome: "/avd",
+                                 readFile: { _ in nil }, launchDNS: { ["1.1.1.1"] })
+    try await chosen.start("Pixel_8")
+    #expect(runner.commands.last == "detached /sdk/emulator/emulator -avd Pixel_8 -dns-server 9.9.9.9")
+}
+
+@Test func repairSwitchesPrivateDNSOffBeforeItRedirectsTheLookups() async throws {
+    let runner = MockShellRunner()
+    try await tools(runner).redirectDNS(pixel, to: "1.1.1.1")
+    #expect(runner.commands.first == "\(adb) shell \(NetworkRepair.privateDNSOffScript)")
+}

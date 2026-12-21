@@ -488,6 +488,11 @@ public final class NetworkViewModel {
             if force {
                 try await tools.resetGuestWifi(device)
                 try? await Task.sleep(for: wifiSettle)
+                // a network that Android switched off after a failed DHCP is not joined again by the switch alone
+                if await tools.wifiStatus(device)?.hasPrefix("Wifi is not connected") == true {
+                    try? await tools.joinGuestWifi(device)
+                    try? await Task.sleep(for: wifiSettle)
+                }
             }
             try? await Task.sleep(for: repairSettle)
             guard try await tools.networkHealth(device) == .healthy else { return failedRepair(of: device) }
