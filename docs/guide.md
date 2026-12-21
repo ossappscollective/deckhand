@@ -346,7 +346,7 @@ Shown in their own section of the sidebar (Settings → Physical devices turns i
 **Before anything works**
 
 - **Android phone:** turn on *USB debugging* (Developer options) and accept the prompt on the phone; a phone on Wi-Fi works once `adb connect` has it (its serial is `ip:port`). A phone that says *Unauthorized* has not accepted the prompt, and one that says *Offline* needs its cable again.
-- **iPhone or iPad:** pair it with this Mac (plug it in, tap *Trust*), turn on *Developer Mode* (Settings › Privacy & Security), and have Xcode 27 or later installed: Deckhand drives the phone through `xcrun devicectl`. A phone that is not paired is listed as unavailable with the reason. Some commands need the phone unlocked.
+- **iPhone or iPad:** pair it with this Mac (plug it in, tap *Trust*), turn on *Developer Mode* (Settings › Privacy & Security), and have Xcode 27 or later installed: Deckhand drives the phone through `xcrun devicectl`. A phone that is not paired, or that CoreDevice cannot reach (locked, asleep, a loose cable), is listed as unavailable with the reason, and a command that fails for that reason says to unlock the phone and check the cable. Some commands need the phone unlocked.
 
 **The screen**
 

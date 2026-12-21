@@ -7,7 +7,7 @@ public enum DeviceCtlParser {
     }
 
     private struct Entry: Decodable {
-        struct Connection: Decodable { let pairingState: String? }
+        struct Connection: Decodable { let pairingState: String?; let state: String? }
         struct Hardware: Decodable {
             let reality: String?
             let udid: String?
@@ -27,18 +27,23 @@ public enum DeviceCtlParser {
         let properties: Properties?
     }
 
+    static let unreachableNote = "Not reachable — unlock the phone, check the cable and tap Trust if it asks"
+
     /// Physical iPhones and iPads from `devicectl list devices`. Simulators are skipped.
     public static func parseDevices(json: String) throws -> [Device] {
         try JSONDecoder().decode(Root.self, from: Data(json.utf8)).result.devices.compactMap { entry in
             guard let hardware = entry.properties?.hardware, hardware.reality == "physical",
                   hardware.platform == "iOS" || hardware.platform == "iPadOS" else { return nil }
             let paired = entry.properties?.connection?.pairingState == "paired"
+            // paired, but CoreDevice cannot reach it: locked, asleep, or the cable or trust is broken
+            let reachable = entry.properties?.connection?.state != "unavailable"
             let name = entry.properties?.state?.name ?? hardware.marketingName ?? "iOS device"
             let version = entry.properties?.software?.osVersionNumber?.stringValue
             return Device(id: hardware.udid ?? entry.identifier, name: name, platform: .ios,
-                          osVersion: version.map { "iOS \($0)" } ?? "iOS", state: paired ? .running : .unavailable,
+                          osVersion: version.map { "iOS \($0)" } ?? "iOS", state: paired && reachable ? .running : .unavailable,
                           isPhysical: true,
-                          statusNote: paired ? nil : "Not paired — trust this computer on the device")
+                          statusNote: !paired ? "Not paired — trust this computer on the device"
+                              : reachable ? nil : unreachableNote)
         }
         .sorted { $0.name < $1.name }
     }
