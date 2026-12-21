@@ -62,6 +62,21 @@ private let devicectlJSON = """
     #expect(devices.allSatisfy { $0.isPhysical })
 }
 
+@Test func parsesAPhoneThatXcode273CallsFidelityNotReality() throws {
+    let json = """
+    {"result":{"devices":[
+    {"identifier":"SIM-1","properties":{"hardware":{"fidelity":"simulated","udid":"SIM-1","platform":"iOS"},"state":{"name":"iPhone 17"}}},
+    {"identifier":"CORE-1","properties":{
+     "connection":{"pairingState":"paired","state":"connected"},
+     "hardware":{"fidelity":"physical","udid":"00008150-UDID","platform":"iOS","marketingName":"iPhone 17"},
+     "state":{"name":"iPhone de Valentin"}}}
+    ]}}
+    """
+    let devices = try DeviceCtlParser.parseDevices(json: json)
+    #expect(devices.map(\.name) == ["iPhone de Valentin"])
+    #expect(devices.first?.state == .running)
+}
+
 @Test func parsesDeviceAppList() throws {
     let json = """
     {"result":{"apps":[

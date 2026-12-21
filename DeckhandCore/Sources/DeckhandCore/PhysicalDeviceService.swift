@@ -10,6 +10,8 @@ public enum DeviceCtlParser {
         struct Connection: Decodable { let pairingState: String?; let state: String? }
         struct Hardware: Decodable {
             let reality: String?
+            /// What Xcode 27.3's `devicectl` calls `reality` (the column is "Fidelity"), with `reality` left out of the JSON.
+            let fidelity: String?
             let udid: String?
             let marketingName: String?
             let platform: String?
@@ -32,7 +34,7 @@ public enum DeviceCtlParser {
     /// Physical iPhones and iPads from `devicectl list devices`. Simulators are skipped.
     public static func parseDevices(json: String) throws -> [Device] {
         try JSONDecoder().decode(Root.self, from: Data(json.utf8)).result.devices.compactMap { entry in
-            guard let hardware = entry.properties?.hardware, hardware.reality == "physical",
+            guard let hardware = entry.properties?.hardware, (hardware.fidelity ?? hardware.reality) == "physical",
                   hardware.platform == "iOS" || hardware.platform == "iPadOS" else { return nil }
             let paired = entry.properties?.connection?.pairingState == "paired"
             // paired, but CoreDevice cannot reach it: locked, asleep, or the cable or trust is broken
