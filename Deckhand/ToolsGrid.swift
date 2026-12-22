@@ -164,22 +164,43 @@ struct ToolsPicker: View {
 
     private var all: [ToolSection] { groups.flatMap(\.sections) }
 
+    /// One row of icons. What does not fit goes in a menu at its end: the row used to scroll sideways, which a mouse cannot do, and the
+    /// tools past the edge could not be reached.
     private var strip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(all, id: \.self) { section in
-                    ToolTile(section: section, title: nil, help: section.title(for: device), isSelected: section == selected, isPinned: section == pinned,
-                             badge: badge(section)) { choose(section, NSEvent.modifierFlags.contains(.option)) }
-                        .frame(width: 34, height: CGFloat(ToolsLayout.stripHeight) - 6)
-                        .help(section.title(for: device))
-                }
+        let tile: CGFloat = 34
+        let spacing: CGFloat = 4
+        let capacity = max(1, Int((width + spacing) / (tile + spacing)))
+        let overflows = all.count > capacity
+        var shown = Array(all.prefix(overflows ? capacity - 1 : capacity))
+        // the tool that is chosen stays in sight
+        if overflows, let selected, !shown.contains(selected), !shown.isEmpty { shown[shown.count - 1] = selected }
+        let hidden = all.filter { !shown.contains($0) }
+        return HStack(spacing: spacing) {
+            ForEach(shown, id: \.self) { section in
+                ToolTile(section: section, title: nil, help: section.title(for: device), isSelected: section == selected, isPinned: section == pinned,
+                         badge: badge(section)) { choose(section, NSEvent.modifierFlags.contains(.option)) }
+                    .frame(width: tile, height: CGFloat(ToolsLayout.stripHeight) - 6)
+                    .help(section.title(for: device))
             }
-            .padding(.vertical, 3)
-            .padding(.trailing, 20)
+            if !hidden.isEmpty {
+                Menu {
+                    ForEach(hidden, id: \.self) { section in
+                        Button { choose(section, false) } label: { Label(section.title(for: device), systemImage: section.symbol) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14))
+                        .frame(width: tile, height: CGFloat(ToolsLayout.stripHeight) - 6)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: tile)
+                .help("More tools")
+            }
         }
-        // the row goes on past the edge: it fades there
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
-                             startPoint: .leading, endPoint: .trailing))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: CGFloat(ToolsLayout.stripHeight))
     }
 
