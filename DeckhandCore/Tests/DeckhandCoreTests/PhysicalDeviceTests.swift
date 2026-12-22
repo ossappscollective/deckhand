@@ -32,6 +32,18 @@ R5CT1234               unauthorized usb:1 transport_id:4
     #expect(!runner.commands.contains { $0.contains("emulator-5554") })
 }
 
+@Test func baguetteListingAnAndroidPhoneDoesNotMakeItAnIPhone() {
+    let output = """
+    {"udid":"00008101-001419A42EA0001E","name":"iPhone de Lyynk","state":"unavailable","reality":"physical","model":"iPhone 12"}
+    {"udid":"B651C2B2GEEA006000138","name":"HiBreak","state":"ready","reality":"physical","model":"HiBreak"}
+    {"udid":"192.168.1.89:5555","name":"HiBreak","state":"ready","reality":"physical","model":"HiBreak"}
+    {"udid":"Medium_Phone_2","name":"Medium_Phone_2","state":"off","reality":"emulated","model":"Medium_Phone_2"}
+    """
+    let devices = DeviceCtlParser.parseBaguetteDevices(output)
+    #expect(devices.map(\.name).contains("iPhone de Lyynk"))
+    #expect(!devices.map(\.id).contains("192.168.1.89:5555"))
+}
+
 private let devicectlJSON = """
 {"result":{"devices":[
 {"identifier":"SIM-1","properties":{"hardware":{"reality":"simulated","udid":"SIM-1","platform":"iOS","marketingName":"iPhone 17"},"state":{"name":"iPhone 17"}}},

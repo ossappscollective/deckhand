@@ -152,7 +152,7 @@ public final class DeviceListViewModel {
             }
             // a phone Baguette sees and devicectl does not still gets touched and mirrored through Baguette
             if let baguette = locateBaguette() {
-                let known = Set(ios.map(\.id))
+                let known = Set(ios.map(\.id)).union(devices.map(\.id))
                 let seen = (try? await withDeadline(deadline, "baguette list") { await service.listIOSWithBaguette(baguette) }) ?? []
                 ios += seen.filter { !known.contains($0.id) }
             }

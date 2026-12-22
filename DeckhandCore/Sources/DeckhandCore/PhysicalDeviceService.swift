@@ -50,6 +50,9 @@ public enum DeviceCtlParser {
         .sorted { $0.name < $1.name }
     }
 
+    /// Baguette lists Android phones too, by their adb serial: `192.168.1.5:5555` or `adb-<serial>-x7Yz._adb-tls-connect._tcp`.
+    private static func isAdbSerial(_ id: String) -> Bool { id.contains(":") || id.hasPrefix("adb-") }
+
     /// Physical iPhones and iPads from `baguette list` (one JSON object a line). Baguette reads them from CoreDevice itself,
     /// so it can see a phone that `devicectl` does not list (an Xcode that is not the one `xcode-select` names, say).
     public static func parseBaguetteDevices(_ output: String) -> [Device] {
@@ -61,7 +64,8 @@ public enum DeviceCtlParser {
             let model: String?
         }
         return output.split(whereSeparator: \.isNewline).compactMap { line -> Device? in
-            guard let entry = try? JSONDecoder().decode(Line.self, from: Data(line.utf8)), entry.reality == "physical" else { return nil }
+            guard let entry = try? JSONDecoder().decode(Line.self, from: Data(line.utf8)), entry.reality == "physical",
+                  !isAdbSerial(entry.udid) else { return nil }
             let reachable = entry.state != "unavailable"
             return Device(id: entry.udid, name: entry.name ?? entry.model ?? "iOS device", platform: .ios, osVersion: "iOS",
                           state: reachable ? .running : .unavailable, isPhysical: true,

@@ -154,6 +154,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **A phone is no longer listed as an iPhone**: Baguette lists Android phones too, and every phone it listed was taken for an iOS one, so a phone appeared again as an iPhone with the same name.
 - **Every tool can be reached in a narrow tools column**: when the tools were one row of icons, the row scrolled sideways, which a mouse cannot do, so the tools past the edge could not be chosen. What does not fit now goes in a **…** menu at the end of the row, and the tool that is chosen always stays in the row.
 
 - **An emulator that never finds its Wi-Fi says so, and offers the restart that fixes it**: an emulator that was started before the Wi-Fi access point of the emulators (starting a second emulator launches it) stays without Wi-Fi on mobile data, and Repair said "the network works". Deckhand now also looks at the emulators once, 40 seconds after one starts or stops (nothing runs in the background otherwise), not only when the Mac wakes, so the banner shows up on its own; when asking for `AndroidWifi` finds nothing, the banner (and Force Repair) offers **Restart Emulator** instead of restarting all the emulators. A restart brings an emulator that ran without a window back without one, and so does **Restart Wi-Fi Network**.
