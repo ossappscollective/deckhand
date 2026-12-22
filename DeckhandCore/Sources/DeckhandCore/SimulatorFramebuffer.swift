@@ -130,7 +130,7 @@ public final class SimulatorFrameStream: @unchecked Sendable {
     private nonisolated(unsafe) static var loadResult: String??
 
     /// Loads CoreSimulator and SimulatorKit once; the problem, or nil.
-    private static func loadFrameworks() -> String? {
+    static func loadFrameworks() -> String? {
         loadLock.withLock {
             if let loadResult { return loadResult }
             let result = loadFrameworksNow()
@@ -224,7 +224,7 @@ public final class SimulatorFrameStream: @unchecked Sendable {
     private static let deviceLock = NSLock()
 
     /// SimulatorKit reads a device's ports through file handles it closes as it goes, so one lookup at a time.
-    private static func device(udid: String) -> NSObject? {
+    static func device(udid: String) -> NSObject? {
         deviceLock.withLock {
             guard let contextClass = NSClassFromString("SimServiceContext"),
                   let metaclass = object_getClass(contextClass) else { return nil }

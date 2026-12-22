@@ -496,6 +496,14 @@ private struct DisplayToolsView: View {
                     ToolButton(title: "On") { run(.animations(enabled: true)) }
                 }
             }
+            if targets.offers(.softKeyboard(show: true)) {
+                row("Keyboard") {
+                    ToolButton(title: "Show", systemImage: "keyboard") { run(.softKeyboard(show: true)) }
+                    ToolButton(title: "Default") { run(.softKeyboard(show: false)) }
+                }
+                Text("Show puts the on-screen keyboard up when a field has the focus, as on a phone with no keyboard attached: an emulator or simulator hides it while it has a hardware keyboard (Android also when a test tool left its own input method). A field that has the focus already needs a tap.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if targets.offers(.showTaps(enabled: true)) {
                 row("Show taps") {
                     ToolButton(title: "On") { run(.showTaps(enabled: true)) }

@@ -348,6 +348,9 @@ public final class DeviceToolsViewModel {
             didRotate?(device, clockwise)
             return nil
         case .showTaps(let enabled): return setTapsShown(enabled, on: device)
+        case .softKeyboard(let show):
+            try tools.setSoftKeyboard(device, show: show)
+            return show ? "The keyboard shows when a field has the focus (tap one that has it already)" : "A hardware keyboard is connected again"
         case .accessibility(let option, let enabled):
             try await tools.setAccessibility(device, option, enabled: enabled)
             return "\(option.title) \(enabled ? "on" : "off")" + (option == .increaseContrast ? "" : ". Apps that are running read it again when they start")
@@ -431,6 +434,7 @@ public final class DeviceToolsViewModel {
         case .rotate: try await tools.rotate(device); didRotate?(device, true); return nil
         case .rotateLeft: try await tools.rotate(device, clockwise: false); didRotate?(device, false); return nil
         case .animations(let enabled): try await tools.setAnimations(device, enabled: enabled); return enabled ? "Animations on" : "Animations off"
+        case .softKeyboard(let show): return try await tools.setSoftKeyboard(device, show: show)
         case .accessibility(let option, let enabled):
             try await tools.setAccessibility(device, option, enabled: enabled)
             return "\(option.title) \(enabled ? "on" : "off")"
