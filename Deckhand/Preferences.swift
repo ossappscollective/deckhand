@@ -28,10 +28,14 @@ nonisolated enum Preferences {
     static let mcpTokenKey = "mcpToken"
     static let mcpReadOnlyKey = "mcpReadOnly"
     static let mcpAllowDestructiveKey = "mcpAllowDestructive"
+    static let appToolsEnabledKey = "appToolsEnabled"
+    static let appToolsPortKey = "appToolsPort"
+    static let appToolsTokenKey = "appToolsToken"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000,
-                                                    mcpPortKey: 8765, mcpAllowDestructiveKey: true, shareWithMacKey: true])
+                                                    mcpPortKey: 8765, mcpAllowDestructiveKey: true, shareWithMacKey: true,
+                                                    appToolsPortKey: 8099])
     }
 
     static var showPhysicalDevices: Bool { UserDefaults.standard.bool(forKey: showPhysicalDevicesKey) }

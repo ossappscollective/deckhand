@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var sharedFolders = Preferences.sharedFolders
     @Environment(MCPController.self) private var mcp
     @Environment(DeviceSharing.self) private var sharing
+    @Environment(AppToolsController.self) private var appTools
     @State private var launchModel = LaunchAtLoginModel()
     @State private var linkHandler = LinkHandlerModel()
 
@@ -349,6 +350,39 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         }
         .disabled(!mcp.isEnabled)
+
+        appToolsSections
+    }
+
+    @ViewBuilder
+    private var appToolsSections: some View {
+        @Bindable var appTools = appTools
+        Section("App tools") {
+            Toggle("Let apps offer tools to assistants", isOn: $appTools.isEnabled)
+            Text("A development build of an app can connect to Deckhand (the agent-bridge protocol, a WebSocket) and offer functions that an assistant calls inside the app: open a screen with given data, navigate, seed or read state. The assistant uses app_tools and app_call. Deckhand listens on this Mac only unless you set a token, and the connection is for debug builds: an app should not ship it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LabeledContent("Port") {
+                TextField("Port", value: $appTools.port, format: .number.grouping(.never))
+                    .labelsHidden()
+                    .frame(maxWidth: 90)
+            }
+            SecureField("Token (optional)", text: $appTools.token)
+            Text("Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With one, any host on the network that knows it can: use it for a phone that reaches the Mac by its address.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            switch appTools.state {
+            case .off: EmptyView()
+            case .listening(let port):
+                Label("Listening on port \(port) · \(appTools.appCount) app\(appTools.appCount == 1 ? "" : "s") connected", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
     }
 
     /// Each tab is its own scrolling form, so the window stays a fixed size however many options a tab has.

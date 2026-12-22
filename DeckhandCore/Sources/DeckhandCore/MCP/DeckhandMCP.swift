@@ -22,11 +22,12 @@ public struct DeckhandMCP: Sendable {
     let sharing: DeviceSharing?
     let cameraStore: AndroidCameraStore
     let sharedFolders: @Sendable () -> [URL]
+    let inApp: AppToolsServer?
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
                 flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil, location: LocationViewModel? = nil,
-                sharing: DeviceSharing? = nil, cameraStore: AndroidCameraStore = AndroidCameraStore(), sharedFolders: @escaping @Sendable () -> [URL] = { [] },
+                sharing: DeviceSharing? = nil, cameraStore: AndroidCameraStore = AndroidCameraStore(), sharedFolders: @escaping @Sendable () -> [URL] = { [] }, inApp: AppToolsServer? = nil,
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -49,6 +50,7 @@ public struct DeckhandMCP: Sendable {
         self.sharing = sharing
         self.cameraStore = cameraStore
         self.sharedFolders = sharedFolders
+        self.inApp = inApp
         let (screen, input, services) = (screen, input, services)
         Task { @MainActor in
             flows.attach(screen: screen, input: input, reader: hierarchy, launch: { app, device in
@@ -89,6 +91,7 @@ public struct DeckhandMCP: Sendable {
         all += cameraTools()
         all += apkTools()
         all += sharingTools()
+        all += inAppTools()
         return MCPServer(name: "deckhand", version: version, instructions: Self.instructions, tools: all, gate: gate)
     }
 

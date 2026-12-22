@@ -261,6 +261,18 @@ The **Data** toolbar button (⌥⌘6, or the Data tab of the bottom panel) looks
 
 MCP gets the same through `app_files`, `app_file_read`, `app_file_save` (to a path on this Mac), `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database` and `execute_app_database`. The tools that change something (`app_file_upload`, `app_file_delete`, `set_app_preference`, `delete_app_preference`, `execute_app_database`) are marked destructive.
 
+### App tools: call functions inside an app
+
+Deckhand sees an app from the outside: its views, text and taps. **App tools** add the inside. A development build of the app connects out to Deckhand and lists functions it offers: open a dialog with given data, go to a route, seed or read its state, check something. An assistant lists them with `app_tools` and runs one with `app_call`, in milliseconds and without tapping through the app; Deckhand still takes the screenshot and sees what the app drew.
+
+Turn it on in **Settings → MCP → App tools** (it is off by default; the port is 8099). The app connects to `ws://127.0.0.1:8099` (an Android emulator can also use `10.0.2.2`) and speaks the [agent-bridge](https://github.com/avas-app/agent-bridge) protocol, so its libraries work, and writing a client for another framework is a small WebSocket program: see [app-tools-protocol.md](app-tools-protocol.md) for the messages, where each kind of device dials and how Deckhand knows which device an app is on (an iOS simulator says its UDID; Deckhand gives each running Android device its own `adb reverse`).
+
+- `app_tools` lists the connected apps with their tools, optionally for one `device` or `app`; `list_devices` says which devices have an app with tools.
+- `app_call` runs a tool: `tool`, `args` (a list), and `device` or `app` when several apps are connected. A picture that the tool returns comes back as an image.
+- `app_events` lists what apps announced on their own.
+- Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With a token (Settings), any host that knows it can: use it for a real iPhone that reaches the Mac by its address.
+- An app that offers tools can do anything its code can, so ship the client in debug builds only.
+
 ### Flows
 
 The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a device and turns it into a test. Press **Record**, then use the device in the mirror, or let an AI assistant drive it through the MCP tools: both end up in the same list. Press **Stop** when done.
@@ -332,6 +344,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
 | Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_radios` (switch an Android device's Wi-Fi, mobile data, Bluetooth, NFC or airplane mode, or report them), `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
+| App tools | `app_tools`, `app_call`, `app_events` (functions inside a development build of an app that connects to Deckhand) |
 | Sharing | `received_from_devices` (what devices shared to the Mac), `shared_folders` (the Mac folders devices can open); `send_file` and `share_to_app` put something on a device, and `share_to_app` with `com.deckhand.helper` shares from an Android device to the Mac |
 | Camera | `camera_start`, `camera_stop` (iOS simulators), `set_emulator_camera`, `set_virtual_scene_image` (Android emulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |

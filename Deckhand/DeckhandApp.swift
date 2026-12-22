@@ -23,6 +23,7 @@ struct DeckhandApp: App {
         locateSDK: { Preferences.locateSDK() })
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
+    @State private var appTools = AppToolsController()
     @State private var flows = FlowRecordingViewModel()
     @State private var design = DesignToolsViewModel()
     @State private var location = LocationViewModel(routingServer: { Preferences.routingServer }, locateSDK: { Preferences.locateSDK() })
@@ -103,6 +104,7 @@ struct DeckhandApp: App {
                 .environment(design)
                 .environment(location)
                 .environment(mcpController)
+                .environment(appTools)
         }
         .defaultSize(width: 1180, height: 720)
         .defaultLaunchBehavior(.suppressed)
@@ -111,6 +113,7 @@ struct DeckhandApp: App {
         Settings {
             SettingsView()
                 .environment(mcpController)
+                .environment(appTools)
                 .environment(sharing)
         }
     }
@@ -124,10 +127,12 @@ struct DeckhandApp: App {
 
     private func startMCP() {
         AppDelegate.network = networkModel
+        appTools.attach(devices: { viewModel.androidDevices + viewModel.physicalDevices.filter { $0.platform == .android } })
         mcpController.attach(DeckhandMCP(devices: viewModel, tools: toolsModel, network: networkModel, camera: cameraModel,
                                          apkLibrary: apkLibrary, inspector: inspector, flows: flows, hierarchy: hierarchy, location: location,
                                          sharing: sharing,
                                          sharedFolders: { Preferences.sharedFolders.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) } },
+                                         inApp: appTools.server,
                                          locateSDK: { Preferences.locateSDK() }))
     }
 }

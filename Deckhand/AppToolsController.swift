@@ -1,0 +1,117 @@
+import Foundation
+import DeckhandCore
+import Observation
+
+/// Runs the app tools channel while Settings says so: development builds of apps connect out to it and offer tools that an
+/// assistant calls through the MCP server (`app_call`).
+@MainActor
+@Observable
+final class AppToolsController {
+    enum State: Equatable {
+        case off
+        case listening(port: Int)
+        case failed(String)
+    }
+
+    let server = AppToolsServer()
+    private(set) var state: State = .off
+    /// How many apps are connected now.
+    private(set) var appCount = 0
+
+    var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            defaults.set(isEnabled, forKey: Preferences.appToolsEnabledKey)
+            apply()
+        }
+    }
+    var port: Int {
+        didSet {
+            guard port != oldValue else { return }
+            defaults.set(port, forKey: Preferences.appToolsPortKey)
+            if isEnabled { apply() }
+        }
+    }
+    /// Empty: only this Mac's own processes can connect. With one, any host that says it can (a phone on the network).
+    var token: String {
+        didSet {
+            guard token != oldValue else { return }
+            defaults.set(token, forKey: Preferences.appToolsTokenKey)
+            if isEnabled { apply() }
+        }
+    }
+
+    private let defaults: UserDefaults
+    private var devices: (@MainActor () -> [Device])?
+    private var link: AppToolsAndroidLink?
+    private var task: Task<Void, Never>?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        isEnabled = defaults.bool(forKey: Preferences.appToolsEnabledKey)
+        let saved = defaults.integer(forKey: Preferences.appToolsPortKey)
+        port = saved > 0 ? saved : 8099
+        token = defaults.string(forKey: Preferences.appToolsTokenKey) ?? ""
+        server.onChange = { [weak self] in
+            let count = self?.server.apps().count ?? 0
+            Task { @MainActor in self?.appCount = count }
+        }
+    }
+
+    /// Gives it the devices that are running, so each Android device gets its own way in. The app calls it once its models exist.
+    func attach(devices: @escaping @MainActor () -> [Device]) {
+        self.devices = devices
+        apply()
+    }
+
+    /// Makes the channel match the setting: listening when on, closed when off. Each change waits for the one before to end.
+    private func apply() {
+        let previous = task
+        previous?.cancel()
+        let old = link
+        link = nil
+        guard isEnabled, devices != nil else {
+            state = .off
+            appCount = 0
+            task = Task { [server] in
+                await previous?.value
+                await old?.stop()
+                server.stop()
+            }
+            return
+        }
+        let port = port
+        guard let number = UInt16(exactly: port), number > 0 else {
+            state = .failed("The port is a number from 1 to 65535")
+            task = Task { [server] in
+                await previous?.value
+                await old?.stop()
+                server.stop()
+            }
+            return
+        }
+        let link = AppToolsAndroidLink(server: server, devicePort: number, locateSDK: { Preferences.locateSDK() })
+        self.link = link
+        let token = token
+        task = Task { [weak self, server] in
+            await previous?.value
+            await old?.stop()
+            server.stop()
+            guard !Task.isCancelled else { return }
+            server.token = token
+            do {
+                try await server.listen(port: number)
+                self?.state = .listening(port: port)
+            } catch {
+                self?.state = .failed("Could not listen on port \(port): \(error.localizedDescription)")
+                return
+            }
+            while !Task.isCancelled {
+                guard let devices = self?.devices?() else { return }
+                await link.sync(devices)
+                try? await Task.sleep(for: .seconds(6))
+            }
+            await link.stop()
+        }
+    }
+}

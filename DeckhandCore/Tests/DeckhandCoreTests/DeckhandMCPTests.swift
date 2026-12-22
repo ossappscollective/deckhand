@@ -26,7 +26,7 @@ private struct Harness {
     let server: MCPServer
     let location: LocationViewModel
 
-    init(baguette: String? = nil, streamer: any ByteStreaming = ChunkStreamer(chunks: []), android: Bool = true) async {
+    init(baguette: String? = nil, streamer: any ByteStreaming = ChunkStreamer(chunks: []), android: Bool = true, inApp: AppToolsServer? = nil) async {
         runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(
             #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-5":[{"udid":"SIM-1","name":"iPhone 16","state":"Booted","isAvailable":true},{"udid":"SIM-2","name":"iPad Air","state":"Shutdown","isAvailable":true}]}}"#)
         runner.responses["\(adb) -s \(serial) emu avd name"] = .success("Pixel_8\r\nOK\r\n")
@@ -49,7 +49,7 @@ private struct Harness {
         location = LocationViewModel(store: LocationStore(directory: NSTemporaryDirectory() + "mcp-location-\(UUID().uuidString)"), runner: runner,
                                      fetch: { _ in (Data(), 500) }, debounce: .milliseconds(1), locateSDK: sdk)
         mcp = DeckhandMCP(devices: devices, tools: tools, network: network, camera: camera, apkLibrary: library,
-                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), flows: FlowRecordingViewModel(), location: location, runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
+                          inspector: InspectorService(socketDirectory: NSTemporaryDirectory()), flows: FlowRecordingViewModel(), location: location, inApp: inApp, runner: runner, streamer: streamer, locateBaguette: { baguette }, locateSDK: sdk)
         server = mcp.makeServer(version: "test")
         await devices.refresh()
     }
@@ -916,5 +916,214 @@ func designTools() async throws {
         #expect(tree.size == ScreenSize(width: 1170, height: 2532))
         let safari = try #require(tree.elements.first { $0.label == "Safari" })
         #expect(safari.x == 300 && safari.y == 600 && safari.width == 150 && safari.height == 180)
+    }
+}
+
+// MARK: Tools inside an app
+
+@MainActor
+@Suite("Deckhand MCP app tools", .serialized)
+struct DeckhandMCPAppToolsTests {
+    /// Answers the next call of a fake app with `value`, or with an error, and says what was called.
+    private func answer(_ app: FakeToolsApp, value: JSONValue? = nil, error: String? = nil) async throws -> JSONValue? {
+        let call = await app.receive()
+        var frame: [String: JSONValue] = ["type": "result", "id": .string(call?["id"]?.string ?? ""), "ok": .bool(error == nil)]
+        if let value { frame["value"] = value }
+        if let error { frame["error"] = .string(error) }
+        try await app.send(.object(frame))
+        return call
+    }
+
+    @Test("with no app connected the tools say how an app connects")
+    func noApp() async throws {
+        let server = AppToolsServer()
+        let harness = await Harness(inApp: server)
+        let listed = try await harness.call("app_tools")
+        #expect(listed.text.contains("No app with tools is connected"))
+        let called = try await harness.call("app_call", ["tool": "ping"])
+        #expect(called.isError)
+        #expect(called.text.contains("No app with tools is connected"))
+    }
+
+    @Test("app_tools lists an app with its tools and the device it is on")
+    func listsApps() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(name: "weather", udid: "SIM-1", tools: ["nav.go"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+
+        let listed = try await harness.call("app_tools")
+        let apps = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(listed.text.utf8))["apps"]?.array)
+        #expect(apps.count == 1)
+        #expect(apps[0]["name"] == "weather")
+        #expect(apps[0]["device"] == "iPhone 16")
+        #expect(apps[0]["tools"]?.array?.first?["name"] == "nav.go")
+
+        // an app of another platform is not on this device
+        #expect(try await harness.call("app_tools", ["device": "emulator-5554"]).text.contains("No app with tools is connected"))
+        #expect(try await harness.call("app_tools", ["device": "SIM-1"]).text.contains("weather"))
+    }
+
+    @Test("list_devices says which devices have an app with tools")
+    func listDevicesMentionsApps() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(name: "weather", udid: "SIM-1")
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        let result = try await harness.call("list_devices")
+        let devices = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(result.text.utf8))["devices"]?.array)
+        #expect(devices.first { $0["id"] == "SIM-1" }?["apps_with_tools"] == ["weather"])
+        #expect(devices.first { $0["id"] == "SIM-2" }?["apps_with_tools"] == nil)
+        #expect(devices.first { $0["id"] == "Pixel_8" }?["apps_with_tools"] == nil)
+    }
+
+    @Test("app_call runs a tool in the only app and returns its value")
+    func callsTheOnlyApp() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(name: "weather", tools: ["nav.go"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+
+        async let result = harness.call("app_call", ["tool": "nav.go", "args": ["/settings", 2]])
+        let call = try await answer(app, value: ["page": "settings"])
+        #expect(call?["args"] == ["/settings", 2])
+        let outcome = try await result
+        #expect(!outcome.isError)
+        #expect(outcome.text.contains("\"page\" : \"settings\""))
+    }
+
+    @Test("a picture that a tool returns comes back as an image")
+    func returnsPictures() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(tools: ["snap"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        async let result = harness.call("app_call", ["tool": "snap"])
+        _ = try await answer(app, value: ["image": .string("data:image/png;base64," + png.base64EncodedString()), "width": 2])
+        let outcome = try await result
+        let image = try #require(outcome.content.first { $0["type"] == "image" })
+        #expect(image["mimeType"] == "image/png")
+        #expect(image["data"]?.string == png.base64EncodedString())
+        #expect(outcome.text.contains("width"))
+    }
+
+    @Test("a tool that fails, and a tool the app does not have, are errors the model can read")
+    func failures() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(tools: ["boom"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+
+        async let failed = harness.call("app_call", ["tool": "boom"])
+        _ = try await answer(app, error: "no such page")
+        let outcome = try await failed
+        #expect(outcome.isError)
+        #expect(outcome.text == "no such page")
+
+        let unknown = try await harness.call("app_call", ["tool": "missing"])
+        #expect(unknown.isError)
+        #expect(unknown.text.contains("has no tool “missing”"))
+        #expect(unknown.text.contains("boom"))
+
+        let badArguments = try await harness.call("app_call", ["tool": "boom", "args": "x"])
+        #expect(badArguments.isError)
+    }
+
+    @Test("with several apps the call says which; a device or a name picks one")
+    func severalApps() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let phone = FakeToolsApp(port: port)
+        try await phone.hello(id: "p", name: "weather", udid: "SIM-1", tools: ["who"])
+        _ = await phone.receive()
+        let other = FakeToolsApp(port: port)
+        try await other.hello(id: "o", name: "maps", platform: "android", tools: ["who"])
+        _ = await other.receive()
+        #expect(await eventually { server.apps().count == 2 })
+
+        let ambiguous = try await harness.call("app_call", ["tool": "who"])
+        #expect(ambiguous.isError)
+        #expect(ambiguous.text.contains("Several apps are connected"))
+
+        async let byDevice = harness.call("app_call", ["tool": "who", "device": "SIM-1"])
+        _ = try await answer(phone, value: "weather")
+        #expect(try await byDevice.text == "weather")
+
+        async let byName = harness.call("app_call", ["tool": "who", "app": "maps"])
+        _ = try await answer(other, value: "maps")
+        #expect(try await byName.text == "maps")
+
+        let wrongDevice = try await harness.call("app_call", ["tool": "who", "device": "SIM-2"])
+        #expect(wrongDevice.isError)
+        #expect(wrongDevice.text.contains("No connected app is on"))
+        let wrongName = try await harness.call("app_call", ["tool": "who", "app": "nothing"])
+        #expect(wrongName.text.contains("No connected app matches"))
+    }
+
+    @Test("an app that names its simulator wins over one that names none")
+    func pinnedBeatsUnpinned() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let unpinned = FakeToolsApp(port: port)
+        try await unpinned.hello(id: "u", name: "unpinned", tools: ["who"])
+        _ = await unpinned.receive()
+        let pinned = FakeToolsApp(port: port)
+        try await pinned.hello(id: "p", name: "pinned", udid: "SIM-1", tools: ["who"])
+        _ = await pinned.receive()
+        #expect(await eventually { server.apps().count == 2 })
+        async let result = harness.call("app_call", ["tool": "who", "device": "SIM-1"])
+        _ = try await answer(pinned, value: "pinned")
+        #expect(try await result.text == "pinned")
+    }
+
+    @Test("app_events lists what apps announced")
+    func events() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        #expect(try await harness.call("app_events").text.contains("No app has announced"))
+        let app = FakeToolsApp(port: port)
+        try await app.hello(name: "weather")
+        _ = await app.receive()
+        try await app.send(["type": "event", "name": "route", "data": ["to": "/a"]])
+        #expect(await eventually { !server.events().isEmpty })
+        let text = try await harness.call("app_events").text
+        #expect(text.contains("weather  route"))
+        #expect(text.contains("\"to\":\"/a\""))
+    }
+
+    @Test("the tools are not offered when Deckhand has no app channel")
+    func notOffered() async throws {
+        let harness = await Harness()
+        let names = try await harness.server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8))
+            .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }?["result"]?["tools"]?.array?.compactMap { $0["name"]?.string } ?? []
+        #expect(!names.contains("app_call"))
+        #expect(names.contains("list_devices"))
     }
 }
