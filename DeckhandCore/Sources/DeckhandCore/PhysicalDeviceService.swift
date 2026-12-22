@@ -145,6 +145,11 @@ public struct PhysicalDeviceService: Sendable {
         }
     }
 
+    /// Ends the wireless-debugging connection to a phone. The phone is only forgotten here: it can connect again.
+    public func disconnectAndroid(serial: String, sdk: AndroidSDK) async throws {
+        try await runner.run(sdk.adbPath, ["disconnect", serial])
+    }
+
     /// The phones Baguette lists, for the ones `devicectl` leaves out.
     public func listIOSWithBaguette(_ executable: String) async -> [Device] {
         guard let output = try? await runner.run(executable, ["list"]) else { return [] }

@@ -6,6 +6,7 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **Disconnect an Android phone that is on Wi-Fi**: a phone that adb reaches over wireless debugging says **Wi-Fi** under its name, and its ⋯ menu and right-click menu have **Disconnect** (`adb disconnect`). A phone with a cable has none.
 - **Show the on-screen keyboard of an emulator or simulator**: the **Display** tool has a **Keyboard** row with **Show** and **Default**, and MCP has `set_soft_keyboard`. An Android emulator hid its keyboard while it had a hardware keyboard, or while the input method of a test tool (agent-device, Maestro, ADB Keyboard) stayed selected after it ran: Show turns on `show_ime_with_hard_keyboard` and puts the normal input method back. On an iOS simulator it disconnects the hardware keyboard, as Simulator.app's Connect Hardware Keyboard item does.
 
 - **Share several files at once to an Android app**: the **Share** tool's **Choose Files…** takes a selection, and the MCP tool `share_to_app` takes `paths` (a list), so an app that receives `ACTION_SEND_MULTIPLE` (a gallery, a mail attachment list, an uploader) can be tried the way another app's Share button sends it. The files go to `Download` and are handed over by the Deckhand helper app (new version, installed by Deckhand), which `am start` cannot replace since it has no way to pass a list of files. A single file or text shares as before.

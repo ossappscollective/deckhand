@@ -184,6 +184,27 @@ public final class DeviceListViewModel {
         }
     }
 
+    /// Ends the Wi-Fi connection of an Android phone; a phone on a cable has none to end.
+    public func disconnect(_ device: Device) async {
+        busyDeviceIds.insert(device.id)
+        rowErrors[device.id] = nil
+        do {
+            guard device.isWireless, let serial = device.serial else {
+                throw ShellError(command: "adb disconnect", exitCode: 1, stderr: "\(device.name) is not connected over Wi-Fi")
+            }
+            guard let sdk = locateSDK() else {
+                throw ShellError(command: "adb disconnect", exitCode: 1, stderr: AndroidSDK.notFound)
+            }
+            try await withDeadline(actionDeadline, "disconnect \(device.name)") {
+                try await PhysicalDeviceService(runner: self.runner).disconnectAndroid(serial: serial, sdk: sdk)
+            }
+        } catch {
+            rowErrors[device.id] = friendlyMessage(error)
+        }
+        await refresh()
+        busyDeviceIds.remove(device.id)
+    }
+
     private func execute(_ action: DeviceAction, on device: Device) async throws {
         guard !device.isPhysical else {
             throw ShellError(command: "device", exitCode: 1, stderr: "Physical devices can't be started or stopped from here")

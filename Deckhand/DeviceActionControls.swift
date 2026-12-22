@@ -4,6 +4,7 @@ import DeckhandCore
 /// The round start/stop button and the … menu of a device, as the popover rows and the sidebar of the window show them.
 struct DeviceActionControls: View {
     @Environment(DeviceToolsViewModel.self) private var toolsModel
+    @Environment(DeviceListViewModel.self) private var list
     @AppStorage(Preferences.muteAudioKey) private var muteAudio = false
 
     let device: Device
@@ -86,8 +87,11 @@ struct DeviceActionControls: View {
                     }
                 }
             }
-            if onManage != nil || !device.isPhysical { Divider() }
+            if onManage != nil || !device.isPhysical || device.isWireless { Divider() }
             if let onManage { Button("Manage…", action: onManage) }
+            if device.isWireless {
+                Button("Disconnect") { Task { await list.disconnect(device) } }
+            }
             if !device.isPhysical {
                 Button("Delete…", role: .destructive, action: onDelete)
                     .disabled(device.state != .stopped)
