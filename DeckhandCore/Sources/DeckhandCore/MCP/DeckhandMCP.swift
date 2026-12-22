@@ -52,11 +52,16 @@ public struct DeckhandMCP: Sendable {
         self.sharedFolders = sharedFolders
         self.inApp = inApp
         let (screen, input, services) = (screen, input, services)
+        let callApp = inApp.map { server in
+            { @Sendable (device: Device, tool: String, args: [JSONValue]) async throws -> JSONValue? in
+                try await Self.callAppTool(on: server, device: device, tool: tool, args: args)
+            }
+        }
         Task { @MainActor in
             flows.attach(screen: screen, input: input, reader: hierarchy, launch: { app, device in
                 await tools.perform(.launch(app: app), on: device)
                 if let message = await tools.message(for: device), message.isError { throw MCPToolError(message.text) }
-            }, foreground: { await services.foregroundApp(on: $0) })
+            }, callApp: callApp, foreground: { await services.foregroundApp(on: $0) })
         }
     }
 

@@ -286,6 +286,8 @@ The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a dev
 - **Export:** a **Maestro** flow (https://maestro.mobile.dev), copied or saved as a `.yaml` file, runs on iOS and Android with `maestro test flow.yaml`. A tap becomes `tapOn` by id (the part after `/` of an Android resource id) or by text, with the characters Maestro reads as a pattern escaped, or by `point` in percent; swipes, text and keys become `swipe`, `inputText` and `pressKey`, and a wait becomes `waitForAnimationToEnd`. A key Maestro has no command for (App Switcher, Escape, the arrows) is left as a comment. **Save Deckhand Flow…** keeps the steps as JSON, which **Open Deckhand Flow…** takes back.
 - An iOS flow and an Android one are not the same (an app's texts and ids differ), so play a flow on the platform it was recorded on. A real iPhone cannot be touched from the Mac, so there is no recording on one.
 
+- **Steps inside the app.** While a flow is recorded on a device, an `app_call` (see *App tools*) to the app on that device is a **Call** step; with `expect` or `contains` it is a **Check** step that fails the flow when the app answers something else. Play does them again, and the file has them as `{"do": "call", "tool": …, "args": […]}` and `{"do": "assert", …, "equals": … | "contains": …}`. Maestro cannot reach the inside of an app, so the export keeps them as comments.
+
 MCP: `flow_record_start` (the app is the one in front unless `app` is given), `flow_record_stop`, `flow_steps`, `flow_export` (`maestro` or `json`; with `path` it is also written to a new file), `flow_import` and `flow_replay`. An assistant can do a task, then call `flow_export` for a test of what it did.
 
 ### Design tools

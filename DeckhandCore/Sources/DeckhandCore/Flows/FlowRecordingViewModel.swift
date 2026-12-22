@@ -24,6 +24,7 @@ public final class FlowRecordingViewModel {
     private var screen: DeviceScreen?
     private var input: DeviceInput?
     private var launch: (@Sendable (String, Device) async throws -> Void)?
+    private var callApp: (@Sendable (Device, String, [JSONValue]) async throws -> JSONValue?)?
     private var foreground: (@Sendable (Device) async -> String?)?
     private var reader: AndroidHierarchy?
     /// Whether the screen of an Android device is read through the connected reader (milliseconds) and not `uiautomator dump`.
@@ -39,7 +40,9 @@ public final class FlowRecordingViewModel {
     /// What recording and playing need: set once by whoever builds the app's services.
     public func attach(screen: DeviceScreen, input: DeviceInput, reader: AndroidHierarchy? = nil,
                        launch: @escaping @Sendable (String, Device) async throws -> Void,
+                       callApp: (@Sendable (Device, String, [JSONValue]) async throws -> JSONValue?)? = nil,
                        foreground: @escaping @Sendable (Device) async -> String?) {
+        self.callApp = callApp
         self.reader = reader
         self.screen = screen
         self.input = input
@@ -168,6 +171,16 @@ public final class FlowRecordingViewModel {
         case .type(let text): recorder.type(text)
         case .key(let key): recorder.key(key)
         }
+        changed()
+    }
+
+    /// A tool that an assistant called inside the app of the device being recorded, as a step. With `expecting`, a check of its answer.
+    public func noteAppCall(tool: String, args: [JSONValue], on device: Device, equals: JSONValue? = nil, contains: String? = nil) {
+        guard accepts(device) else { return }
+        recorder.notesPauses = false
+        defer { recorder.notesPauses = true }
+        recorder.appCall(equals != nil || contains != nil
+            ? .assertCall(tool: tool, args: args, equals: equals, contains: contains) : .call(tool: tool, args: args))
         changed()
     }
 
@@ -302,7 +315,7 @@ public final class FlowRecordingViewModel {
         }
         isPlaying = true
         message = nil
-        let player = FlowPlayer(input: input, screen: screen, launch: launch)
+        let player = FlowPlayer(input: input, screen: screen, launch: launch, callApp: callApp)
         let opening = opening(for: steps, from: first)
         playTask = Task { [weak self] in
             // elements are looked for on the screen: with the reader that takes no time
@@ -342,7 +355,7 @@ public final class FlowRecordingViewModel {
     public func playAndWait(on device: Device) async throws -> Int {
         guard let screen, let input, let launch else { throw FlowError.notRecording }
         let steps = steps
-        let player = FlowPlayer(input: input, screen: screen, launch: launch)
+        let player = FlowPlayer(input: input, screen: screen, launch: launch, callApp: callApp)
         isPlaying = true
         let started = await startReaderForPlaying(device)
         defer {

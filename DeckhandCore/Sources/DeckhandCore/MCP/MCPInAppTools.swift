@@ -30,7 +30,9 @@ extension DeckhandMCP {
                                  "args": ["type": "array", "description": "The arguments of the tool, in order. Default none."],
                                  "device": Schema.string("The device the app runs on: its id, serial or name, as list_devices shows them."),
                                  "app": Schema.string("The app: its name (a part is enough) or its id."),
-                                 "timeout_seconds": Schema.integer("How long to wait for the answer. Default 30.")],
+                                 "timeout_seconds": Schema.integer("How long to wait for the answer. Default 30."),
+                                 "expect": ["description": "A check: the call fails unless the tool answers exactly this JSON (numbers by value). While a flow is recorded it is kept as a check step."],
+                                 "contains": Schema.string("A check: the call fails unless the answer contains this text. While a flow is recorded it is kept as a check step.")],
                     required: ["tool"]) { arguments in
                 let tool = try arguments.string("tool")
                 let args = try Self.callArguments(arguments)
@@ -42,12 +44,22 @@ extension DeckhandMCP {
                 guard app.tools.contains(where: { $0.name == tool }) else {
                     throw MCPToolError("“\(app.name)” has no tool “\(tool)”. It offers: " + app.tools.map(\.name).joined(separator: ", "))
                 }
+                let equals = arguments.values["expect"].flatMap { $0 == .null ? nil : $0 }
+                let contains = try arguments.optionalString("contains")
+                let result: AppToolsCallResult
                 do {
-                    let result = try await inApp.call(appId: app.id, tool: tool, args: args, timeout: .seconds(timeout))
-                    return Self.render(result)
+                    result = try await inApp.call(appId: app.id, tool: tool, args: args, timeout: .seconds(timeout))
                 } catch let error as AppToolsError {
                     throw MCPToolError(error.description)
                 }
+                guard FlowStep.meets(result.value, equals: equals, contains: contains) else {
+                    throw MCPToolError("“\(tool)” answered \(result.value?.text ?? "nothing"), not what was expected")
+                }
+                // a call made while a flow is recorded on the device the app is on is a step of the flow
+                if let recorded = await flows.device, app.fits(recorded) {
+                    await flows.noteAppCall(tool: tool, args: args, on: recorded, equals: equals, contains: contains)
+                }
+                return Self.render(result)
             },
             MCPTool(name: "app_events",
                     description: "What apps announced on their own (an `event` message: a route change, a log line, a state change), "
@@ -76,6 +88,18 @@ extension DeckhandMCP {
     private func optionalDevice(_ arguments: MCPArguments) async throws -> Device? {
         guard try arguments.optionalString("device") != nil else { return nil }
         return try await device(arguments, running: false)
+    }
+
+    /// Calls a tool of the app on a device for a flow: what the flow needs from it is its answer, and errors a person can read.
+    static func callAppTool(on server: AppToolsServer, device: Device, tool: String, args: [JSONValue]) async throws -> JSONValue? {
+        do {
+            let app = try AppToolsSelection.choose(server.apps(), device: device, reference: nil)
+            return try await server.call(appId: app.id, tool: tool, args: args).value
+        } catch let error as MCPToolError {
+            throw FlowAppError(error.message)
+        } catch let error as AppToolsError {
+            throw FlowAppError(error.description)
+        }
     }
 
     static func callArguments(_ arguments: MCPArguments) throws -> [JSONValue] {

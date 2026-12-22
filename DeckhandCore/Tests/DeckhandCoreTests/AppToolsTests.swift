@@ -482,3 +482,61 @@ struct AppToolsAndroidLinkTests {
         #expect(!link.isReady(deviceId: "Other"))
     }
 }
+
+// MARK: Flow steps inside an app
+
+@Suite("Flow steps inside an app")
+struct FlowAppStepTests {
+    private let flow = Flow(name: "Open settings", platform: "ios", app: "com.example", steps: [
+        .call(tool: "nav.go", args: ["/settings", 2]),
+        .call(tool: "reset", args: []),
+        .assertCall(tool: "nav.current", args: [], equals: "/settings", contains: nil),
+        .assertCall(tool: "state.read", args: ["theme"], equals: nil, contains: "dark")
+    ])
+
+    @Test func theFileSaysWhatIsCalledAndExpected() throws {
+        let data = try flow.json()
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains(#""do" : "call""#))
+        #expect(text.contains(#""do" : "assert""#))
+        #expect(text.contains(#""tool" : "nav.go""#))
+        #expect(try Flow.from(json: data) == flow)
+    }
+
+    @Test func anAssertSaysWhatItExpects() {
+        #expect(throws: DecodingError.self) { try Flow.from(json: Data(#"{"name":"x","steps":[{"do":"assert","tool":"t"}]}"#.utf8)) }
+        #expect(throws: DecodingError.self) { try Flow.from(json: Data(#"{"name":"x","steps":[{"do":"call"}]}"#.utf8)) }
+        #expect(throws: Never.self) { try Flow.from(json: Data(#"{"name":"x","steps":[{"do":"call","tool":"t"}]}"#.utf8)) }
+    }
+
+    @Test func stepsReadInTheList() {
+        #expect(flow.steps.map(\.summary) == [
+            #"Call nav.go("/settings", 2)"#, "Call reset", #"Check nav.current = "/settings""#, #"Check state.read("theme") contains “dark”"#
+        ])
+    }
+
+    @Test func maestroKeepsThemAsNotes() {
+        let lines = MaestroExport.yaml(flow).components(separatedBy: "\n")
+        #expect(lines.contains(#"# Call nav.go("/settings", 2) (inside the app: no Maestro command)"#))
+        #expect(lines.contains("# Call reset (inside the app: no Maestro command)"))
+    }
+
+    @Test func aCheckIsMetBySameJSONAndByAText() {
+        #expect(FlowStep.meets(2, equals: .double(2), contains: nil))
+        #expect(FlowStep.meets(["a": [1, 2]], equals: ["a": [.double(1), 2]], contains: nil))
+        #expect(!FlowStep.meets(["a": 1], equals: ["a": 2], contains: nil))
+        #expect(!FlowStep.meets(nil, equals: "x", contains: nil))
+        #expect(FlowStep.meets("the dark theme", equals: nil, contains: "dark"))
+        #expect(FlowStep.meets(["theme": "dark"], equals: nil, contains: "\"dark\""))
+        #expect(!FlowStep.meets("light", equals: nil, contains: "dark"))
+        #expect(FlowStep.meets("anything", equals: nil, contains: nil))
+        #expect(!FlowStep.meets("dark", equals: "dark", contains: "light"))
+    }
+
+    @Test func aRecorderKeepsACallInOrder() {
+        var recorder = FlowRecorder()
+        recorder.key(.home)
+        recorder.appCall(.call(tool: "nav.go", args: ["/a"]))
+        #expect(recorder.steps == [.key(.home), .call(tool: "nav.go", args: ["/a"])])
+    }
+}

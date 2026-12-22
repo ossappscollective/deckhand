@@ -1118,6 +1118,73 @@ struct DeckhandMCPAppToolsTests {
         #expect(text.contains("\"to\":\"/a\""))
     }
 
+    /// Answers every call of a fake app with what `values` says for its tool, until the app is closed.
+    private func answering(_ app: FakeToolsApp, _ values: [String: JSONValue]) -> Task<Void, Never> {
+        Task {
+            while let message = try? await app.task.receive() {
+                guard case .string(let text) = message, let call = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
+                      call["type"] == "call" else { continue }
+                let value = values[call["tool"]?.string ?? ""] ?? .null
+                try? await app.send(["type": "result", "id": .string(call["id"]?.string ?? ""), "ok": true, "value": value])
+            }
+        }
+    }
+
+    @Test("calls made while a flow is recorded are steps, a failed check is not, and the flow plays again")
+    func flowsRecordAndPlayCalls() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(platform: "android", tools: ["nav.go", "nav.current"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        let answers = answering(app, ["nav.go": "ok", "nav.current": "/settings"])
+        defer { answers.cancel(); app.close() }
+
+        let started = try await harness.call("flow_record_start", ["device": "emulator-5554", "app": "com.example"])
+        #expect(!started.isError, "\(started.text)")
+        #expect(!(try await harness.call("app_call", ["tool": "nav.go", "args": ["/settings"]])).isError)
+        #expect(!(try await harness.call("app_call", ["tool": "nav.current", "expect": "/settings"])).isError)
+        let wrong = try await harness.call("app_call", ["tool": "nav.current", "expect": "/home"])
+        #expect(wrong.isError)
+        #expect(wrong.text.contains("not what was expected"))
+        let stopped = try await harness.call("flow_record_stop")
+        #expect(stopped.text.hasPrefix("Recorded 2 steps."), "\(stopped.text)")
+        let steps = try await harness.call("flow_steps")
+        #expect(steps.text.contains("1. Call nav.go(\"/settings\")"))
+        #expect(steps.text.contains("2. Check nav.current = \"/settings\""))
+
+        // played again on the device: the calls go to the app, and a check that fails stops it
+        let played = try await harness.call("flow_replay", ["device": "emulator-5554"])
+        #expect(!played.isError, "\(played.text)")
+        #expect(played.text.contains("Played 2 steps"))
+        let json = Flow(steps: [.assertCall(tool: "nav.current", args: [], equals: "/home", contains: nil)])
+        _ = try await harness.call("flow_import", ["json": .string(String(decoding: try json.json(), as: UTF8.self))])
+        let failed = try await harness.call("flow_replay", ["device": "emulator-5554"])
+        #expect(failed.isError)
+        #expect(failed.text.contains("Step 1"))
+        #expect(failed.text.contains("not what the flow expects"))
+    }
+
+    @Test("a call is not recorded when the flow is of another device")
+    func noStepOnAnotherDevice() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(name: "weather", udid: "SIM-1", tools: ["ping"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        let answers = answering(app, ["ping": "pong"])
+        defer { answers.cancel(); app.close() }
+        _ = try await harness.call("flow_record_start", ["device": "emulator-5554"])
+        #expect(!(try await harness.call("app_call", ["tool": "ping"])).isError)
+        #expect(try await harness.call("flow_record_stop").text.hasPrefix("Recorded 0 steps."))
+    }
+
     @Test("the tools are not offered when Deckhand has no app channel")
     func notOffered() async throws {
         let harness = await Harness()

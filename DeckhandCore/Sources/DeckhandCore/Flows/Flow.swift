@@ -30,6 +30,33 @@ public enum FlowStep: Equatable, Sendable {
     case type(String)
     case key(DeviceKey)
     case wait(ms: Int)
+    /// A tool of the app that is on the device, called inside it (see app_call).
+    case call(tool: String, args: [JSONValue])
+    /// A tool of the app, called, whose answer has to be `equals` and/or contain `contains`.
+    case assertCall(tool: String, args: [JSONValue], equals: JSONValue?, contains: String?)
+
+    /// Whether what an app answered is what an `assertCall` expects: the same JSON (a number is the same number whether the app
+    /// wrote 2 or 2.0), and a text in it. A step that expects nothing is met by anything.
+    static func meets(_ value: JSONValue?, equals: JSONValue?, contains: String?) -> Bool {
+        if let equals, !looselyEqual(value ?? .null, equals) { return false }
+        if let contains {
+            let text = value?.string ?? value?.text ?? ""
+            if !text.contains(contains) { return false }
+        }
+        return true
+    }
+
+    private static func looselyEqual(_ left: JSONValue, _ right: JSONValue) -> Bool {
+        switch (left, right) {
+        case (.array(let first), .array(let second)):
+            return first.count == second.count && zip(first, second).allSatisfy { looselyEqual($0, $1) }
+        case (.object(let first), .object(let second)):
+            return first.count == second.count && first.allSatisfy { key, value in second[key].map { looselyEqual(value, $0) } ?? false }
+        default:
+            if let first = left.double, let second = right.double { return first == second }
+            return left == right
+        }
+    }
 
     /// A text as the list shows it. An icon font (Material Design Icons, in an app that has icons for buttons) puts a character of
     /// the private use area on the button, which the list cannot draw: it is shown by its code, which is what a test names it by.
@@ -61,6 +88,10 @@ public enum FlowStep: Equatable, Sendable {
         case .type(let text): return "Type “\(text.prefix(40))”"
         case .key(let key): return "Press \(key.rawValue.replacingOccurrences(of: "_", with: " "))"
         case .wait(let ms): return "Wait \(String(format: "%.1f", Double(ms) / 1000)) s"
+        case .call(let tool, let args): return "Call \(tool)" + (args.isEmpty ? "" : "(" + args.map(\.text).joined(separator: ", ") + ")")
+        case .assertCall(let tool, let args, let equals, let contains):
+            let expected = equals.map { " = " + $0.text } ?? contains.map { " contains “\($0.prefix(40))”" } ?? ""
+            return "Check \(tool)" + (args.isEmpty ? "" : "(" + args.map(\.text).joined(separator: ", ") + ")") + expected
         }
     }
 }
@@ -97,7 +128,7 @@ extension DeviceKey: Codable {}
 // A flat form in files: {"do": "tap", "x": 0.5, "y": 0.2, "text": "Log in"}, which a person can read and write.
 extension FlowStep: Codable {
     private enum CodingKeys: String, CodingKey {
-        case action = "do", app, x, y, text, id, toX, toY, duration, key, ms
+        case action = "do", app, x, y, text, id, toX, toY, duration, key, ms, tool, args, equals, contains
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +154,16 @@ extension FlowStep: Codable {
             }
             self = .key(key)
         case "wait": self = .wait(ms: try values.decode(Int.self, forKey: .ms))
+        case "call":
+            self = .call(tool: try values.decode(String.self, forKey: .tool), args: try values.decodeIfPresent([JSONValue].self, forKey: .args) ?? [])
+        case "assert":
+            let equals = try values.decodeIfPresent(JSONValue.self, forKey: .equals)
+            let contains = try values.decodeIfPresent(String.self, forKey: .contains)
+            guard equals != nil || contains != nil else {
+                throw DecodingError.dataCorruptedError(forKey: .action, in: values, debugDescription: "An assert step says what it expects: “equals” or “contains”.")
+            }
+            self = .assertCall(tool: try values.decode(String.self, forKey: .tool),
+                               args: try values.decodeIfPresent([JSONValue].self, forKey: .args) ?? [], equals: equals, contains: contains)
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .action, in: values, debugDescription: "No step is called “\(other)”.")
         }
@@ -159,6 +200,16 @@ extension FlowStep: Codable {
         case .wait(let ms):
             try values.encode("wait", forKey: .action)
             try values.encode(ms, forKey: .ms)
+        case .call(let tool, let args):
+            try values.encode("call", forKey: .action)
+            try values.encode(tool, forKey: .tool)
+            if !args.isEmpty { try values.encode(args, forKey: .args) }
+        case .assertCall(let tool, let args, let equals, let contains):
+            try values.encode("assert", forKey: .action)
+            try values.encode(tool, forKey: .tool)
+            if !args.isEmpty { try values.encode(args, forKey: .args) }
+            try values.encodeIfPresent(equals, forKey: .equals)
+            try values.encodeIfPresent(contains, forKey: .contains)
         }
     }
 }
