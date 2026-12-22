@@ -8,7 +8,7 @@ public enum ToolsPickerMode: Equatable, Sendable {
     case grid
     /// The same tiles, without the names of the groups.
     case plain
-    /// One row of icons that scrolls sideways.
+    /// One row of icons, with a menu at its end for the ones that do not fit.
     case strip
     /// One button that opens the list.
     case menu
