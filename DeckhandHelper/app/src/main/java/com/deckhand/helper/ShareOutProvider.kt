@@ -32,9 +32,12 @@ class ShareOutProvider : ContentProvider() {
         return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
+    /** The type Deckhand gave in the address, then the one of the extension, and only then anything. */
     override fun getType(uri: Uri): String? {
-        val extension = MimeTypeMap.getFileExtensionFromUrl(uri.lastPathSegment?.replace(' ', '_') ?: return null)
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase()) ?: "application/octet-stream"
+        uri.getQueryParameter(TYPE)?.takeIf { TYPE_PATTERN.matches(it) }?.let { return it }
+        // not getFileExtensionFromUrl: it finds none in a name with an accent or a character it does not know
+        val extension = (uri.lastPathSegment ?: return null).substringAfterLast('.', "").lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
     }
 
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor {
@@ -59,6 +62,12 @@ class ShareOutProvider : ContentProvider() {
     companion object {
         const val AUTHORITY = "com.deckhand.helper.shareout"
 
-        fun uri(name: String): Uri = Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(name).build()
+        private const val TYPE = "type"
+        private val TYPE_PATTERN = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
+
+        /** The address of a file of Download, with its [type] when Deckhand knows it. */
+        fun uri(name: String, type: String? = null): Uri =
+            Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(name)
+                .apply { if (!type.isNullOrEmpty()) appendQueryParameter(TYPE, type) }.build()
     }
 }
