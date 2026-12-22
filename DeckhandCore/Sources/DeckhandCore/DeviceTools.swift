@@ -36,6 +36,8 @@ public enum DeviceTool: Sendable, Equatable {
     case rotate
     case rotateLeft
     case animations(enabled: Bool)
+    /// Makes the on-screen keyboard appear when a field takes the focus (`show`), or leaves it to the device as it was.
+    case softKeyboard(show: Bool)
     /// Switches an accessibility setting of a simulator or an Android device (see `AccessibilityOption`).
     case accessibility(AccessibilityOption, enabled: Bool)
     case showTaps(enabled: Bool)
@@ -281,6 +283,8 @@ public struct SimulatorTools: Sendable {
     private let temporaryDirectory: String
     private let xcrun = "/usr/bin/xcrun"
     private let locateBaguette: @Sendable () -> String?
+    /// Connects or disconnects the hardware keyboard of a simulator (by its identifier); what went wrong, or nil.
+    var connectHardwareKeyboard: @Sendable (String, Bool) -> String? = { SimulatorKeyboard.connectHardwareKeyboard($1, udid: $0) }
 
     public init(runner: any ShellRunner) {
         self.init(runner: runner, namer: .live, temporaryDirectory: NSTemporaryDirectory())
@@ -346,6 +350,11 @@ public struct SimulatorTools: Sendable {
         } else {
             throw MCPToolError("\(option.title) is not a setting of an iOS simulator.")
         }
+    }
+
+    /// Without a hardware keyboard connected, a simulator draws its own keyboard; with one it draws none.
+    public func setSoftKeyboard(_ device: Device, show: Bool) throws {
+        if let problem = connectHardwareKeyboard(device.id, !show) { throw MCPToolError(problem) }
     }
 
     public func accessibility(_ device: Device) async -> Set<AccessibilityOption> {
@@ -992,6 +1001,22 @@ public struct EmulatorTools: Sendable {
 
     public func setShowTaps(_ device: Device, enabled: Bool) async throws {
         try await adb(device, ["shell", "settings", "put", "system", "show_touches", enabled ? "1" : "0"])
+    }
+
+    /// Android keeps its keyboard off the screen while a hardware keyboard is attached unless `show_ime_with_hard_keyboard` is on,
+    /// and while the input method is one a test tool left behind (it draws nothing). `show` turns that setting on and puts a
+    /// visible input method back when needed; otherwise the setting goes back to off. Returns what changed, for the person.
+    public func setSoftKeyboard(_ device: Device, show: Bool) async throws -> String {
+        try await adb(device, ["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", show ? "1" : "0"])
+        guard show else { return "The keyboard shows as the device decides" }
+        let current = try await adb(device, ["shell", "settings", "get", "secure", "default_input_method"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let remembered = try? await adb(device, ["shell", "settings", "get", "secure", "agent_device_ime_helper_previous_ime"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let enabled = (try await adb(device, ["shell", "ime", "list", "-s"])).split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let method = AndroidKeyboard.visibleMethod(current: current, remembered: remembered, enabled: enabled) else {
+            return "The keyboard shows even with a hardware keyboard"
+        }
+        try await adb(device, ["shell", "ime", "set", RemoteShell.quote(method)])
+        return "The keyboard shows, and \(method.split(separator: "/").first.map(String.init) ?? method) is the input method again"
     }
 
     /// Hangs a picture on the wall or the table of the virtual scene, which the emulator's camera looks at when it is the virtual scene

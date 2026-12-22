@@ -67,6 +67,21 @@ extension DeckhandMCP {
                 let device = try await device(arguments)
                 return try await perform(.animations(enabled: try arguments.bool("enabled", default: true)), on: device, ok: "Done.")
             },
+            MCPTool(name: "set_soft_keyboard",
+                    description: "Makes the on-screen keyboard show when a text field has the focus, or lets the device decide again. "
+                        + "An emulator or simulator hides its keyboard while it has a hardware keyboard: on Android this turns on "
+                        + "show_ime_with_hard_keyboard and, when the input method is one a test tool left behind that draws no keyboard "
+                        + "(agent-device, Maestro, ADB Keyboard), puts the normal one back; on an iOS simulator it disconnects the hardware "
+                        + "keyboard. A field that has the focus already needs a tap (or tap it again) to bring the keyboard up. Not for a "
+                        + "phone on a cable, except an Android one.",
+                    properties: ["device": Schema.device, "show": Schema.boolean("true to show the keyboard, false to let the device decide.")],
+                    required: ["show"]) { arguments in
+                let device = try await device(arguments)
+                guard DeviceTool.softKeyboard(show: true).isSupported(for: device) else {
+                    throw MCPToolError("\(device.name) has no keyboard to switch from here.")
+                }
+                return try await perform(.softKeyboard(show: try arguments.bool("show", default: true)), on: device, ok: "Done.")
+            },
             MCPTool(name: "set_accessibility",
                     description: "Switches an accessibility setting, to check an app against it: reduce_motion, reduce_transparency, "
                         + "increase_contrast, differentiate_without_color, button_shapes and invert_colors on an iOS simulator; reduce_motion "
