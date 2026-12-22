@@ -12,6 +12,9 @@ public enum EmulatorNetworkIssue: Equatable, Sendable {
     /// Joining did not give the Wi-Fi an address: the access point that all emulators share does not answer. The emulators have to be
     /// stopped, it quit, and the emulators started again.
     case wifiAccessPoint(String)
+    /// Asking for the network again did not find it: the emulator started before the Wi-Fi access point that all emulators share
+    /// (another emulator was started after it, which launched the access point) and never sees it. Starting it again joins it.
+    case wifiNeverJoins(String)
 }
 
 /// Runs the capture proxy and keeps what it sees: the flows, their filter and the setup of devices.
@@ -425,7 +428,14 @@ public final class NetworkViewModel {
             return ErrorMessage.friendly(error)
         }
         try? await Task.sleep(for: wifiSettle)
-        guard await tools.wifiHealth(device) == .joined else {
+        let after = await tools.wifiHealth(device)
+        if after == .notJoined {
+            let reason = "The Wi-Fi of \(device.name) cannot find its network. An emulator that started before the Wi-Fi access point of the emulators "
+                + "(it is launched by the next emulator that starts) never sees it. Restarting this emulator joins it."
+            emulatorIssues[device.id] = .wifiNeverJoins(reason)
+            return reason
+        }
+        guard after == .joined else {
             let reason = "The Wi-Fi of \(device.name) joins its network and gets no address: the Wi-Fi access point that the emulators share does not answer, "
                 + "usually after the Mac slept for a long time. Restarting it needs the emulators to stop and start again."
             emulatorIssues[device.id] = .wifiAccessPoint(reason)
@@ -488,7 +498,10 @@ public final class NetworkViewModel {
             emulatorIssues[device.id] = .broken(health)
         } else if let wifi, wifi.isProblem {
             // a stuck access point stays what is offered until the Wi-Fi gets an address
-            if case .wifiAccessPoint = emulatorIssues[device.id] { return }
+            switch emulatorIssues[device.id] {
+            case .wifiAccessPoint, .wifiNeverJoins: return
+            default: break
+            }
             emulatorIssues[device.id] = .wifi(wifi)
         } else {
             emulatorIssues[device.id] = nil
@@ -555,7 +568,14 @@ public final class NetworkViewModel {
             guard try await tools.networkHealth(device) == .healthy else { return failedRepair(of: device) }
             emulatorIssues[device.id] = nil
             guard force else { return "The network of \(device.name) is back." }
-            let wifi = await tools.wifiStatus(device).map { " " + $0 + "." } ?? ""
+            let status = await tools.wifiStatus(device)
+            var wifi = status.map { " " + $0 + "." } ?? ""
+            if status?.hasPrefix("Wifi is not connected") == true {
+                let reason = "The Wi-Fi of \(device.name) cannot find its network, which switching it off and on and asking for it again did not change. "
+                    + "An emulator that started before the Wi-Fi access point of the emulators never sees it. Restarting this emulator joins it."
+                emulatorIssues[device.id] = .wifiNeverJoins(reason)
+                wifi += " Restarting the emulator joins the Wi-Fi network again."
+            }
             return "The Wi-Fi and the network of \(device.name) were switched off and on, and it has internet." + note + wifi
         } catch let error as NetworkRepairError {
             let reason = error.localizedDescription

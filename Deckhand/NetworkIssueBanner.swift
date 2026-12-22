@@ -17,6 +17,7 @@ struct NetworkIssueBanner: View {
             case .needsRestart(let reason): restart(reason)
             case .wifi(let health): joinWifi(health)
             case .wifiAccessPoint(let reason): restartWifi(reason)
+            case .wifiNeverJoins(let reason): restartForWifi(reason)
             }
         }
         .padding(12)
@@ -94,22 +95,37 @@ struct NetworkIssueBanner: View {
         .controlSize(.small)
     }
 
+    @ViewBuilder
+    private func restartForWifi(_ reason: String) -> some View {
+        Label("\(device.name) still has no Wi-Fi", systemImage: "wifi.slash")
+            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        detail(reason)
+        HStack(spacing: 8) {
+            Button("Restart Emulator") { Task { await restartEmulator() } }
+                .buttonStyle(.borderedProminent)
+            Button("Not Now") { network.dismissEmulatorIssue(device) }
+        }
+        .controlSize(.small)
+    }
+
     private func detail(_ text: String) -> some View {
         Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.75)).fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Stops it and starts it again from its saved state, which finds the DNS of the Mac again.
+    /// Stops it and starts it again from its saved state, which finds the DNS of the Mac again. One that ran without a window
+    /// comes back without one.
     private func restartEmulator() async {
-        await list.perform(.stop, on: device)
-        await list.perform(.start, on: device)
+        await list.perform(.restart, on: device)
     }
 
     /// Stops every emulator that runs, quits the access point they share, and starts them again from their saved state: the one that
     /// starts first launches a new access point, with the DNS servers that answer. Everything open in them is kept by the saved state.
     private func restartWifiNetwork() async {
         let running = list.androidDevices.filter { $0.state == .running }
+        var windowless: Set<String> = []
+        for emulator in running where await list.runsWithoutWindow(emulator) { windowless.insert(emulator.id) }
         for emulator in running { await list.perform(.stop, on: emulator) }
         await network.quitWifiAccessPoint()
-        for emulator in running { await list.perform(.start, on: emulator) }
+        for emulator in running { await list.perform(windowless.contains(emulator.id) ? .startHeadless : .start, on: emulator) }
     }
 }

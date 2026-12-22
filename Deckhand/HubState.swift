@@ -197,6 +197,7 @@ struct MenuBarLabel: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in checkEmulatorNetworks() }
         .task { installTrayMenu() }
         .task { onLaunch() }
+        .task(id: runningEmulators) { await checkNewEmulators() }
         .task(id: "\(indicator.rawValue)-\(sharesWithMac)") {
             // the popover refreshes the list only while it is open; the indicator needs it up to date all the time, and so does
             // sharing with the Mac, which sets up a device when it comes up
@@ -211,6 +212,21 @@ struct MenuBarLabel: View {
     private func showWindow() {
         AppActivation.bringToFront()
         openWindow(id: "hub")
+    }
+
+    private var runningEmulators: [String] {
+        list.androidDevices.filter { $0.state == .running }.map(\.id).sorted()
+    }
+
+    /// What goes wrong without the Mac sleeping: an emulator that started before the Wi-Fi access point of the emulators (another one
+    /// was started after it) never sees it. That shows once an emulator comes up or goes away, so it looks then, once, and says so
+    /// over the emulator, where it used to wait for the person to press Check. Nothing runs while the set of emulators stays the same.
+    private func checkNewEmulators() async {
+        guard !runningEmulators.isEmpty else { return }
+        // the new one needs time to boot and to join its Wi-Fi, and the others to notice theirs went; then two looks, ten seconds apart
+        try? await Task.sleep(for: .seconds(40))
+        guard !Task.isCancelled else { return }
+        await network.checkEmulatorNetworks(list.androidDevices, confirmAfter: .seconds(10))
     }
 
     /// A Mac that slept often leaves an emulator's DNS stuck, and the person finds out from an app that cannot load.
