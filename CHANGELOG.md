@@ -152,6 +152,8 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **Several files shared to an Android app keep their own type**: the app got `application/octet-stream` for a file whose name had an accent or a character Android's type lookup does not know, and a clip with no type at all. Each file now travels with the type its extension has on the Mac, in its `content://` address and in the share's clip. The Deckhand helper app is updated by Deckhand (version 7).
+
 - **An emulator keeps its internet when the first DNS server of the Mac refuses it**: the emulator asks the first server of the Mac only, so a Mac whose first server answers `REFUSED` (Quad9 does in France) left every name unresolved in the emulator, and a restart changed nothing. Deckhand now checks the Mac's servers when it starts an emulator and, when the first one does not answer, starts it with the ones that do (`-dns-server`, then `1.1.1.1` and `8.8.8.8`), unless your launch options set `-dns-server` themselves.
 - **Repair works on an emulator that uses Private DNS**: Android asks the emulator's forwarder over TLS first, which the redirect of DNS never saw, so Repair "worked" and names still did not resolve. Repair now turns Private DNS off (when it was on Automatic) before it redirects the lookups.
 - **Force Repair joins an emulator's Wi-Fi again when Android gave it up**: after one failed DHCP Android switches `AndroidWifi` off for a while and finds "No candidates" at every scan, so switching the Wi-Fi off and on left the emulator without Wi-Fi. Force Repair now asks for the network by name when the Wi-Fi is still not connected.

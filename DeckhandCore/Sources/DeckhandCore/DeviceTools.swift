@@ -699,7 +699,8 @@ public struct EmulatorTools: Sendable {
         for path in paths { _ = try await pushFile(device, path: path) }
         var arguments = ["shell", "am", "start", "-n", "\(AndroidHelper.package)/.ShareOutActivity",
                          "--es", "files", RemoteShell.quote(names.joined(separator: "\n")),
-                         "--es", "mime", RemoteShell.quote(Self.mimeType(ofFiles: paths))]
+                         "--es", "mime", RemoteShell.quote(Self.mimeType(ofFiles: paths)),
+                         "--es", "mimes", RemoteShell.quote(paths.map { Self.knownMimeType(ofFile: $0) ?? "" }.joined(separator: "\n"))]
         if let app, !app.isEmpty { arguments += ["--es", "app", RemoteShell.quote(app)] }
         return arguments
     }
@@ -714,7 +715,12 @@ public struct EmulatorTools: Sendable {
     }
 
     static func mimeType(ofFile path: String) -> String {
-        UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        knownMimeType(ofFile: path) ?? "application/octet-stream"
+    }
+
+    /// The type of one file, or nil when its extension says none: the helper then looks at the extension itself.
+    static func knownMimeType(ofFile path: String) -> String? {
+        UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType
     }
 
     /// The `content://` address the media store gives a file on the device. The store learns of the file a moment after the scan

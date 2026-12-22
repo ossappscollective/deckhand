@@ -5,7 +5,7 @@ import Foundation
 public struct AndroidHelper: Sendable {
     public static let package = "com.deckhand.helper"
     /// `versionCode` of the bundled helper: a device with an older one gets the new build.
-    public static let version = 6
+    public static let version = 7
 
     private let runner: any ShellRunner
     private let adbPath: String
