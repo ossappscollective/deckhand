@@ -152,7 +152,7 @@ public final class DeviceListViewModel {
             }
             // a phone Baguette sees and devicectl does not still gets touched and mirrored through Baguette
             if let baguette = locateBaguette() {
-                let known = Set(ios.map(\.id))
+                let known = Set(ios.map(\.id)).union(devices.map(\.id))
                 let seen = (try? await withDeadline(deadline, "baguette list") { await service.listIOSWithBaguette(baguette) }) ?? []
                 ios += seen.filter { !known.contains($0.id) }
             }
@@ -182,6 +182,27 @@ public final class DeviceListViewModel {
             if !sdk.hasEmulator { return ([], nil) }
             return (androidDevices, friendlyMessage(error))
         }
+    }
+
+    /// Ends the Wi-Fi connection of an Android phone; a phone on a cable has none to end.
+    public func disconnect(_ device: Device) async {
+        busyDeviceIds.insert(device.id)
+        rowErrors[device.id] = nil
+        do {
+            guard device.isWireless, let serial = device.serial else {
+                throw ShellError(command: "adb disconnect", exitCode: 1, stderr: "\(device.name) is not connected over Wi-Fi")
+            }
+            guard let sdk = locateSDK() else {
+                throw ShellError(command: "adb disconnect", exitCode: 1, stderr: AndroidSDK.notFound)
+            }
+            try await withDeadline(actionDeadline, "disconnect \(device.name)") {
+                try await PhysicalDeviceService(runner: self.runner).disconnectAndroid(serial: serial, sdk: sdk)
+            }
+        } catch {
+            rowErrors[device.id] = friendlyMessage(error)
+        }
+        await refresh()
+        busyDeviceIds.remove(device.id)
     }
 
     private func execute(_ action: DeviceAction, on device: Device) async throws {

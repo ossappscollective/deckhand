@@ -36,7 +36,7 @@ struct DeviceDetailView: View {
 
     private func stateLabel(_ device: Device) -> String {
         switch device.state {
-        case .running: device.isPhysical ? "Connected" : "Running"
+        case .running: device.isWireless ? "Connected over Wi-Fi" : device.isPhysical ? "Connected" : "Running"
         case .booting: "Booting…"
         case .stopped: "Stopped"
         case .unavailable: device.statusNote ?? "Unavailable"

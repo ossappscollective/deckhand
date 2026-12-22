@@ -48,6 +48,13 @@ public struct Device: Identifiable, Sendable, Equatable {
         self.statusNote = statusNote
     }
 
+    /// An Android phone that adb reaches over Wi-Fi (`192.168.1.5:5555`, or a name from wireless debugging's pairing),
+    /// which can be disconnected from here.
+    public var isWireless: Bool {
+        guard platform == .android, isPhysical, let serial else { return false }
+        return serial.contains(":") || serial.hasPrefix("adb-")
+    }
+
     public func withState(_ newState: DeviceState) -> Device {
         Device(id: id, name: name, platform: platform, osVersion: osVersion, state: newState, serial: serial,
                isPhysical: isPhysical, statusNote: statusNote)

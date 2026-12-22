@@ -866,7 +866,7 @@ struct HubView: View {
 
     private func label(of device: Device) -> String {
         switch device.state {
-        case .running: device.isPhysical ? "Connected" : "Running"
+        case .running: device.isWireless ? "Connected over Wi-Fi" : device.isPhysical ? "Connected" : "Running"
         case .booting: "Booting…"
         case .stopped: "Stopped"
         case .unavailable: device.statusNote ?? "Unavailable"
@@ -903,7 +903,7 @@ struct SidebarRow: View {
             Circle().fill(Self.color(for: device.state)).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
                 Text(device.name).lineLimit(1)
-                Text(device.osVersion).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(device.isWireless ? "\(device.osVersion) · Wi-Fi" : device.osVersion).font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             if let tint { RoundedRectangle(cornerRadius: 3).fill(tint).frame(width: 9, height: 9).help("On the view") }

@@ -32,6 +32,30 @@ R5CT1234               unauthorized usb:1 transport_id:4
     #expect(!runner.commands.contains { $0.contains("emulator-5554") })
 }
 
+@Test func aPhoneOnUsbAndOnWifiIsListedOnEachWithItsOwnSerial() async throws {
+    let runner = MockShellRunner()
+    runner.responses["/sdk/platform-tools/adb devices -l"] = .success("""
+    List of devices attached
+    B651C2B2GEEA           device usb:1 product:HiBreak model:HiBreak transport_id:4
+    192.168.1.5:5555       device product:HiBreak model:HiBreak transport_id:3
+    """)
+    let devices = try await PhysicalDeviceService(runner: runner).listAndroid(sdk: AndroidSDK(root: "/sdk"))
+    #expect(devices.map(\.id) == ["B651C2B2GEEA", "192.168.1.5:5555"])
+    #expect(devices.map(\.isWireless) == [false, true])
+}
+
+@Test func baguetteListingAnAndroidPhoneDoesNotMakeItAnIPhone() {
+    let output = """
+    {"udid":"00008101-001419A42EA0001E","name":"iPhone de Lyynk","state":"unavailable","reality":"physical","model":"iPhone 12"}
+    {"udid":"B651C2B2GEEA006000138","name":"HiBreak","state":"ready","reality":"physical","model":"HiBreak"}
+    {"udid":"192.168.1.89:5555","name":"HiBreak","state":"ready","reality":"physical","model":"HiBreak"}
+    {"udid":"Medium_Phone_2","name":"Medium_Phone_2","state":"off","reality":"emulated","model":"Medium_Phone_2"}
+    """
+    let devices = DeviceCtlParser.parseBaguetteDevices(output)
+    #expect(devices.map(\.name).contains("iPhone de Lyynk"))
+    #expect(!devices.map(\.id).contains("192.168.1.89:5555"))
+}
+
 private let devicectlJSON = """
 {"result":{"devices":[
 {"identifier":"SIM-1","properties":{"hardware":{"reality":"simulated","udid":"SIM-1","platform":"iOS","marketingName":"iPhone 17"},"state":{"name":"iPhone 17"}}},
@@ -343,4 +367,30 @@ private actor Counter {
         try await group.waitForAll()
     }
     #expect(await other.peak == 2)
+}
+
+@Test func onlyAPhoneOnWifiIsWireless() {
+    func phone(_ serial: String, physical: Bool = true) -> Device {
+        Device(id: serial, name: "HiBreak", platform: .android, osVersion: "Android 14", state: .running, serial: serial, isPhysical: physical)
+    }
+    #expect(phone("192.168.1.89:5555").isWireless)
+    #expect(phone("adb-B651C2B2GEEA-x7Yz._adb-tls-connect._tcp").isWireless)
+    #expect(!phone("B651C2B2GEEA006000138").isWireless)
+    #expect(!phone("emulator-5554", physical: false).isWireless)
+}
+
+@MainActor
+@Test func disconnectingAWirelessPhoneRunsAdbDisconnect() async throws {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl list devices --json"] = .success(#"{"devices":{}}"#)
+    runner.responses["/sdk/emulator/emulator -list-avds"] = .success("")
+    runner.responses["/sdk/platform-tools/adb devices"] = .success("List of devices attached\n")
+    runner.responses["/sdk/platform-tools/adb devices -l"] = .success("List of devices attached\n")
+    runner.responses["/sdk/platform-tools/adb disconnect 192.168.1.89:5555"] = .success("disconnected 192.168.1.89:5555\n")
+    let vm = DeviceListViewModel(runner: runner, showPhysicalDevices: { true }) { AndroidSDK(root: "/sdk") }
+    let phone = Device(id: "192.168.1.89:5555", name: "HiBreak", platform: .android, osVersion: "Android 14", state: .running,
+                       serial: "192.168.1.89:5555", isPhysical: true)
+    await vm.disconnect(phone)
+    #expect(runner.commands.contains("/sdk/platform-tools/adb disconnect 192.168.1.89:5555"))
+    #expect(vm.rowErrors[phone.id] == nil)
 }

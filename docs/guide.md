@@ -350,7 +350,7 @@ Shown in their own section of the sidebar (Settings → Physical devices turns i
 
 **Before anything works**
 
-- **Android phone:** turn on *USB debugging* (Developer options) and accept the prompt on the phone; a phone on Wi-Fi works once `adb connect` has it (its serial is `ip:port`). A phone that says *Unauthorized* has not accepted the prompt, and one that says *Offline* needs its cable again.
+- **Android phone:** turn on *USB debugging* (Developer options) and accept the prompt on the phone; a phone on Wi-Fi works once `adb connect` has it (its serial is `ip:port`); it says *Wi-Fi* under its name, and **Disconnect** in its ⋯ or right-click menu ends the connection (the phone may connect again by itself). A phone that is on the cable and on Wi-Fi at once is listed twice, once for each. A phone that says *Unauthorized* has not accepted the prompt, and one that says *Offline* needs its cable again.
 - **iPhone or iPad:** pair it with this Mac (plug it in, tap *Trust*), turn on *Developer Mode* (Settings › Privacy & Security), and have Xcode 27 or later installed: Deckhand drives the phone through `xcrun devicectl`. The list comes from `xcrun devicectl` and, when Baguette is installed, from `baguette list` too, so a phone that only Baguette sees still shows (its apps, install and screenshots need `devicectl`, which then says why). A phone that is not paired, or that CoreDevice cannot reach (locked, asleep, a loose cable), is listed as unavailable with the reason, and a command that fails for that reason says to unlock the phone and check the cable. Some commands need the phone unlocked.
 
 **The screen**

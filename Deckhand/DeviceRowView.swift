@@ -95,7 +95,7 @@ struct DeviceRowView: View {
     }
 
     private var subtitle: String {
-        "\(device.osVersion) · \(stateLabel)"
+        device.isWireless ? "\(device.osVersion) · \(stateLabel) · Wi-Fi" : "\(device.osVersion) · \(stateLabel)"
     }
 
     private var stateLabel: String {

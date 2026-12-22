@@ -6,6 +6,7 @@ All notable changes to Deckhand are documented here.
 
 ### Added
 
+- **Disconnect an Android phone that is on Wi-Fi**: a phone that adb reaches over wireless debugging says **Wi-Fi** under its name, and its ⋯ menu and right-click menu have **Disconnect** (`adb disconnect`). A phone with a cable has none.
 - **Show the on-screen keyboard of an emulator or simulator**: the **Display** tool has a **Keyboard** row with **Show** and **Default**, and MCP has `set_soft_keyboard`. An Android emulator hid its keyboard while it had a hardware keyboard, or while the input method of a test tool (agent-device, Maestro, ADB Keyboard) stayed selected after it ran: Show turns on `show_ime_with_hard_keyboard` and puts the normal input method back. On an iOS simulator it disconnects the hardware keyboard, as Simulator.app's Connect Hardware Keyboard item does.
 
 - **Share several files at once to an Android app**: the **Share** tool's **Choose Files…** takes a selection, and the MCP tool `share_to_app` takes `paths` (a list), so an app that receives `ACTION_SEND_MULTIPLE` (a gallery, a mail attachment list, an uploader) can be tried the way another app's Share button sends it. The files go to `Download` and are handed over by the Deckhand helper app (new version, installed by Deckhand), which `am start` cannot replace since it has no way to pass a list of files. A single file or text shares as before.
@@ -154,6 +155,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **A phone is no longer listed as an iPhone**: Baguette lists Android phones too, and every phone it listed was taken for an iOS one, so a phone appeared again as an iPhone with the same name.
 - **Every tool can be reached in a narrow tools column**: when the tools were one row of icons, the row scrolled sideways, which a mouse cannot do, so the tools past the edge could not be chosen. What does not fit now goes in a **…** menu at the end of the row, and the tool that is chosen always stays in the row.
 
 - **An emulator that never finds its Wi-Fi says so, and offers the restart that fixes it**: an emulator that was started before the Wi-Fi access point of the emulators (starting a second emulator launches it) stays without Wi-Fi on mobile data, and Repair said "the network works". Deckhand now also looks at the emulators once, 40 seconds after one starts or stops (nothing runs in the background otherwise), not only when the Mac wakes, so the banner shows up on its own; when asking for `AndroidWifi` finds nothing, the banner (and Force Repair) offers **Restart Emulator** instead of restarting all the emulators. A restart brings an emulator that ran without a window back without one, and so does **Restart Wi-Fi Network**.
