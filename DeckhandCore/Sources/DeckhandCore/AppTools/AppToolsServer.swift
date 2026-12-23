@@ -101,8 +101,9 @@ public final class AppToolsServer: @unchecked Sendable {
     private let helloTimeout: TimeInterval
     private let pingInterval: TimeInterval
     private let replacementWait: TimeInterval
-    /// Called, off the main thread, when an app connects, goes or changes its tools.
+    /// Called, off the main thread and off the server queue, when an app connects, goes or changes its tools.
     public var onChange: (@Sendable () -> Void)?
+    private let notifyQueue = DispatchQueue(label: "deckhand.apptools.notify")
 
     public init(token: String? = nil, helloTimeout: TimeInterval = 10, pingInterval: TimeInterval = 5, replacementWait: TimeInterval = 2) {
         tokenValue = (token?.isEmpty ?? true) ? nil : token
@@ -275,7 +276,7 @@ public final class AppToolsServer: @unchecked Sendable {
         case .toolsChanged(let tools):
             peer.tools = tools
             peer.answeredTools = true
-            onChange?()
+            changed()
         case .result(let result):
             complete(result, from: peer)
         case .event(let name, let data):
@@ -314,12 +315,18 @@ public final class AppToolsServer: @unchecked Sendable {
         }
     }
 
+    /// Tells `onChange` from a queue of its own, so it can ask `apps()`.
+    private func changed() {
+        let handler = onChange
+        notifyQueue.async { handler?() }
+    }
+
     private func admit(_ hello: AppToolsHello, _ peer: Peer) {
         peer.hello = hello
         peer.tools = hello.tools
         peer.connectedAt = Date()
         send(AppToolsCodec.welcome(), to: peer)
-        onChange?()
+        changed()
     }
 
     /// Asks an app for its tools, and says whether it answered within the wait.
@@ -344,7 +351,7 @@ public final class AppToolsServer: @unchecked Sendable {
             pending[id] = nil
             call.continuation.resume(throwing: reason ?? AppToolsError.disconnected)
         }
-        if peer.hello != nil { onChange?() }
+        if peer.hello != nil { changed() }
     }
 
     // MARK: Sending

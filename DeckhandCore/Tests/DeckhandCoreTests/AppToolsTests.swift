@@ -152,6 +152,18 @@ struct AppToolsServerTests {
         #expect(await eventually { server.apps().isEmpty })
     }
 
+    @Test func letsOnChangeAskWhatIsConnected() async throws {
+        let server = AppToolsServer()
+        let counts = Counts()
+        server.onChange = { counts.add(server.apps().count) }
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.hello()
+        _ = await app.receive()
+        #expect(await eventually { counts.values.contains(1) })
+    }
+
     @Test func listsTheFrameworkOfAnApp() async throws {
         let server = AppToolsServer()
         let port = try await server.listen()
@@ -589,4 +601,11 @@ struct FlowAppStepTests {
         recorder.appCall(.call(tool: "nav.go", args: ["/a"]))
         #expect(recorder.steps == [.key(.home), .call(tool: "nav.go", args: ["/a"])])
     }
+}
+
+private final class Counts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Int] = []
+    var values: [Int] { lock.withLock { stored } }
+    func add(_ value: Int) { lock.withLock { stored.append(value) } }
 }
