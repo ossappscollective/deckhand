@@ -321,7 +321,7 @@ public final class FlowRecordingViewModel {
             // elements are looked for on the screen: with the reader that takes no time
             let started = await self?.startReaderForPlaying(device) ?? false
             do {
-                if let opening { try await launch(opening, device); try await Task.sleep(for: .seconds(1)) }
+                if let opening, let self { try await launch(opening, device); try await self.waitUntilInFront(opening, on: device) }
                 try await player.play(steps, on: device, from: first) { index in
                     Task { @MainActor in self?.playing = index }
                 }
@@ -347,8 +347,28 @@ public final class FlowRecordingViewModel {
 
     /// A flow of an app that does not start it itself is played with the app started, as the exported test does.
     private func opening(for steps: [FlowStep], from first: Int) -> String? {
-        guard first == 0, let app, !steps.contains(where: { if case .launch = $0 { true } else { false } }) else { return nil }
+        guard first == 0, let app, !steps.contains(where: { if case .launch = $0 { true } else { false } }),
+              steps.contains(where: \.touchesScreen) else { return nil }
         return app
+    }
+
+    /// Waits until `app` is the app in front, as far as two seconds, instead of a fixed second: a flow that starts an app that is
+    /// ready sooner does not wait, and one that is slower is carried by the player's own wait for the element it taps.
+    private func waitUntilInFront(_ app: String, on device: Device) async throws {
+        guard let foreground else {
+            try await Task.sleep(for: .seconds(1))
+            return
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            guard let front = await foreground(device) else {
+                // the device does not say which app is in front: a second, as before
+                try await Task.sleep(for: .seconds(1))
+                return
+            }
+            if front == app { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// Plays and waits for the end, with the same result: what the MCP tool answers with.
@@ -365,7 +385,7 @@ public final class FlowRecordingViewModel {
         }
         if let opening = opening(for: steps, from: 0) {
             try await launch(opening, device)
-            try await Task.sleep(for: .seconds(1))
+            try await waitUntilInFront(opening, on: device)
         }
         try await player.play(steps, on: device) { index in
             Task { @MainActor in self.playing = index }

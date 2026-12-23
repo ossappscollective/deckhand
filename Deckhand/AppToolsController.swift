@@ -99,12 +99,16 @@ final class AppToolsController {
             server.stop()
             guard !Task.isCancelled else { return }
             server.token = token
-            do {
-                try await server.listen(port: number)
-                self?.state = .listening(port: port)
-            } catch {
-                self?.state = .failed("Could not listen on port \(port): \(error.localizedDescription)")
-                return
+            // a port that is taken (another bridge daemon, a Deckhand that is still closing) is tried again
+            while !Task.isCancelled {
+                do {
+                    try await server.listen(port: number)
+                    self?.state = .listening(port: port)
+                    break
+                } catch {
+                    self?.state = .failed("Could not listen on port \(port): \(error.localizedDescription)")
+                    try? await Task.sleep(for: .seconds(3))
+                }
             }
             while !Task.isCancelled {
                 guard let devices = self?.devices?() else { return }

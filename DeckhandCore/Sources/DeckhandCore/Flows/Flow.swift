@@ -32,6 +32,14 @@ public enum FlowStep: Equatable, Sendable {
     case wait(ms: Int)
     /// A tool of the app that is on the device, called inside it (see app_call).
     case call(tool: String, args: [JSONValue])
+
+    /// Whether the step touches the screen, so the app has to be in front: a call of a tool of the app does not.
+    var touchesScreen: Bool {
+        switch self {
+        case .call, .assertCall, .wait: false
+        default: true
+        }
+    }
     /// A tool of the app, called, whose answer has to be `equals` and/or contain `contains`.
     case assertCall(tool: String, args: [JSONValue], equals: JSONValue?, contains: String?)
 

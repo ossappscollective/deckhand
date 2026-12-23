@@ -1176,9 +1176,13 @@ struct DeckhandMCPAppToolsTests {
         #expect(steps.text.contains("2. Check nav.current = \"/settings\""))
 
         // played again on the device: the calls go to the app, and a check that fails stops it
+        let began = ContinuousClock.now
         let played = try await harness.call("flow_replay", ["device": "emulator-5554"])
         #expect(!played.isError, "\(played.text)")
         #expect(played.text.contains("Played 2 steps"))
+        // a flow of calls only does not start the app and wait for it: nothing on the screen is touched
+        #expect(ContinuousClock.now - began < .milliseconds(600))
+        #expect(!harness.runner.commands.contains { $0.contains("com.example") })
         let json = Flow(steps: [.assertCall(tool: "nav.current", args: [], equals: "/home", contains: nil)])
         _ = try await harness.call("flow_import", ["json": .string(String(decoding: try json.json(), as: UTF8.self))])
         let failed = try await harness.call("flow_replay", ["device": "emulator-5554"])

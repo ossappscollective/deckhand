@@ -123,9 +123,11 @@ public enum AppToolsCodec {
     public static let maxFrameBytes = 16 * 1024 * 1024
     public static let maxHelloBytes = 64 * 1024
     public static let maxLabelLength = 64
+    /// One decoder for every frame: making one costs more than reading a short answer.
+    private static let decoder = JSONDecoder()
 
     public static func decode(_ data: Data) throws -> AppToolsIncoming {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: data), value.object != nil else {
+        guard let value = try? decoder.decode(JSONValue.self, from: data), value.object != nil else {
             throw AppToolsFrameError(code: .badMessage, message: "A message is a JSON object")
         }
         guard let type = value["type"]?.string else {

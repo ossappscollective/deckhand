@@ -188,7 +188,10 @@ public final class AppToolsServer: @unchecked Sendable {
             let allowed = self?.allows(origin: origin) ?? false
             return NWProtocolWebSocket.Response(status: allowed ? .accept : .reject, subprotocol: nil)
         }
-        let parameters = NWParameters.tcp
+        // a call and its answer are short messages that wait for each other: no waiting to batch them
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.allowLocalEndpointReuse = true
         parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
         // with no token, nothing from the network reaches the listener
@@ -424,7 +427,7 @@ public final class AppToolsServer: @unchecked Sendable {
 
     /// Calls a tool of an app and waits for its one answer.
     public func call(appId: String, tool: String, args: [JSONValue] = [], timeout: Duration = .seconds(30)) async throws -> AppToolsCallResult {
-        let callId = UUID().uuidString
+        let callId = String(Self.callCounter.next())
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AppToolsCallResult, Error>) in
                 queue.async { [self] in
@@ -459,6 +462,23 @@ public final class AppToolsServer: @unchecked Sendable {
             call.continuation.resume(throwing: result.logs.isEmpty ? AppToolsError.failed(message) : AppToolsError.failedWithLogs(message, result.logs))
         }
     }
+}
+
+/// The ids of calls: unique for this run of Deckhand, which is all a connection needs, and cheaper than a UUID.
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func next() -> Int {
+        lock.withLock {
+            value += 1
+            return value
+        }
+    }
+}
+
+extension AppToolsServer {
+    fileprivate static let callCounter = Counter()
 }
 
 private final class Once: @unchecked Sendable {
