@@ -253,7 +253,8 @@ struct CommandLineShellTests {
     private func resolve(_ shell: String, home: String) -> String? {
         let environment = ["HOME": home, "PATH": basicPath, "ZDOTDIR": home, "USER": "tester", "TERM": "dumb", "XDG_CONFIG_HOME": home + "/.config"]
         guard let path = LoginShellPath.read(shellPath: shell, environment: environment, timeout: 20) else { return nil }
-        let found = path.split(separator: ":").map(String.init).first { FileManager.default.isExecutableFile(atPath: $0 + "/deckhand") }
+        // only the directories of this home: a machine may have a deckhand of its own in /usr/local/bin
+        let found = path.split(separator: ":").map(String.init).first { $0.hasPrefix(home) && FileManager.default.isExecutableFile(atPath: $0 + "/deckhand") }
         return found.map { $0 + "/deckhand" }
     }
 

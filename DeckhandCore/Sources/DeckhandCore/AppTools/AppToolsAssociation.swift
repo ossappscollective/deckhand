@@ -7,12 +7,16 @@ extension AppToolsApp {
         guard platform == device.platform.rawValue else { return false }
         if let udid, udid != device.id { return false }
         if let boundDeviceId, boundDeviceId != device.id { return false }
+        // an emulator found from its process: by its AVD (the id of the device in Deckhand), or by its serial
+        if avd != nil || serial != nil {
+            guard avd == device.id || (serial != nil && serial == device.serial) else { return false }
+        }
         return true
     }
 
     /// An app that names its device beats one that fits only because it names none.
     func isPinned(to device: Device) -> Bool {
-        fits(device) && (udid == device.id || boundDeviceId == device.id)
+        fits(device) && (udid == device.id || boundDeviceId == device.id || avd == device.id || (serial != nil && serial == device.serial))
     }
 
     /// The app `reference` names: its id, or a part of its name.

@@ -526,10 +526,90 @@ struct AppToolsAndroidLinkTests {
         let link = AppToolsAndroidLink(server: server, devicePort: 8099, runner: runner, locateSDK: sdk)
         defer { server.stop() }
         await link.sync([emulator])
+        let mapping = try #require(runner.commands.first { $0.contains("reverse tcp:8099 tcp:") }?.components(separatedBy: "reverse ").last)
+        runner.responses["\(adb) -s emulator-5554 reverse --list"] = .success("host-19 \(mapping)\n")
         await link.sync([])
         #expect(!server.isListening(boundDeviceId: "Pixel_8"))
         #expect(!link.isReady(deviceId: "Pixel_8"))
         #expect(runner.commands.contains("\(adb) -s emulator-5554 reverse --remove tcp:8099"))
+    }
+
+    @Test func aDeviceThatIsNotForwardedGetsNoReverseAndNoListener() async throws {
+        let server = AppToolsServer()
+        let runner = MockShellRunner()
+        let link = AppToolsAndroidLink(server: server, devicePort: 8099, runner: runner, shouldForward: { _ in false }, locateSDK: sdk)
+        defer { server.stop() }
+        await link.sync([emulator])
+        // only a look at what is there: nothing is set, nothing removed
+        #expect(runner.commands == ["\(adb) -s emulator-5554 reverse --list"])
+        #expect(!server.isListening(boundDeviceId: "Pixel_8"))
+        #expect(!link.isReady(deviceId: "Pixel_8"))
+    }
+
+    @Test func turningTheForwardOffTakesAwayOurMappingAndTurningItOnPutsItBack() async throws {
+        let server = AppToolsServer()
+        let runner = MockShellRunner()
+        let forwarding = ForwardingSwitch()
+        let link = AppToolsAndroidLink(server: server, devicePort: 8099, runner: runner, shouldForward: { _ in forwarding.isOn }, locateSDK: sdk)
+        defer { server.stop() }
+        await link.sync([emulator])
+        #expect(link.isReady(deviceId: "Pixel_8"))
+        let mapping = try #require(runner.commands.first { $0.contains("reverse tcp:8099 tcp:") }?.components(separatedBy: "reverse ").last)
+        runner.responses["\(adb) -s emulator-5554 reverse --list"] = .success("host-19 \(mapping)\n")
+        forwarding.isOn = false
+        await link.sync([emulator])
+        #expect(!link.isReady(deviceId: "Pixel_8"))
+        #expect(!server.isListening(boundDeviceId: "Pixel_8"))
+        #expect(runner.commands.contains("\(adb) -s emulator-5554 reverse --remove tcp:8099"))
+        // on again: a listener and a reverse again
+        runner.responses["\(adb) -s emulator-5554 reverse --list"] = .success("")
+        forwarding.isOn = true
+        await link.sync([emulator])
+        #expect(link.isReady(deviceId: "Pixel_8"))
+        #expect(runner.commands.filter { $0.contains("reverse tcp:8099 tcp:") }.count == 2)
+    }
+
+    @Test func aReverseThatIsNotOursIsLeftWhenTheForwardGoesOff() async throws {
+        let server = AppToolsServer()
+        let runner = MockShellRunner()
+        let forwarding = ForwardingSwitch()
+        // the other port is open: somebody's daemon is behind it
+        let link = AppToolsAndroidLink(server: server, devicePort: 8099, runner: runner, shouldForward: { _ in forwarding.isOn },
+                                       isHostPortOpen: { _ in true }, locateSDK: sdk)
+        defer { server.stop() }
+        await link.sync([emulator])
+        // somebody else's mapping of the same device port, to another host port
+        runner.responses["\(adb) -s emulator-5554 reverse --list"] = .success("host-19 tcp:8099 tcp:1\n")
+        forwarding.isOn = false
+        await link.sync([emulator])
+        #expect(!runner.commands.contains("\(adb) -s emulator-5554 reverse --remove tcp:8099"))
+    }
+
+    @Test func aMappingOfAnEarlierDeckhandThatLeadsNowhereIsTakenAwayFromADeviceThatIsOff() async throws {
+        let server = AppToolsServer()
+        let runner = MockShellRunner()
+        runner.responses["\(adb) -s emulator-5554 reverse --list"] = .success("host-29 tcp:8099 tcp:57883\nhost-29 localabstract:deckhand-bridge localfilesystem:/tmp/x.sock\n")
+        let link = AppToolsAndroidLink(server: server, devicePort: 8099, runner: runner, shouldForward: { _ in false },
+                                       isHostPortOpen: { _ in false }, locateSDK: sdk)
+        defer { server.stop() }
+        await link.sync([emulator])
+        #expect(runner.commands.filter { $0 == "\(adb) -s emulator-5554 reverse --remove tcp:8099" }.count == 1)
+        // looked at once while the device is there, not at every pass
+        await link.sync([emulator])
+        #expect(runner.commands.filter { $0.contains("reverse --list") }.count == 1)
+        // and the sharing reverse of Deckhand is not touched
+        #expect(!runner.commands.contains { $0.contains("deckhand-bridge") })
+    }
+
+    @Test func aMappingToAPortThatIsOpenIsNotTakenAwayFromADeviceThatIsOff() async throws {
+        let server = AppToolsServer()
+        let runner = MockShellRunner()
+        runner.responses["\(adb) -s emulator-5554 reverse --list"] = .success("host-29 tcp:8099 tcp:8099\n")
+        let link = AppToolsAndroidLink(server: server, devicePort: 8099, runner: runner, shouldForward: { _ in false },
+                                       isHostPortOpen: { _ in true }, locateSDK: sdk)
+        defer { server.stop() }
+        await link.sync([emulator])
+        #expect(!runner.commands.contains { $0.contains("--remove") })
     }
 
     @Test func ignoresDevicesThatAreNotRunningAndIosOnes() async throws {
@@ -613,8 +693,18 @@ private final class Counts: @unchecked Sendable {
 // MARK: Which simulator an app runs in, found from its connection
 
 private struct FixedPeerResolver: AppToolsPeerResolving {
-    let udid: String?
-    func simulatorUDID(forRemotePort port: UInt16) async -> String? { udid }
+    let device: AppToolsPeerDevice?
+    func device(forRemotePort port: UInt16) async -> AppToolsPeerDevice? { device }
+}
+
+/// A switch that a link reads on every pass and a test turns.
+private final class ForwardingSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = true
+    var isOn: Bool {
+        get { lock.withLock { on } }
+        set { lock.withLock { on = newValue } }
+    }
 }
 
 @Suite("App tools peers", .serialized)
@@ -644,33 +734,73 @@ struct AppToolsPeerTests {
     @Test func theProcessTableGivesTheSimulator() async {
         let runner = MockShellRunner()
         runner.responses["/usr/sbin/lsof -nP -iTCP:51234 -sTCP:ESTABLISHED -F pn"] = .success("p500\nn127.0.0.1:8099->127.0.0.1:51234\np777\nn127.0.0.1:51234->127.0.0.1:8099\n")
-        runner.responses["/bin/ps -o comm= -p 777"] = .success("/Users/me/Library/Developer/CoreSimulator/Devices/\(udid)/data/Containers/Bundle/Application/1/W.app/W\n")
-        #expect(await ProcessTablePeerResolver(runner: runner).simulatorUDID(forRemotePort: 51234) == udid)
+        runner.responses["/bin/ps -o command= -p 777"] = .success("/Users/me/Library/Developer/CoreSimulator/Devices/\(udid)/data/Containers/Bundle/Application/1/W.app/W\n")
+        #expect(await ProcessTablePeerResolver(runner: runner).device(forRemotePort: 51234) == .simulator(udid: udid))
         // a process that is not in a simulator, and a port nobody holds
-        runner.responses["/bin/ps -o comm= -p 777"] = .success("/usr/local/bin/node\n")
-        #expect(await ProcessTablePeerResolver(runner: runner).simulatorUDID(forRemotePort: 51234) == nil)
-        #expect(await ProcessTablePeerResolver(runner: runner).simulatorUDID(forRemotePort: 1) == nil)
+        runner.responses["/bin/ps -o command= -p 777"] = .success("/usr/local/bin/node server.js\n")
+        #expect(await ProcessTablePeerResolver(runner: runner).device(forRemotePort: 51234) == nil)
+        #expect(await ProcessTablePeerResolver(runner: runner).device(forRemotePort: 1) == nil)
+    }
+
+    @Test func anEmulatorIsKnownByTheCommandLineOfItsProcess() {
+        let qemu = "/Users/me/Library/Android/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd Medium_Phone_2 -no-audio -no-window -gpu host"
+        #expect(EmulatorProcessCommand.parse(qemu) == .emulator(avd: "Medium_Phone_2", serial: nil))
+        #expect(EmulatorProcessCommand.parse(qemu + " -port 5556") == .emulator(avd: "Medium_Phone_2", serial: "emulator-5556"))
+        #expect(EmulatorProcessCommand.parse("/sdk/emulator/emulator -avd Pixel_8 -port 5554") == .emulator(avd: "Pixel_8", serial: "emulator-5554"))
+        // a process that is no emulator, or has no AVD
+        #expect(EmulatorProcessCommand.parse("/usr/bin/ssh -avd x host") == nil)
+        #expect(EmulatorProcessCommand.parse("/sdk/emulator/qemu-system-aarch64 -machine virt") == nil)
+    }
+
+    @Test func theProcessTableGivesTheEmulatorOfAnAppThatDialsTenZeroTwoTwo() async {
+        let runner = MockShellRunner()
+        runner.responses["/usr/sbin/lsof -nP -iTCP:49233 -sTCP:ESTABLISHED -F pn"] = .success("p23460\nf63\nn127.0.0.1:49233->127.0.0.1:8099\np52732\nf12\nn127.0.0.1:8099->127.0.0.1:49233\n")
+        runner.responses["/bin/ps -o command= -p 23460"] = .success("/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd Medium_Phone_2 -no-window\n")
+        #expect(await ProcessTablePeerResolver(runner: runner).device(forRemotePort: 49233) == .emulator(avd: "Medium_Phone_2", serial: nil))
+    }
+
+    @Test func anAndroidAppThatDialsTenZeroTwoTwoIsBoundToItsEmulator() async throws {
+        let server = AppToolsServer(peerResolver: FixedPeerResolver(device: .emulator(avd: "Medium_Phone_2", serial: nil)))
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.hello(platform: "android", framework: "nativescript")
+        _ = await app.receive()
+        #expect(await eventually { server.apps().first?.avd == "Medium_Phone_2" })
+        let app0 = server.apps()[0]
+        let right = Device(id: "Medium_Phone_2", name: "Medium Phone 2", platform: .android, osVersion: "15", state: .running, serial: "emulator-5556")
+        let other = Device(id: "Pixel_8", name: "Pixel 8", platform: .android, osVersion: "15", state: .running, serial: "emulator-5554")
+        #expect(app0.fits(right))
+        #expect(app0.isPinned(to: right))
+        #expect(!app0.fits(other))
+        // and the choice of an app for a device takes it for the one it is on
+        #expect(try AppToolsSelection.choose([app0], device: right, reference: nil).id == app0.id)
+        #expect(throws: MCPToolError.self) { try AppToolsSelection.choose([app0], device: other, reference: nil) }
+    }
+
+    @Test func anEmulatorWithAPortIsKnownByItsSerialToo() {
+        var app = AppToolsApp(id: "a", name: "n", platform: "android", runtime: nil, udid: nil, avd: nil, serial: "emulator-5556", boundDeviceId: nil, tools: [], connectedAt: Date())
+        let device = Device(id: "Whatever", name: "x", platform: .android, osVersion: "15", state: .running, serial: "emulator-5556")
+        #expect(app.fits(device) && app.isPinned(to: device))
+        app.serial = "emulator-5554"
+        #expect(!app.fits(device))
     }
 
     @Test func anIosAppThatSendsNoUdidIsBoundToItsSimulator() async throws {
-        let server = AppToolsServer(peerResolver: FixedPeerResolver(udid: udid))
+        let server = AppToolsServer(peerResolver: FixedPeerResolver(device: .simulator(udid: udid)))
         let port = try await server.listen()
         defer { server.stop() }
         let app = FakeToolsApp(port: port)
         try await app.hello(runtime: "rn")
         _ = await app.receive()
         #expect(await eventually { server.apps().first?.udid == udid })
-        // an app that says its simulator keeps it, and an Android app is not looked up
+        // an app that says its simulator keeps it
         let named = FakeToolsApp(port: port)
         try await named.hello(id: "named", name: "named", udid: "MINE")
         _ = await named.receive()
-        let android = FakeToolsApp(port: port)
-        try await android.hello(id: "droid", name: "droid", platform: "android")
-        _ = await android.receive()
-        #expect(await eventually { server.apps().count == 3 })
+        #expect(await eventually { server.apps().count == 2 })
         try await Task.sleep(for: .milliseconds(200))
         #expect(server.apps().first { $0.name == "named" }?.udid == "MINE")
-        #expect(server.apps().first { $0.name == "droid" }?.udid == nil)
     }
 }
 
@@ -764,5 +894,41 @@ struct AppToolsClientCompatibilityTests {
         let split = AppToolsImage.split(["image": .string("data:image/png;base64," + png), "width": 1])
         #expect(split?.mimeType == "image/png")
         #expect(split?.rest == ["width": 1])
+    }
+}
+
+// MARK: Whether the port is forwarded to an Android device
+
+@Suite("App tools forwarding")
+struct AppToolsForwardingTests {
+    private let emulator = Device(id: "Pixel_8", name: "Pixel 8", platform: .android, osVersion: "15", state: .running, serial: "emulator-5554")
+    private let phone = Device(id: "R5CT123", name: "Galaxy", platform: .android, osVersion: "15", state: .running, serial: "R5CT123", isPhysical: true)
+
+    @Test func aDeviceIsKeptByItsAvdOrItsSerial() {
+        #expect(AppToolsForwarding.key(for: emulator) == "Pixel_8")
+        #expect(AppToolsForwarding.key(for: phone) == "R5CT123")
+        // the serial of an emulator changes between boots, its AVD does not
+        let rebooted = Device(id: "Pixel_8", name: "Pixel 8", platform: .android, osVersion: "15", state: .running, serial: "emulator-5560")
+        #expect(AppToolsForwarding.key(for: rebooted) == AppToolsForwarding.key(for: emulator))
+    }
+
+    @Test func aDeviceFollowsTheGlobalSettingUnlessItSaysOtherwise() {
+        #expect(AppToolsForwarding.effective(mode: .followGlobal, global: true))
+        #expect(!AppToolsForwarding.effective(mode: .followGlobal, global: false))
+        #expect(AppToolsForwarding.effective(mode: .on, global: false))
+        #expect(!AppToolsForwarding.effective(mode: .off, global: true))
+    }
+
+    @Test func theChoicesAreKeptByDeviceAndFollowingIsTheAbsenceOfAKey() {
+        var stored: [String: String] = [:]
+        #expect(AppToolsForwarding.mode(for: emulator, in: stored) == .followGlobal)
+        stored = AppToolsForwarding.setting(.off, for: emulator, in: stored)
+        stored = AppToolsForwarding.setting(.on, for: phone, in: stored)
+        #expect(stored == ["Pixel_8": "off", "R5CT123": "on"])
+        #expect(AppToolsForwarding.mode(for: emulator, in: stored) == .off)
+        #expect(AppToolsForwarding.mode(for: phone, in: stored) == .on)
+        #expect(AppToolsForwarding.setting(.followGlobal, for: emulator, in: stored) == ["R5CT123": "on"])
+        // a value that is not a mode is read as the default
+        #expect(AppToolsForwarding.mode(for: emulator, in: ["Pixel_8": "maybe"]) == .followGlobal)
     }
 }

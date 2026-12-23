@@ -1,11 +1,26 @@
 import Foundation
 
-/// Says which iOS simulator the app on the other end of a connection runs in, for an app that did not say (agent-bridge's own
-/// React Native and Swift clients send no `udid`). An iOS simulator shares the Mac's network, so the app is a process of this Mac:
-/// its socket tells the process, and the path of the process tells the simulator.
+/// The device an app runs on, as found from the process on the other end of its connection.
+public enum AppToolsPeerDevice: Equatable, Sendable {
+    /// An iOS simulator (the app is a process of this Mac, inside the simulator's folder).
+    case simulator(udid: String)
+    /// An Android emulator (the connection came in through `10.0.2.2` from the emulator's own process): its AVD, and its serial when
+    /// the command line gave the console port.
+    case emulator(avd: String?, serial: String?)
+}
+
+extension AppToolsPeerDevice {
+    var udid: String? { if case .simulator(let udid) = self { udid } else { nil } }
+    var avd: String? { if case .emulator(let avd, _) = self { avd } else { nil } }
+    var serial: String? { if case .emulator(_, let serial) = self { serial } else { nil } }
+}
+
+/// Says which device the app on the other end of a connection runs on, for an app that did not say (agent-bridge's own React Native and
+/// Swift clients send no `udid`, and an Android app that dials `10.0.2.2` comes in by no listener of a device). The connection comes
+/// from a process of this Mac, which the socket tells and the command line of the process explains.
 public protocol AppToolsPeerResolving: Sendable {
     /// `port` is the port the app connected from.
-    func simulatorUDID(forRemotePort port: UInt16) async -> String?
+    func device(forRemotePort port: UInt16) async -> AppToolsPeerDevice?
 }
 
 public enum SimulatorProcessPaths {
@@ -31,6 +46,17 @@ public enum SimulatorProcessPaths {
     }
 }
 
+public enum EmulatorProcessCommand {
+    /// The AVD and the serial in the command line of an emulator process (`…/qemu-system-aarch64-headless -avd Medium_Phone_2 -port
+    /// 5556 …`). The serial is only known when the emulator was started with `-port`.
+    public static func parse(_ command: String) -> AppToolsPeerDevice? {
+        guard command.contains("qemu-system") || command.contains("/emulator"),
+              let avd = command.firstMatch(of: /\s-avd\s+(\S+)/).map({ String($0.1) }) else { return nil }
+        let serial = command.firstMatch(of: /\s-port\s+(\d+)/).map { "emulator-\($0.1)" }
+        return .emulator(avd: avd, serial: serial)
+    }
+}
+
 /// Looks at the process table of this Mac with `lsof` and `ps`.
 public struct ProcessTablePeerResolver: AppToolsPeerResolving {
     private let runner: any ShellRunner
@@ -39,10 +65,12 @@ public struct ProcessTablePeerResolver: AppToolsPeerResolving {
         self.runner = runner
     }
 
-    public func simulatorUDID(forRemotePort port: UInt16) async -> String? {
+    public func device(forRemotePort port: UInt16) async -> AppToolsPeerDevice? {
         guard let listing = try? await runner.run("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:ESTABLISHED", "-F", "pn"]),
               let pid = SimulatorProcessPaths.clientProcess(in: listing, port: port),
-              let path = try? await runner.run("/bin/ps", ["-o", "comm=", "-p", String(pid)]) else { return nil }
-        return SimulatorProcessPaths.udid(in: path.trimmingCharacters(in: .whitespacesAndNewlines))
+              let command = try? await runner.run("/bin/ps", ["-o", "command=", "-p", String(pid)]) else { return nil }
+        let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let udid = SimulatorProcessPaths.udid(in: text) { return .simulator(udid: udid) }
+        return EmulatorProcessCommand.parse(text)
     }
 }

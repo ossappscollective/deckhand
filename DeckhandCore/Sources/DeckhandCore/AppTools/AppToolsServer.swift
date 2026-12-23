@@ -10,6 +10,10 @@ public struct AppToolsApp: Equatable, Sendable {
     public var runtime: String?
     /// The iOS simulator the app says it runs on.
     public var udid: String?
+    /// The Android emulator the app runs on, found from the process of its connection (an app that dials `10.0.2.2`): its AVD, which is
+    /// the id of the device in Deckhand, and its serial when the emulator's command line says its port.
+    public var avd: String?
+    public var serial: String?
     /// The Deckhand device whose own port the app came in by (an Android device with its `adb reverse`), when it did.
     public var boundDeviceId: String?
     public var tools: [AppToolInfo]
@@ -71,8 +75,8 @@ public final class AppToolsServer: @unchecked Sendable {
         var awaitingTools = false
         var answeredTools = false
         var closed = false
-        /// The simulator of an app that did not say, found from its socket.
-        var resolvedUdid: String?
+        /// The device of an app that did not say, found from its socket.
+        var resolved: AppToolsPeerDevice?
 
         init(connection: NWConnection, boundDeviceId: String?) {
             self.connection = connection
@@ -339,18 +343,19 @@ public final class AppToolsServer: @unchecked Sendable {
         peer.connectedAt = Date()
         send(AppToolsCodec.welcome(), to: peer)
         changed()
-        resolveSimulator(of: peer, hello)
+        resolveDevice(of: peer, hello)
     }
 
-    /// An iOS app that names no simulator and came in by the main listener: the simulator is that of the process on the other end.
-    private func resolveSimulator(of peer: Peer, _ hello: AppToolsHello) {
-        guard let peerResolver, hello.udid == nil, hello.platform == "ios", peer.boundDeviceId == nil,
+    /// An app that names no device and came in by the main listener (an iOS simulator, or an Android emulator that dials `10.0.2.2`):
+    /// the device is that of the process on the other end.
+    private func resolveDevice(of peer: Peer, _ hello: AppToolsHello) {
+        guard let peerResolver, hello.udid == nil, hello.platform == "ios" || hello.platform == "android", peer.boundDeviceId == nil,
               case .hostPort(_, let port) = peer.connection.endpoint else { return }
         Task { [weak self, weak peer] in
-            guard let udid = await peerResolver.simulatorUDID(forRemotePort: port.rawValue), let self else { return }
+            guard let device = await peerResolver.device(forRemotePort: port.rawValue), let self else { return }
             self.queue.async {
                 guard let peer, !peer.closed else { return }
-                peer.resolvedUdid = udid
+                peer.resolved = device
                 self.changed()
             }
         }
@@ -434,7 +439,8 @@ public final class AppToolsServer: @unchecked Sendable {
             peers.values.compactMap { peer in
                 guard let hello = peer.hello, !peer.closed else { return nil }
                 return AppToolsApp(id: hello.deviceId, name: hello.name, platform: hello.platform, runtime: hello.runtimeLabel,
-                                   udid: hello.udid ?? peer.resolvedUdid, boundDeviceId: peer.boundDeviceId, tools: peer.tools, connectedAt: peer.connectedAt)
+                                   udid: hello.udid ?? peer.resolved?.udid, avd: peer.resolved?.avd, serial: peer.resolved?.serial,
+                                   boundDeviceId: peer.boundDeviceId, tools: peer.tools, connectedAt: peer.connectedAt)
             }
             .sorted { $0.connectedAt < $1.connectedAt }
         }

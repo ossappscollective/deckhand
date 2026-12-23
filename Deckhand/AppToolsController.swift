@@ -52,6 +52,7 @@ final class AppToolsController {
         let saved = defaults.integer(forKey: Preferences.appToolsPortKey)
         port = saved > 0 ? saved : 8099
         token = defaults.string(forKey: Preferences.appToolsTokenKey) ?? ""
+        forwardsToAndroid = defaults.object(forKey: Preferences.appToolsForwardKey) as? Bool ?? true
         server.onChange = { [weak self] in
             let count = self?.server.apps().count ?? 0
             Task { @MainActor in self?.appCount = count }
@@ -90,7 +91,9 @@ final class AppToolsController {
             }
             return
         }
-        let link = AppToolsAndroidLink(server: server, devicePort: number, locateSDK: { Preferences.locateSDK() })
+        let defaults = defaults
+        let link = AppToolsAndroidLink(server: server, devicePort: number,
+                                       shouldForward: { Self.forwards(to: $0, defaults: defaults) }, locateSDK: { Preferences.locateSDK() })
         self.link = link
         let token = token
         task = Task { [weak self, server] in
@@ -113,9 +116,49 @@ final class AppToolsController {
             while !Task.isCancelled {
                 guard let devices = self?.devices?() else { return }
                 await link.sync(devices)
-                try? await Task.sleep(for: .seconds(6))
+                // the pass is made again at once when a setting changes: a quarter of a second at a time, six seconds at most
+                for _ in 0..<24 where self?.takeSyncRequest() == false {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
             }
             await link.stop()
         }
+    }
+
+    // MARK: Forwarding the port to Android devices
+
+    /// Whether the port is forwarded to Android devices with `adb reverse`, for the devices that do not say otherwise.
+    var forwardsToAndroid: Bool {
+        didSet {
+            guard forwardsToAndroid != oldValue else { return }
+            defaults.set(forwardsToAndroid, forKey: Preferences.appToolsForwardKey)
+            requestSync()
+        }
+    }
+
+    /// What a device says: follow the setting above, on or off. A device that is not an Android one has none.
+    func forwarding(for device: Device) -> AppToolsForwarding.Mode {
+        AppToolsForwarding.mode(for: device, in: defaults.dictionary(forKey: Preferences.appToolsDeviceForwardingKey) as? [String: String] ?? [:])
+    }
+
+    func setForwarding(_ mode: AppToolsForwarding.Mode, for device: Device) {
+        let stored = defaults.dictionary(forKey: Preferences.appToolsDeviceForwardingKey) as? [String: String] ?? [:]
+        defaults.set(AppToolsForwarding.setting(mode, for: device, in: stored), forKey: Preferences.appToolsDeviceForwardingKey)
+        requestSync()
+    }
+
+    nonisolated static func forwards(to device: Device, defaults: UserDefaults) -> Bool {
+        let stored = defaults.dictionary(forKey: Preferences.appToolsDeviceForwardingKey) as? [String: String] ?? [:]
+        let global = defaults.object(forKey: Preferences.appToolsForwardKey) as? Bool ?? true
+        return AppToolsForwarding.effective(mode: AppToolsForwarding.mode(for: device, in: stored), global: global)
+    }
+
+    private var syncRequested = false
+
+    private func requestSync() { syncRequested = true }
+
+    private func takeSyncRequest() -> Bool {
+        defer { syncRequested = false }
+        return syncRequested
     }
 }

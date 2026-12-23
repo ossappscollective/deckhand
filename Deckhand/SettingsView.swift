@@ -472,6 +472,10 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(maxWidth: 90)
             }
+            Toggle("Forward the port to Android devices with adb reverse", isOn: $appTools.forwardsToAndroid)
+            Text("On: an app on an Android device dials 127.0.0.1 and Deckhand knows which device it is on. Off: Deckhand makes no reverse (and takes away the one it made); an emulator dials 10.0.2.2, a phone the address of this Mac (it needs the token). A device can say otherwise: right-click its picture › App tools.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             SecureField("Token (optional)", text: $appTools.token)
             Text("Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With one, any host on the network that knows it can: use it for a phone that reaches the Mac by its address.")
                 .font(.caption)

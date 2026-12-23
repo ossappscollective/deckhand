@@ -31,6 +31,8 @@ nonisolated enum Preferences {
     static let appToolsEnabledKey = "appToolsEnabled"
     static let appToolsPortKey = "appToolsPort"
     static let appToolsTokenKey = "appToolsToken"
+    static let appToolsForwardKey = "appToolsForwardAdb"
+    static let appToolsDeviceForwardingKey = "appToolsDeviceForwarding"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [showPhysicalDevicesKey: true, syncClipboardKey: true, hostGraphicsKey: true, logBufferKey: 50_000,
