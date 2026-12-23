@@ -71,6 +71,8 @@ public final class AppToolsServer: @unchecked Sendable {
         var awaitingTools = false
         var answeredTools = false
         var closed = false
+        /// The simulator of an app that did not say, found from its socket.
+        var resolvedUdid: String?
 
         init(connection: NWConnection, boundDeviceId: String?) {
             self.connection = connection
@@ -107,7 +109,12 @@ public final class AppToolsServer: @unchecked Sendable {
     public var onChange: (@Sendable () -> Void)?
     private let notifyQueue = DispatchQueue(label: "deckhand.apptools.notify")
 
-    public init(token: String? = nil, helloTimeout: TimeInterval = 10, pingInterval: TimeInterval = 5, replacementWait: TimeInterval = 2) {
+    private let peerResolver: (any AppToolsPeerResolving)?
+
+    /// With a `peerResolver`, an iOS app that does not send its simulator (`udid`) is looked up by its connection.
+    public init(token: String? = nil, helloTimeout: TimeInterval = 10, pingInterval: TimeInterval = 5, replacementWait: TimeInterval = 2,
+                peerResolver: (any AppToolsPeerResolving)? = nil) {
+        self.peerResolver = peerResolver
         tokenValue = (token?.isEmpty ?? true) ? nil : token
         self.helloTimeout = helloTimeout
         self.pingInterval = pingInterval
@@ -332,6 +339,21 @@ public final class AppToolsServer: @unchecked Sendable {
         peer.connectedAt = Date()
         send(AppToolsCodec.welcome(), to: peer)
         changed()
+        resolveSimulator(of: peer, hello)
+    }
+
+    /// An iOS app that names no simulator and came in by the main listener: the simulator is that of the process on the other end.
+    private func resolveSimulator(of peer: Peer, _ hello: AppToolsHello) {
+        guard let peerResolver, hello.udid == nil, hello.platform == "ios", peer.boundDeviceId == nil,
+              case .hostPort(_, let port) = peer.connection.endpoint else { return }
+        Task { [weak self, weak peer] in
+            guard let udid = await peerResolver.simulatorUDID(forRemotePort: port.rawValue), let self else { return }
+            self.queue.async {
+                guard let peer, !peer.closed else { return }
+                peer.resolvedUdid = udid
+                self.changed()
+            }
+        }
     }
 
     /// Asks an app for its tools, and says whether it answered within the wait.
@@ -412,7 +434,7 @@ public final class AppToolsServer: @unchecked Sendable {
             peers.values.compactMap { peer in
                 guard let hello = peer.hello, !peer.closed else { return nil }
                 return AppToolsApp(id: hello.deviceId, name: hello.name, platform: hello.platform, runtime: hello.runtimeLabel,
-                                   udid: hello.udid, boundDeviceId: peer.boundDeviceId, tools: peer.tools, connectedAt: peer.connectedAt)
+                                   udid: hello.udid ?? peer.resolvedUdid, boundDeviceId: peer.boundDeviceId, tools: peer.tools, connectedAt: peer.connectedAt)
             }
             .sorted { $0.connectedAt < $1.connectedAt }
         }

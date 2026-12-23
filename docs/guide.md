@@ -273,6 +273,18 @@ Turn it on in **Settings → MCP → App tools** (it is off by default; the port
 - Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With a token (Settings), any host that knows it can: use it for a real iPhone that reaches the Mac by its address.
 - An app that offers tools can do anything its code can, so ship the client in debug builds only.
 
+#### Connecting an app
+
+Deckhand listens where agent-bridge's own daemon does (port 8099), so the clients of agent-bridge connect to it as they are. In a development build only:
+
+- **React Native, Expo:** `useAgentBridge({ name: 'my-app', transports: [daemonTransport({ url: 'ws://127.0.0.1:8099' })], tools })`, with `daemonTransport` from `@avasapp/agent-bridge`. (`expoTransport()` and `cdpTransport()` go through Metro, not Deckhand.) An Android emulator or phone reaches Deckhand through the `adb reverse` that Deckhand sets up; a simulator uses the Mac's loopback.
+- **Web page:** `useAgentBridge` from `@avasapp/agent-bridge/web` dials `ws://<host of the page>:8099`; the page has to be on `localhost`, or Deckhand needs a token (a page on another origin is refused without one).
+- **Native iOS (Swift `AgentBridge`), native Android (Kotlin `agent-bridge`):** their default is the daemon's address, so start the bridge as their docs say and nothing else is needed (an Android emulator dials `10.0.2.2:8099`, which Deckhand also answers).
+- **NativeScript:** the client in the `tools` of the apps (`app-tools`, `app/dev/agentBridge`) sends `runtime` `ios` or `android`, its `framework` (`nativescript`) and, on a simulator, its `udid`.
+- **Any other language:** the protocol is a few JSON messages over a WebSocket: [app-tools-protocol.md](app-tools-protocol.md).
+
+An iOS app that sends no `udid` (their React Native and Swift clients send none) is bound to its simulator anyway: Deckhand looks at the process on the other end of the connection (`lsof`) and reads the simulator from its path (`…/CoreSimulator/Devices/<UDID>/…`). Deckhand does not keep the undo journal of `bridge.restore` across a reload of the app (the `journal` fields of results are ignored, and no `journalAck` is sent): `bridge.restore` works as long as the app is not reloaded.
+
 #### Script flows
 
 A flow file is a small program that calls the tools of the app and checks the result: `*.flow.mjs`, in the format of [agent-bridge](https://github.com/avas-app/agent-bridge) (`docs/flows.md` there), so flows written for it run here unchanged. Deckhand runs them itself, in JavaScriptCore: each call goes straight to the app (no HTTP, no node), a few milliseconds each, and the result is a table of steps with their times.

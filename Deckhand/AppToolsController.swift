@@ -13,7 +13,7 @@ final class AppToolsController {
         case failed(String)
     }
 
-    let server = AppToolsServer()
+    let server = AppToolsServer(peerResolver: ProcessTablePeerResolver())
     private(set) var state: State = .off
     /// How many apps are connected now.
     private(set) var appCount = 0

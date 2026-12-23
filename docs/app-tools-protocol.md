@@ -14,12 +14,22 @@ How an app connects to Deckhand's **app tools** channel (Settings › MCP › Ap
 
 | Device | Address the app dials | How Deckhand knows the device |
 | --- | --- | --- |
-| iOS simulator | `127.0.0.1:8099` (the simulator shares the Mac's network) | `hello.device.udid`: the app sends `SIMULATOR_UDID` from its environment |
+| iOS simulator | `127.0.0.1:8099` (the simulator shares the Mac's network) | `hello.device.udid`: the app sends `SIMULATOR_UDID` from its environment. An app that sends none (agent-bridge's own React Native and Swift clients) is looked up: the process that holds the other end of the connection (`lsof -iTCP:<port>`) and its path (`…/CoreSimulator/Devices/<UDID>/…`) say the simulator |
 | Android emulator or phone on a cable | `127.0.0.1:8099` | Deckhand runs `adb -s <serial> reverse tcp:8099 tcp:<port of the device>` for every running Android device (it is checked every 6 seconds), and each device has a listener of its own: an app that comes in by it is on that device |
 | Android emulator | `10.0.2.2:8099` also works: it reaches the main listener and names no device | `hello.device.udid` is not known to an Android app; with several devices say `device` or `app` to `app_call` |
 | Real iPhone, another computer | `<address of this Mac>:8099` | none; needs a **token** (the listener is on the loopback interface until one is set) |
 
 An app that names no device fits any device of its platform. When several apps fit, `app_call` and `app_tools` ask for a `device` or an `app` (a name, a part of it, or the `deviceId`); an app that names the device wins over one that names none.
+
+## Clients of agent-bridge
+
+The published runtime of agent-bridge (React Native, web, NitroUI) and its Swift and Kotlin libraries speak this protocol. What they send, and what Deckhand does with it:
+
+- `hello.device`: `deviceId`, `name`, `platform`, `protocol`, `tools`, and `runtime` (`rn`, `nitroui`, `ios`, `android`, `web`; Deckhand takes any text), `installId`, `loadId`, `openId`, `origin`. The ones that Deckhand has no use for are ignored.
+- `result`: `from`, `ms`, `loadId`, and for the JavaScript runtime `pending`, `journal` and `journalData`, the undo journal of `bridge.restore`. Deckhand answers calls with the result and ignores the journal. It sends no `journalAck` or `journalKey` in a `call` (they belong to a session of agent-bridge's own command line), so `bridge.restore` works while the app is not reloaded, and what a reload loses is not put back.
+- After a call the runtime sends a `toolsChanged` when its tools changed: Deckhand updates the list.
+- A reload of the app starts a new bridge (a new `deviceId`, a new `loadId`) with the same pin: the old socket is dropped when it does not answer `listTools` (see above).
+- A web page's `Origin` is the page's: `localhost` and `127.0.0.1` are accepted, another host needs a token.
 
 ## Connection
 

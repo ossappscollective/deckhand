@@ -609,3 +609,160 @@ private final class Counts: @unchecked Sendable {
     var values: [Int] { lock.withLock { stored } }
     func add(_ value: Int) { lock.withLock { stored.append(value) } }
 }
+
+// MARK: Which simulator an app runs in, found from its connection
+
+private struct FixedPeerResolver: AppToolsPeerResolving {
+    let udid: String?
+    func simulatorUDID(forRemotePort port: UInt16) async -> String? { udid }
+}
+
+@Suite("App tools peers", .serialized)
+struct AppToolsPeerTests {
+    private let udid = "4A0090E1-5C53-4D9C-B381-C26BB4F2A684"
+
+    @Test func theSimulatorIsInThePathOfItsProcesses() {
+        let app = "/Users/me/Library/Developer/CoreSimulator/Devices/\(udid)/data/Containers/Bundle/Application/1234/Weather.app/Weather"
+        #expect(SimulatorProcessPaths.udid(in: app) == udid)
+        #expect(SimulatorProcessPaths.udid(in: app.lowercased()) == nil || SimulatorProcessPaths.udid(in: app.lowercased()) == udid)
+        #expect(SimulatorProcessPaths.udid(in: "/usr/bin/node") == nil)
+        #expect(SimulatorProcessPaths.udid(in: "/Users/me/Library/Developer/CoreSimulator/Devices/not-a-udid/data/x") == nil)
+    }
+
+    @Test func theClientOfAConnectionIsTheProcessThatHoldsItsPort() {
+        let output = """
+            p500
+            n127.0.0.1:8099->127.0.0.1:51234
+            p777
+            n127.0.0.1:51234->127.0.0.1:8099
+            """
+        #expect(SimulatorProcessPaths.clientProcess(in: output, port: 51234) == 777)
+        #expect(SimulatorProcessPaths.clientProcess(in: output, port: 40000) == nil)
+        #expect(SimulatorProcessPaths.clientProcess(in: "p9\nn[::1]:50000->[::1]:8099\n", port: 50000) == 9)
+    }
+
+    @Test func theProcessTableGivesTheSimulator() async {
+        let runner = MockShellRunner()
+        runner.responses["/usr/sbin/lsof -nP -iTCP:51234 -sTCP:ESTABLISHED -F pn"] = .success("p500\nn127.0.0.1:8099->127.0.0.1:51234\np777\nn127.0.0.1:51234->127.0.0.1:8099\n")
+        runner.responses["/bin/ps -o comm= -p 777"] = .success("/Users/me/Library/Developer/CoreSimulator/Devices/\(udid)/data/Containers/Bundle/Application/1/W.app/W\n")
+        #expect(await ProcessTablePeerResolver(runner: runner).simulatorUDID(forRemotePort: 51234) == udid)
+        // a process that is not in a simulator, and a port nobody holds
+        runner.responses["/bin/ps -o comm= -p 777"] = .success("/usr/local/bin/node\n")
+        #expect(await ProcessTablePeerResolver(runner: runner).simulatorUDID(forRemotePort: 51234) == nil)
+        #expect(await ProcessTablePeerResolver(runner: runner).simulatorUDID(forRemotePort: 1) == nil)
+    }
+
+    @Test func anIosAppThatSendsNoUdidIsBoundToItsSimulator() async throws {
+        let server = AppToolsServer(peerResolver: FixedPeerResolver(udid: udid))
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.hello(runtime: "rn")
+        _ = await app.receive()
+        #expect(await eventually { server.apps().first?.udid == udid })
+        // an app that says its simulator keeps it, and an Android app is not looked up
+        let named = FakeToolsApp(port: port)
+        try await named.hello(id: "named", name: "named", udid: "MINE")
+        _ = await named.receive()
+        let android = FakeToolsApp(port: port)
+        try await android.hello(id: "droid", name: "droid", platform: "android")
+        _ = await android.receive()
+        #expect(await eventually { server.apps().count == 3 })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(server.apps().first { $0.name == "named" }?.udid == "MINE")
+        #expect(server.apps().first { $0.name == "droid" }?.udid == nil)
+    }
+}
+
+// MARK: What agent-bridge's own clients send
+
+/// The frames of the published agent-bridge runtime (React Native, web, Swift, Kotlin): its hello carries `loadId`, `installId`, `openId`
+/// and `origin`, its results carry `from`, `ms`, `loadId` and, for the JS runtime, `pending`, `journal` and `journalData` (the undo
+/// journal of `bridge.restore`), and it sends a `toolsChanged` after a call that changed its tools.
+@Suite("App tools: clients of agent-bridge", .serialized)
+struct AppToolsClientCompatibilityTests {
+    @Test func helloOfTheReactNativeRuntimeIsAccepted() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.send(["type": "hello", "protocolVersion": 1,
+                            "device": ["deviceId": "rn-1", "installId": "install-9", "loadId": "load-a", "name": "my-app", "platform": "ios",
+                                       "runtime": "rn", "protocol": 1, "tools": [["name": "router.navigate", "description": "go"], ["name": "screen.snapshot"]]]])
+        #expect(await app.receive() == ["type": "welcome", "protocolVersion": 1])
+        #expect(await eventually { server.apps().count == 1 })
+        #expect(server.apps()[0].runtime == "rn")
+        #expect(server.apps()[0].tools.map(\.name) == ["router.navigate", "screen.snapshot"])
+    }
+
+    @Test func helloOfAWebPageIsAcceptedWithItsOriginAndOpenId() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let page = FakeToolsApp(port: port, origin: "http://localhost:3000")
+        try await page.send(["type": "hello", "protocolVersion": 1,
+                             "device": ["deviceId": "web-1", "name": "site", "platform": "web", "runtime": "web", "protocol": 1,
+                                        "origin": "http://localhost:3000", "openId": "open-1", "loadId": "l", "tools": []]])
+        #expect(await page.receive()?["type"] == "welcome")
+        #expect(server.apps().first?.platform != "ios")
+    }
+
+    @Test func resultsWithTheJournalOfTheRuntimeAreAnswers() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.hello(runtime: "rn")
+        _ = await app.receive()
+        let outcome = Task { try await server.call(appId: "d1", tool: "settings.set", args: ["theme", "dark"]) }
+        let call = await app.receive()
+        // Deckhand sends no journalAck or journalKey: only a session of agent-bridge's own CLI does
+        #expect(call?["journalAck"] == nil)
+        #expect(call?["journalKey"] == nil)
+        try await app.send(["type": "result", "id": .string(call?["id"]?.string ?? ""), "from": "d1", "ok": true, "value": "set", "ms": 1.5,
+                            "loadId": "load-a", "pending": ["settings"], "journal": 3, "journalData": ["settings": ["theme": "light"]]])
+        // and tells its tools again after a call, as the runtime does when they changed
+        try await app.send(["type": "toolsChanged", "tools": [["name": "settings.set"], ["name": "bridge.restore"]]])
+        let result = try await outcome.value
+        #expect(result.value == "set")
+        #expect(result.milliseconds == 1.5)
+        #expect(await eventually { server.apps().first?.tools.map(\.name) == ["settings.set", "bridge.restore"] })
+    }
+
+    @Test func aFailedResultOfTheRuntimeCarriesItsLogs() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.hello()
+        _ = await app.receive()
+        let outcome = Task { try await server.call(appId: "d1", tool: "fail") }
+        let call = await app.receive()
+        try await app.send(["type": "result", "id": .string(call?["id"]?.string ?? ""), "from": "d1", "ok": false, "error": "nope", "ms": 0.4,
+                            "logs": [["level": "error", "message": "boom", "at": 1_700_000_000_000]]])
+        await #expect(throws: AppToolsError.failedWithLogs("nope", [["level": "error", "message": "boom", "at": 1_700_000_000_000]])) {
+            try await outcome.value
+        }
+    }
+
+    @Test func aReloadedAppReplacesTheOldOneOfTheSamePin() async throws {
+        let server = AppToolsServer(replacementWait: 0.3)
+        let port = try await server.listen()
+        defer { server.stop() }
+        let before = FakeToolsApp(port: port)
+        try await before.hello(id: "bridge-start-1", name: "my-app", runtime: "rn")
+        _ = await before.receive()
+        // a reload makes a new bridge start (a new deviceId); the old socket may linger without answering
+        let after = FakeToolsApp(port: port)
+        try await after.hello(id: "bridge-start-2", name: "my-app", runtime: "rn")
+        _ = await after.receive()
+        #expect(await eventually { server.apps().map(\.id) == ["bridge-start-2"] })
+    }
+
+    @Test func aPictureOfTheRuntimeIsSavedAsAnImage() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]).base64EncodedString()
+        let split = AppToolsImage.split(["image": .string("data:image/png;base64," + png), "width": 1])
+        #expect(split?.mimeType == "image/png")
+        #expect(split?.rest == ["width": 1])
+    }
+}
