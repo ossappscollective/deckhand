@@ -147,6 +147,11 @@ public struct FlowRecorder {
     }
 
     /// Takes a step back out: the last one was a mistake.
+    /// A call of a tool inside the app, as it went through.
+    public mutating func appCall(_ step: FlowStep) {
+        add(step, began: now())
+    }
+
     public mutating func removeLast() {
         if !steps.isEmpty { steps.removeLast() }
         pending.removeAll { $0.index >= steps.count }

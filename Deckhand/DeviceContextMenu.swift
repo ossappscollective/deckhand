@@ -6,6 +6,7 @@ struct DeviceContextMenu: View {
     let device: Device
     @Environment(DeviceToolsViewModel.self) private var tools
     @Environment(DeviceListViewModel.self) private var list
+    @Environment(AppToolsController.self) private var appTools
 
     private var running: Bool { device.state == .running }
 
@@ -18,6 +19,20 @@ struct DeviceContextMenu: View {
         }
         Button("Copy Device Info") {
             Task { Clipboard.copy(await DeviceInfoReader(locateSDK: { Preferences.locateSDK() }).read(device).text) }
+        }
+        if device.platform == .android {
+            Menu("App Tools") {
+                let current = appTools.forwarding(for: device)
+                Section("Forward the port with adb reverse") {
+                    ForEach(AppToolsForwarding.Mode.allCases, id: \.self) { mode in
+                        Button {
+                            appTools.setForwarding(mode, for: device)
+                        } label: {
+                            Text((mode == current ? "✓ " : "") + Self.title(of: mode, global: appTools.forwardsToAndroid))
+                        }
+                    }
+                }
+            }
         }
         if running {
             Divider()
@@ -52,6 +67,14 @@ struct DeviceContextMenu: View {
         if device.isWireless {
             if !running { Divider() }
             Button("Disconnect") { Task { await list.disconnect(device) } }
+        }
+    }
+
+    private static func title(of mode: AppToolsForwarding.Mode, global: Bool) -> String {
+        switch mode {
+        case .followGlobal: "Default (\(global ? "on" : "off"), as in Settings)"
+        case .on: "On"
+        case .off: "Off"
         }
     }
 

@@ -119,7 +119,10 @@ final class MCPController {
             return
         }
         let gate = MCPActivityGate(policy: policy, log: log)
-        let endpoint = MCPEndpoint(server: mcp.makeServer(version: Self.version, gate: gate), token: { [tokenBox] in tokenBox.value })
+        let policy = policy
+        let endpoint = MCPEndpoint(server: mcp.makeServer(version: Self.version, gate: gate), token: { [tokenBox] in tokenBox.value },
+                                   flows: mcp.flowRunner(),
+                                   refusal: { policy.paused ? "AI is paused in Deckhand" : policy.readOnly ? "Deckhand is read-only: flows change the app" : nil })
         let server = LocalHTTPServer(port: port) { await endpoint.handle($0) }
         do {
             state = .running(port: try server.start())

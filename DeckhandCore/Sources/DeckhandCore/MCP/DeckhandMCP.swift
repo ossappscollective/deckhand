@@ -22,11 +22,12 @@ public struct DeckhandMCP: Sendable {
     let sharing: DeviceSharing?
     let cameraStore: AndroidCameraStore
     let sharedFolders: @Sendable () -> [URL]
+    let inApp: AppToolsServer?
 
     public init(devices: DeviceListViewModel, tools: DeviceToolsViewModel, network: NetworkViewModel,
                 camera: VirtualCameraViewModel, apkLibrary: ApkLibraryViewModel, inspector: InspectorService,
                 flows: FlowRecordingViewModel, hierarchy: AndroidHierarchy? = nil, location: LocationViewModel? = nil,
-                sharing: DeviceSharing? = nil, cameraStore: AndroidCameraStore = AndroidCameraStore(), sharedFolders: @escaping @Sendable () -> [URL] = { [] },
+                sharing: DeviceSharing? = nil, cameraStore: AndroidCameraStore = AndroidCameraStore(), sharedFolders: @escaping @Sendable () -> [URL] = { [] }, inApp: AppToolsServer? = nil,
                 runner: any ShellRunner = ProcessShellRunner(), streamer: any ByteStreaming = ProcessByteStreamer(),
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
@@ -49,12 +50,18 @@ public struct DeckhandMCP: Sendable {
         self.sharing = sharing
         self.cameraStore = cameraStore
         self.sharedFolders = sharedFolders
+        self.inApp = inApp
         let (screen, input, services) = (screen, input, services)
+        let callApp = inApp.map { server in
+            { @Sendable (device: Device, tool: String, args: [JSONValue]) async throws -> JSONValue? in
+                try await Self.callAppTool(on: server, device: device, tool: tool, args: args)
+            }
+        }
         Task { @MainActor in
             flows.attach(screen: screen, input: input, reader: hierarchy, launch: { app, device in
                 await tools.perform(.launch(app: app), on: device)
                 if let message = await tools.message(for: device), message.isError { throw MCPToolError(message.text) }
-            }, foreground: { await services.foregroundApp(on: $0) })
+            }, callApp: callApp, foreground: { await services.foregroundApp(on: $0) })
         }
     }
 
@@ -89,6 +96,8 @@ public struct DeckhandMCP: Sendable {
         all += cameraTools()
         all += apkTools()
         all += sharingTools()
+        all += inAppTools()
+        all += scriptFlowTools()
         return MCPServer(name: "deckhand", version: version, instructions: Self.instructions, tools: all, gate: gate)
     }
 

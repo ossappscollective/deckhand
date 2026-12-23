@@ -28,6 +28,8 @@ struct SettingsView: View {
     @State private var sharedFolders = Preferences.sharedFolders
     @Environment(MCPController.self) private var mcp
     @Environment(DeviceSharing.self) private var sharing
+    @Environment(AppToolsController.self) private var appTools
+    @Environment(CommandLineToolController.self) private var commandLine
     @State private var launchModel = LaunchAtLoginModel()
     @State private var linkHandler = LinkHandlerModel()
 
@@ -349,6 +351,147 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         }
         .disabled(!mcp.isEnabled)
+
+        appToolsSections
+        commandLineSections
+    }
+
+    @ViewBuilder
+    private var commandLineSections: some View {
+        Section("Command line tool") {
+            Text("`deckhand flow run flows/` runs flow files against an app that offers tools, from a terminal, with no assistant. It talks to this Deckhand, so Deckhand has to be running and the MCP server on.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !commandLine.isAvailable {
+                Label("This build of Deckhand has no command line tool inside it.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else {
+                commandLineStatusRow
+                HStack {
+                    switch commandLine.status.state {
+                    case .notInstalled:
+                        Button("Install") { commandLine.install() }
+                    case .outdated:
+                        Button("Update") { commandLine.install() }
+                        Button("Uninstall") { commandLine.uninstall() }
+                    case .installed:
+                        Button("Uninstall") { commandLine.uninstall() }
+                    case .foreign:
+                        EmptyView()
+                    }
+                    if commandLine.status.state == .notInstalled {
+                        Button("Install for All Programs in /usr/local/bin…") { commandLine.installForAllUsers() }
+                            .help("Asks for the administrator's password. /usr/local/bin is on the PATH of every shell.")
+                    }
+                }
+                .disabled(commandLine.isBusy)
+                if commandLine.needsPath {
+                    DisclosureGroup("Add \((commandLine.status.directory as NSString).abbreviatingWithTildeInPath) to your PATH") {
+                        Text("Deckhand will add one marked block to each of these files (a copy of a file that is changed is kept as <file>.deckhand-backup), and nothing else. Uninstall takes the blocks out.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(commandLine.startupPreview, id: \.path) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((entry.path as NSString).abbreviatingWithTildeInPath + "  (\(entry.shell))")
+                                    .font(.caption.weight(.semibold))
+                                Text(entry.block)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(6)
+                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        Button("Add to PATH") { commandLine.addToPath() }
+                            .disabled(commandLine.isBusy)
+                    }
+                }
+                if let message = commandLine.message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(commandLine.isError ? Color.red : Color.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .task { await commandLine.refresh() }
+    }
+
+    @ViewBuilder
+    private var commandLineStatusRow: some View {
+        let status = commandLine.status
+        let place = (status.directory as NSString).abbreviatingWithTildeInPath
+        switch status.state {
+        case .notInstalled:
+            Label("Not installed", systemImage: "circle.dashed")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .installed(let version):
+            Label("Installed in \(place) (version \(version))", systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .outdated(let installed, let bundled):
+            Label("Installed in \(place), but out of date (version \(installed), this Deckhand has \(bundled))", systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        case .foreign:
+            Label("\(place)/deckhand is a different program: Deckhand leaves it alone.", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
+        if let shadow = status.shadowedBy {
+            Label("Another deckhand comes first on your PATH: \((shadow as NSString).abbreviatingWithTildeInPath)", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        switch status.onPath {
+        case true? where status.state != .notInstalled:
+            Label("\(place) is on the PATH of your shell (\((commandLine.loginShell as NSString).lastPathComponent))", systemImage: "checkmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case false?:
+            Label("\(place) is not on the PATH of your shell (\((commandLine.loginShell as NSString).lastPathComponent))", systemImage: "xmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var appToolsSections: some View {
+        @Bindable var appTools = appTools
+        Section("App tools") {
+            Toggle("Let apps offer tools to assistants", isOn: $appTools.isEnabled)
+            Text("A development build of an app can connect to Deckhand (the agent-bridge protocol, a WebSocket) and offer functions that an assistant calls inside the app: open a screen with given data, navigate, seed or read state. The assistant uses app_tools and app_call. Deckhand listens on this Mac only unless you set a token, and the connection is for debug builds: an app should not ship it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LabeledContent("Port") {
+                TextField("Port", value: $appTools.port, format: .number.grouping(.never))
+                    .labelsHidden()
+                    .frame(maxWidth: 90)
+            }
+            Toggle("Forward the port to Android devices with adb reverse", isOn: $appTools.forwardsToAndroid)
+            Text("On: an app on an Android device dials 127.0.0.1 and Deckhand knows which device it is on. Off: Deckhand makes no reverse (and takes away the one it made); an emulator dials 10.0.2.2, a phone the address of this Mac (it needs the token). A device can say otherwise: right-click its picture › App tools.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            SecureField("Token (optional)", text: $appTools.token)
+            Text("Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With one, any host on the network that knows it can: use it for a phone that reaches the Mac by its address.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            switch appTools.state {
+            case .off: EmptyView()
+            case .listening(let port):
+                Label("Listening on port \(port) · \(appTools.appCount) app\(appTools.appCount == 1 ? "" : "s") connected", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
     }
 
     /// Each tab is its own scrolling form, so the window stays a fixed size however many options a tab has.

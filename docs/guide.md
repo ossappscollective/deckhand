@@ -261,6 +261,66 @@ The **Data** toolbar button (⌥⌘6, or the Data tab of the bottom panel) looks
 
 MCP gets the same through `app_files`, `app_file_read`, `app_file_save` (to a path on this Mac), `app_file_upload`, `app_file_delete`, `app_preferences`, `set_app_preference`, `delete_app_preference`, `app_databases`, `query_app_database` and `execute_app_database`. The tools that change something (`app_file_upload`, `app_file_delete`, `set_app_preference`, `delete_app_preference`, `execute_app_database`) are marked destructive.
 
+### App tools: call functions inside an app
+
+Deckhand sees an app from the outside: its views, text and taps. **App tools** add the inside. A development build of the app connects out to Deckhand and lists functions it offers: open a dialog with given data, go to a route, seed or read its state, check something. An assistant lists them with `app_tools` and runs one with `app_call`, in milliseconds and without tapping through the app; Deckhand still takes the screenshot and sees what the app drew.
+
+Turn it on in **Settings → MCP → App tools** (it is off by default; the port is 8099). The app connects to `ws://127.0.0.1:8099` (an Android emulator can also use `10.0.2.2`) and speaks the [agent-bridge](https://github.com/avas-app/agent-bridge) protocol, so its libraries work, and writing a client for another framework is a small WebSocket program: see [app-tools-protocol.md](app-tools-protocol.md) for the messages, where each kind of device dials and how Deckhand knows which device an app is on (an iOS simulator says its UDID; Deckhand gives each running Android device its own `adb reverse`).
+
+- `app_tools` lists the connected apps with their tools and what they run on (the optional `framework` of the app, such as `nativescript`, or else its `runtime`), optionally for one `device` or `app`; `list_devices` says which devices have an app with tools.
+- `app_call` runs a tool: `tool`, `args` (a list), and `device` or `app` when several apps are connected. A picture that the tool returns comes back as an image.
+- `app_events` lists what apps announced on their own.
+- Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With a token (Settings), any host that knows it can: use it for a real iPhone that reaches the Mac by its address.
+- An app that offers tools can do anything its code can, so ship the client in debug builds only.
+
+#### Connecting an app
+
+Deckhand listens where agent-bridge's own daemon does (port 8099), so the clients of agent-bridge connect to it as they are. In a development build only:
+
+- **React Native, Expo:** `useAgentBridge({ name: 'my-app', transports: [daemonTransport({ url: 'ws://127.0.0.1:8099' })], tools })`, with `daemonTransport` from `@avasapp/agent-bridge`. (`expoTransport()` and `cdpTransport()` go through Metro, not Deckhand.) An Android emulator or phone reaches Deckhand through the `adb reverse` that Deckhand sets up; a simulator uses the Mac's loopback.
+- **Web page:** `useAgentBridge` from `@avasapp/agent-bridge/web` dials `ws://<host of the page>:8099`; the page has to be on `localhost`, or Deckhand needs a token (a page on another origin is refused without one).
+- **Native iOS (Swift `AgentBridge`), native Android (Kotlin `agent-bridge`):** their default is the daemon's address, so start the bridge as their docs say and nothing else is needed (an Android emulator dials `10.0.2.2:8099`, which Deckhand also answers).
+- **NativeScript:** the client in the `tools` of the apps (`app-tools`, `app/dev/agentBridge`) sends `runtime` `ios` or `android`, its `framework` (`nativescript`) and, on a simulator, its `udid`.
+- **Any other language:** the protocol is a few JSON messages over a WebSocket: [app-tools-protocol.md](app-tools-protocol.md).
+
+**Android: with or without `adb reverse`.** By default Deckhand makes an `adb reverse` for each running Android device (a listener of its own for the device, so it knows which device an app is on), and the app dials `127.0.0.1:8099`: nothing to configure. The setting **Forward the port to Android devices with adb reverse** (Settings › MCP › App tools) turns that off for all devices, and a device can say otherwise (right-click its picture › App Tools: Default, On, Off; it is kept by the AVD name of an emulator and the serial of a phone, which do not change between boots). When it is off for a device Deckhand makes no reverse, takes away the one it made (and one left by an earlier run that leads to a port nobody listens on; one to an open port is somebody else's and stays), and stops that device's listener; it looks again within six seconds of a change, and when a device appears. Then:
+
+- **An emulator** dials `10.0.2.2:8099`, which the emulator maps to the loopback of the Mac, so the main listener answers without a token. React Native: `daemonTransport({ url: 'ws://10.0.2.2:8099' })`. The NativeScript client: `startAgentBridge({ host: '10.0.2.2' })`; Android refuses clear text to `10.0.2.2` unless the network security config of the app allows it (oss-weather allows `127.0.0.1` only, which is why its client dials that). Swift and Kotlin clients dial `10.0.2.2:8099` by themselves on an emulator.
+- **A phone** dials the address of the Mac (`ws://192.168.1.5:8099`): the listener is then open to the network, which needs the token (Settings › MCP › App tools) in the app's `hello`.
+- Deckhand finds the emulator an app is on from the connection: the emulator's own process (`qemu-system-… -avd <AVD>`, often `-port <n>`) holds it on the Mac, so the AVD (the id of the device in Deckhand) or the serial binds the app to its device. A connection that comes from no such process (a phone) names no device: with several Android devices `app_call` needs `device` or `app`.
+
+An iOS app that sends no `udid` (their React Native and Swift clients send none) is bound to its simulator anyway: Deckhand looks at the process on the other end of the connection (`lsof`) and reads the simulator from its path (`…/CoreSimulator/Devices/<UDID>/…`). Deckhand does not keep the undo journal of `bridge.restore` across a reload of the app (the `journal` fields of results are ignored, and no `journalAck` is sent): `bridge.restore` works as long as the app is not reloaded.
+
+#### Script flows
+
+A flow file is a small program that calls the tools of the app and checks the result: `*.flow.mjs`, in the format of [agent-bridge](https://github.com/avas-app/agent-bridge) (`docs/flows.md` there), so flows written for it run here unchanged. Deckhand runs them itself, in JavaScriptCore: each call goes straight to the app (no HTTP, no node), a few milliseconds each, and the result is a table of steps with their times.
+
+```js
+export const name = 'option-select';          // optional; scenario / scenarios work too
+export default async ({ step, call, expect, scenarios }) => {
+    await step('open the dialog', 'ui.showOptionSelect', { title: 'Pick one', options });   // step(label, tool, ...args)
+    await expect.text('Beta');                  // also expect.gone, expect.route(path), expect.result(tool, args, match)
+    const lines = String(await call('screen.snapshot')).split('\n');                          // call(tool, ...args) → value
+    await step('pick Beta', 'screen.press', 'Beta');
+};
+```
+
+- **`bridge.restore` runs after every flow**, pass or fail, and a restorer that failed fails the flow; `keep` skips it. A failed flow prints the route and the screen the app has.
+- **`strict`** fails a flow when the app logged an error while it ran (the results of the app carry its `logs`). **`bail`** stops a directory at the first flow that fails. A directory runs its `*.flow.mjs` in name order.
+- **What a flow has:** `call`, `step`, `expect`, `scenarios`, `bridge.tools()`, and the globals `console`, `process.env` (set with `env`; the command line passes every `BRIDGE_*` variable), `setTimeout`, `performance` and `Date`. It cannot `import` (Deckhand says so), and it has no `fetch` or file access.
+- **MCP:** `app_flow_run` with a `path` (a file or a directory) or the `source` of a flow, and `device`, `app`, `strict`, `bail`, `keep`, `env`. It returns the table, and is an error when a flow failed.
+- **Command line:** `deckhand` (install it from **Settings › MCP › Command line tool**, see below) runs flows without an assistant, through the running Deckhand: `deckhand flow run flows/ --device "iPhone 17" --strict --bail`. The exit code is 0 when every flow passed, 1 when one failed and 2 when Deckhand cannot be reached. It reads the port and the token of **Settings › MCP**; `DECKHAND_PORT` and `DECKHAND_TOKEN` override them. Needs `curl` (it is on every Mac).
+- Flows recorded from tools (the **Flow** tab) and script flows are two things: the tab plays recorded steps; script flows run from the command line and MCP.
+
+#### Installing the command line tool
+
+**Settings › MCP › Command line tool** shows whether `deckhand` is installed and whether your shell finds it, and installs it:
+
+- **Install** copies it to `~/.local/bin/deckhand` (a copy, not a link, so moving or updating Deckhand cannot break it; no administrator needed). When Deckhand starts it replaces the copy of a newer version, only while the file still carries Deckhand's marker line. **Update** does the same by hand, and **Uninstall** removes the copy and the lines below. A file called `deckhand` that is not Deckhand's is never replaced or removed.
+- **Add to your PATH**: when `~/.local/bin` is not on the PATH of your login shell (Deckhand asks it with `$SHELL -ilc`, in the background), a disclosure shows the exact lines and the files they go in; **Add to PATH** writes them. It is one block between `# >>> deckhand >>>` and `# <<< deckhand <<<` per file, put once (again is a no-op), and a copy of a file it changes is kept as `<file>.deckhand-backup`. A startup file that is a link to somewhere outside your home is not written (it says so). The files: zsh `~/.zshenv` (read by every zsh, interactive or not); bash the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` that exists (macOS login shells read that one; `~/.bash_profile` is created when none is there) and `~/.bashrc` when it exists; fish `~/.config/fish/conf.d/deckhand.fish`, a file of Deckhand's own; sh, dash and ksh `~/.profile`. Besides your login shell, the other shells that have startup files get the block too. Open a new terminal window afterwards (or `source` the file).
+- **Install for All Programs in `/usr/local/bin`…** asks for the administrator's password (macOS shows its own dialog) and puts the copy where every shell already looks, so no block is needed. Deckhand does not update that copy by itself (it cannot without asking again).
+- If another `deckhand` comes first on your PATH, the section says which.
+
 ### Flows
 
 The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a device and turns it into a test. Press **Record**, then use the device in the mirror, or let an AI assistant drive it through the MCP tools: both end up in the same list. Press **Stop** when done.
@@ -273,6 +333,8 @@ The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a dev
 - **Play:** **Play** does the steps again on the selected device, or from the selected step; right-click → **Play from Here**. The app of the flow is started first. An element is looked for by its id or text where it is *now*, for about two seconds, and the recorded point is the fallback. It stops at the first step that fails and says which.
 - **Export:** a **Maestro** flow (https://maestro.mobile.dev), copied or saved as a `.yaml` file, runs on iOS and Android with `maestro test flow.yaml`. A tap becomes `tapOn` by id (the part after `/` of an Android resource id) or by text, with the characters Maestro reads as a pattern escaped, or by `point` in percent; swipes, text and keys become `swipe`, `inputText` and `pressKey`, and a wait becomes `waitForAnimationToEnd`. A key Maestro has no command for (App Switcher, Escape, the arrows) is left as a comment. **Save Deckhand Flow…** keeps the steps as JSON, which **Open Deckhand Flow…** takes back.
 - An iOS flow and an Android one are not the same (an app's texts and ids differ), so play a flow on the platform it was recorded on. A real iPhone cannot be touched from the Mac, so there is no recording on one.
+
+- **Steps inside the app.** While a flow is recorded on a device, an `app_call` (see *App tools*) to the app on that device is a **Call** step; with `expect` or `contains` it is a **Check** step that fails the flow when the app answers something else. Play does them again, and the file has them as `{"do": "call", "tool": …, "args": […]}` and `{"do": "assert", …, "equals": … | "contains": …}`. Maestro cannot reach the inside of an app, so the export keeps them as comments.
 
 MCP: `flow_record_start` (the app is the one in front unless `app` is given), `flow_record_stop`, `flow_steps`, `flow_export` (`maestro` or `json`; with `path` it is also written to a new file), `flow_import` and `flow_replay`. An assistant can do a task, then call `flow_export` for a test of what it did.
 
@@ -332,6 +394,7 @@ The server is part of the app and works on the same devices and models as the wi
 | Waiting | `wait_for_element`, `wait_for_idle`, `tap_view`, `get_crashes` |
 | Logs | `get_logs` (last lines of the device log, with level, text and app filters) |
 | Network | `network_start`, `network_stop`, `network_requests`, `network_request` (headers and decoded bodies), `network_clear`, `network_conditions`, `network_radios` (switch an Android device's Wi-Fi, mobile data, Bluetooth, NFC or airplane mode, or report them), `network_repair` (bring an emulator's internet back without a restart), `network_repeat`, and the rules `network_mock`, `network_block`, `network_delay`, `network_map_local`, `network_rules`, `network_set_rule`, `network_remove_rule` |
+| App tools | `app_tools`, `app_call`, `app_events` (functions inside a development build of an app that connects to Deckhand) |
 | Sharing | `received_from_devices` (what devices shared to the Mac), `shared_folders` (the Mac folders devices can open); `send_file` and `share_to_app` put something on a device, and `share_to_app` with `com.deckhand.helper` shares from an Android device to the Mac |
 | Camera | `camera_start`, `camera_stop` (iOS simulators), `set_emulator_camera`, `set_virtual_scene_image` (Android emulators) |
 | APK library | `apk_library_list`, `apk_library_add`, `apk_library_install`, `apk_library_remove` |

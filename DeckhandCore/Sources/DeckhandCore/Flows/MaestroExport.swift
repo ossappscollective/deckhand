@@ -34,6 +34,9 @@ public enum MaestroExport {
         case .wait(let ms):
             // Maestro waits for what it needs by itself: until the screen has stopped moving is the nearest to a pause
             return ["- waitForAnimationToEnd:", "    timeout: \(ms)"]
+        case .call, .assertCall:
+            // a function inside the app: Maestro cannot reach it, so it stays a note for the person who reads the test
+            return ["# \(step.summary.replacingOccurrences(of: "\n", with: " ")) (inside the app: no Maestro command)"]
         }
     }
 

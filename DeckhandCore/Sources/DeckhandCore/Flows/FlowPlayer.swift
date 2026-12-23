@@ -6,14 +6,18 @@ public struct FlowPlayer: Sendable {
     let input: DeviceInput
     let screen: DeviceScreen
     let launch: @Sendable (String, Device) async throws -> Void
+    /// Calls a tool of the app on a device, inside it, and says what it answered.
+    let callApp: (@Sendable (Device, String, [JSONValue]) async throws -> JSONValue?)?
     /// How many times an element is looked for, and how long between, before the recorded point is used.
     var attempts = 3
     var pause: Duration = .milliseconds(700)
 
-    public init(input: DeviceInput, screen: DeviceScreen, launch: @escaping @Sendable (String, Device) async throws -> Void) {
+    public init(input: DeviceInput, screen: DeviceScreen, launch: @escaping @Sendable (String, Device) async throws -> Void,
+                callApp: (@Sendable (Device, String, [JSONValue]) async throws -> JSONValue?)? = nil) {
         self.input = input
         self.screen = screen
         self.launch = launch
+        self.callApp = callApp
     }
 
     /// Plays from a step on, telling which one it is on. Stops at the first step that fails, or when the task is cancelled.
@@ -53,7 +57,19 @@ public struct FlowPlayer: Sendable {
             try await input.press(device, key: key)
         case .wait(let ms):
             try await Task.sleep(for: .milliseconds(min(max(ms, 0), FlowRecorder.longestWait)))
+        case .call(let tool, let args):
+            _ = try await call(tool, args, on: device)
+        case .assertCall(let tool, let args, let equals, let contains):
+            let value = try await call(tool, args, on: device)
+            guard FlowStep.meets(value, equals: equals, contains: contains) else {
+                throw FlowAppError("\(tool) answered \(value?.text ?? "nothing"), not what the flow expects")
+            }
         }
+    }
+
+    private func call(_ tool: String, _ args: [JSONValue], on device: Device) async throws -> JSONValue? {
+        guard let callApp else { throw FlowAppError("App tools are not available: turn them on in Settings › MCP › App tools") }
+        return try await callApp(device, tool, args)
     }
 
     /// Where a target is now, in pixels.
@@ -83,4 +99,15 @@ public enum FlowError: Error, Equatable, CustomStringConvertible {
         case .notRecording: "Nothing is being recorded. Start with flow_record_start."
         }
     }
+}
+
+/// A step inside the app that failed, with what to tell the person.
+public struct FlowAppError: Error, LocalizedError, Equatable {
+    public let message: String
+
+    public init(_ message: String) {
+        self.message = message
+    }
+
+    public var errorDescription: String? { message }
 }

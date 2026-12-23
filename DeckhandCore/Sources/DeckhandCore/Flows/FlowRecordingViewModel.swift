@@ -24,6 +24,7 @@ public final class FlowRecordingViewModel {
     private var screen: DeviceScreen?
     private var input: DeviceInput?
     private var launch: (@Sendable (String, Device) async throws -> Void)?
+    private var callApp: (@Sendable (Device, String, [JSONValue]) async throws -> JSONValue?)?
     private var foreground: (@Sendable (Device) async -> String?)?
     private var reader: AndroidHierarchy?
     /// Whether the screen of an Android device is read through the connected reader (milliseconds) and not `uiautomator dump`.
@@ -39,7 +40,9 @@ public final class FlowRecordingViewModel {
     /// What recording and playing need: set once by whoever builds the app's services.
     public func attach(screen: DeviceScreen, input: DeviceInput, reader: AndroidHierarchy? = nil,
                        launch: @escaping @Sendable (String, Device) async throws -> Void,
+                       callApp: (@Sendable (Device, String, [JSONValue]) async throws -> JSONValue?)? = nil,
                        foreground: @escaping @Sendable (Device) async -> String?) {
+        self.callApp = callApp
         self.reader = reader
         self.screen = screen
         self.input = input
@@ -168,6 +171,16 @@ public final class FlowRecordingViewModel {
         case .type(let text): recorder.type(text)
         case .key(let key): recorder.key(key)
         }
+        changed()
+    }
+
+    /// A tool that an assistant called inside the app of the device being recorded, as a step. With `expecting`, a check of its answer.
+    public func noteAppCall(tool: String, args: [JSONValue], on device: Device, equals: JSONValue? = nil, contains: String? = nil) {
+        guard accepts(device) else { return }
+        recorder.notesPauses = false
+        defer { recorder.notesPauses = true }
+        recorder.appCall(equals != nil || contains != nil
+            ? .assertCall(tool: tool, args: args, equals: equals, contains: contains) : .call(tool: tool, args: args))
         changed()
     }
 
@@ -302,13 +315,13 @@ public final class FlowRecordingViewModel {
         }
         isPlaying = true
         message = nil
-        let player = FlowPlayer(input: input, screen: screen, launch: launch)
+        let player = FlowPlayer(input: input, screen: screen, launch: launch, callApp: callApp)
         let opening = opening(for: steps, from: first)
         playTask = Task { [weak self] in
             // elements are looked for on the screen: with the reader that takes no time
             let started = await self?.startReaderForPlaying(device) ?? false
             do {
-                if let opening { try await launch(opening, device); try await Task.sleep(for: .seconds(1)) }
+                if let opening, let self { try await launch(opening, device); try await self.waitUntilInFront(opening, on: device) }
                 try await player.play(steps, on: device, from: first) { index in
                     Task { @MainActor in self?.playing = index }
                 }
@@ -334,15 +347,35 @@ public final class FlowRecordingViewModel {
 
     /// A flow of an app that does not start it itself is played with the app started, as the exported test does.
     private func opening(for steps: [FlowStep], from first: Int) -> String? {
-        guard first == 0, let app, !steps.contains(where: { if case .launch = $0 { true } else { false } }) else { return nil }
+        guard first == 0, let app, !steps.contains(where: { if case .launch = $0 { true } else { false } }),
+              steps.contains(where: \.touchesScreen) else { return nil }
         return app
+    }
+
+    /// Waits until `app` is the app in front, as far as two seconds, instead of a fixed second: a flow that starts an app that is
+    /// ready sooner does not wait, and one that is slower is carried by the player's own wait for the element it taps.
+    private func waitUntilInFront(_ app: String, on device: Device) async throws {
+        guard let foreground else {
+            try await Task.sleep(for: .seconds(1))
+            return
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            guard let front = await foreground(device) else {
+                // the device does not say which app is in front: a second, as before
+                try await Task.sleep(for: .seconds(1))
+                return
+            }
+            if front == app { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// Plays and waits for the end, with the same result: what the MCP tool answers with.
     public func playAndWait(on device: Device) async throws -> Int {
         guard let screen, let input, let launch else { throw FlowError.notRecording }
         let steps = steps
-        let player = FlowPlayer(input: input, screen: screen, launch: launch)
+        let player = FlowPlayer(input: input, screen: screen, launch: launch, callApp: callApp)
         isPlaying = true
         let started = await startReaderForPlaying(device)
         defer {
@@ -352,7 +385,7 @@ public final class FlowRecordingViewModel {
         }
         if let opening = opening(for: steps, from: 0) {
             try await launch(opening, device)
-            try await Task.sleep(for: .seconds(1))
+            try await waitUntilInFront(opening, on: device)
         }
         try await player.play(steps, on: device) { index in
             Task { @MainActor in self.playing = index }

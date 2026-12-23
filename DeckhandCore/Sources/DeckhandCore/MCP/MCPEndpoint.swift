@@ -19,15 +19,38 @@ public enum MCPToken {
 public struct MCPEndpoint: Sendable {
     public static let path = "/mcp"
 
+    /// The second URL, for `deckhand flow run`: POST a JSON request, get the table of the flows as text (HTTP 200 when every flow
+    /// passed, 422 when one failed).
+    public static let flowPath = "/flow/run"
+
     private let server: MCPServer
     private let token: @Sendable () -> String
+    private let flows: (@Sendable (Data) async -> (text: String, passed: Bool))?
+    /// Why what an assistant asks is refused now (paused, read-only), or nil.
+    private let refusal: @Sendable () -> String?
 
-    public init(server: MCPServer, token: @escaping @Sendable () -> String) {
+    public init(server: MCPServer, token: @escaping @Sendable () -> String,
+                flows: (@Sendable (Data) async -> (text: String, passed: Bool))? = nil, refusal: @escaping @Sendable () -> String? = { nil }) {
         self.server = server
         self.token = token
+        self.flows = flows
+        self.refusal = refusal
     }
 
     public func handle(_ request: LocalHTTPRequest) async -> LocalHTTPResponse {
+        if request.path == Self.flowPath, let flows {
+            guard isLocal(host: request.headers.value(for: "Host")), request.headers.value(for: "Origin") == nil else {
+                return .text("Unexpected Host or Origin", status: 403)
+            }
+            guard isAuthorized(request.headers.value(for: "Authorization")) else {
+                return .text("Send the token from Deckhand's settings as “Authorization: Bearer <token>”", status: 401,
+                             headers: [HTTPHeader("WWW-Authenticate", "Bearer")])
+            }
+            guard request.method == "POST" else { return .text("Use POST", status: 405, headers: [HTTPHeader("Allow", "POST")]) }
+            if let reason = refusal() { return .text(reason, status: 403) }
+            let outcome = await flows(request.body)
+            return .text(outcome.text + "\n", status: outcome.passed ? 200 : 422)
+        }
         guard request.path == Self.path || request.path.hasPrefix(Self.path + "?") else {
             return .text("Not found. The MCP endpoint is \(Self.path)", status: 404)
         }

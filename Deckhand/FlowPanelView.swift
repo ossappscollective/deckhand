@@ -209,6 +209,8 @@ struct FlowPanelView: View {
         case .type: "keyboard"
         case .key: "button.programmable"
         case .wait: "clock"
+        case .call: "bolt"
+        case .assertCall: "checkmark.seal"
         }
     }
 

@@ -8,7 +8,16 @@ extension DeckhandMCP {
                         + "state (stopped, booting, running). Every other tool takes one of these as its “device”.",
                     readOnly: true) { _ in
                 await devices.refresh()
-                let all = await allDevices().map(Self.describe)
+                let running = await allDevices()
+                let apps = inApp?.apps() ?? []
+                let all = running.map { device -> JSONValue in
+                    let described = Self.describe(device)
+                    let names = apps.filter { $0.fits(device) }.map { app in app.runtime.map { "\(app.name) (\($0))" } ?? app.name }
+                    guard !names.isEmpty, var entry = described.object else { return described }
+                    // the apps that offer tools (app_tools), which are on this device or may be
+                    entry["apps_with_tools"] = .array(names.map { .string($0) })
+                    return .object(entry)
+                }
                 var errors: [String] = []
                 for error in await [devices.iosError, devices.androidError, devices.physicalError] { if let error { errors.append(error) } }
                 var result: [String: JSONValue] = ["devices": .array(all)]
