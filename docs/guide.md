@@ -267,7 +267,7 @@ Deckhand sees an app from the outside: its views, text and taps. **App tools** a
 
 Turn it on in **Settings → MCP → App tools** (it is off by default; the port is 8099). The app connects to `ws://127.0.0.1:8099` (an Android emulator can also use `10.0.2.2`) and speaks the [agent-bridge](https://github.com/avas-app/agent-bridge) protocol, so its libraries work, and writing a client for another framework is a small WebSocket program: see [app-tools-protocol.md](app-tools-protocol.md) for the messages, where each kind of device dials and how Deckhand knows which device an app is on (an iOS simulator says its UDID; Deckhand gives each running Android device its own `adb reverse`).
 
-- `app_tools` lists the connected apps with their tools, optionally for one `device` or `app`; `list_devices` says which devices have an app with tools.
+- `app_tools` lists the connected apps with their tools and what they run on (the optional `framework` of the app, such as `nativescript`, or else its `runtime`), optionally for one `device` or `app`; `list_devices` says which devices have an app with tools.
 - `app_call` runs a tool: `tool`, `args` (a list), and `device` or `app` when several apps are connected. A picture that the tool returns comes back as an image.
 - `app_events` lists what apps announced on their own.
 - Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With a token (Settings), any host that knows it can: use it for a real iPhone that reaches the Mac by its address.

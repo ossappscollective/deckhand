@@ -35,6 +35,30 @@ struct AppToolsProtocolTests {
         #expect(value.pin == "demo|ios|nativescript")
     }
 
+    @Test func theFrameworkIsTheRuntimeLabelOfAnApp() throws {
+        let device: JSONValue = ["deviceId": "d1", "name": "demo", "platform": "ios", "runtime": "ios", "framework": "nativescript", "tools": []]
+        guard case .hello(let value) = try AppToolsCodec.decode(hello(device: device)) else { Issue.record("not a hello"); return }
+        #expect(value.runtime == "ios")
+        #expect(value.framework == "nativescript")
+        #expect(value.runtimeLabel == "nativescript")
+        #expect(value.pin == "demo|ios|nativescript")
+    }
+
+    @Test func theRuntimeIsTheLabelWithoutAFramework() throws {
+        // any text is a runtime, not only the ones agent-bridge knows
+        let device: JSONValue = ["deviceId": "d1", "name": "demo", "platform": "ios", "runtime": "flutter", "framework": "", "tools": []]
+        guard case .hello(let value) = try AppToolsCodec.decode(hello(device: device)) else { Issue.record("not a hello"); return }
+        #expect(value.framework == nil)
+        #expect(value.runtimeLabel == "flutter")
+        #expect(value.pin == "demo|ios|flutter")
+    }
+
+    @Test func aLongFrameworkIsCut() throws {
+        let device: JSONValue = ["deviceId": "d1", "name": "demo", "platform": "ios", "framework": .string(String(repeating: "x", count: 500)), "tools": []]
+        guard case .hello(let value) = try AppToolsCodec.decode(hello(device: device)) else { Issue.record("not a hello"); return }
+        #expect(value.framework?.count == AppToolsCodec.maxLabelLength)
+    }
+
     @Test func refusesAnotherVersion() {
         #expect(throws: AppToolsFrameError(code: .protocolVersion, message: "This Deckhand speaks protocol 1, the app 2")) {
             try AppToolsCodec.decode(hello(version: 2))
@@ -126,6 +150,32 @@ struct AppToolsServerTests {
         #expect(listed.tools.map(\.name) == ["ping", "nav.go"])
         app.close()
         #expect(await eventually { server.apps().isEmpty })
+    }
+
+    @Test func listsTheFrameworkOfAnApp() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let app = FakeToolsApp(port: port)
+        try await app.hello(runtime: "ios", framework: "nativescript")
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        #expect(server.apps()[0].runtime == "nativescript")
+    }
+
+    @Test func keepsTwoAppsOfTheSameNameWithAnotherFramework() async throws {
+        let server = AppToolsServer(replacementWait: 0.3)
+        let port = try await server.listen()
+        defer { server.stop() }
+        let first = FakeToolsApp(port: port)
+        try await first.hello(id: "one", framework: "nativescript")
+        _ = await first.receive()
+        let second = FakeToolsApp(port: port)
+        try await second.hello(id: "two", framework: "flutter")
+        _ = await second.receive()
+        // the first says nothing, and is not asked: another framework is not the same app
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(Set(server.apps().map(\.id)) == ["one", "two"])
     }
 
     @Test func callsAToolAndReturnsTheValue() async throws {

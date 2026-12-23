@@ -36,27 +36,36 @@ public struct AppToolsHello: Equatable, Sendable {
     public var name: String
     /// `ios`, `android`, `web`…
     public var platform: String
+    /// Any text: `rn`, `ios`, `flutter`…
     public var runtime: String?
+    /// Ours, not part of the protocol: the framework of the app (`nativescript`), for a client whose `runtime` has to be one that
+    /// the agent-bridge daemon knows (`ios`, `android`…). It is what the app is called when it is set.
+    public var framework: String?
     public var origin: String?
     /// Ours, not part of the protocol: the id of the iOS simulator the app runs on (`SIMULATOR_UDID`), which says the device.
     public var udid: String?
     public var tools: [AppToolInfo]
 
     public init(token: String? = nil, deviceId: String, installId: String? = nil, name: String, platform: String,
-                runtime: String? = nil, origin: String? = nil, udid: String? = nil, tools: [AppToolInfo] = []) {
+                runtime: String? = nil, framework: String? = nil, origin: String? = nil, udid: String? = nil,
+                tools: [AppToolInfo] = []) {
         self.token = token
         self.deviceId = deviceId
         self.installId = installId
         self.name = name
         self.platform = platform
         self.runtime = runtime
+        self.framework = framework
         self.origin = origin
         self.udid = udid
         self.tools = tools
     }
 
+    /// What the app runs on, as it is shown: its framework, or its runtime.
+    public var runtimeLabel: String? { framework ?? runtime }
+
     /// How the same app is found again after a reload or a restart.
-    public var pin: String { "\(name)|\(platform)|\(runtime ?? "")" }
+    public var pin: String { "\(name)|\(platform)|\(runtimeLabel ?? "")" }
 }
 
 /// The answer to one call.
@@ -113,6 +122,7 @@ public enum AppToolsCodec {
     public static let protocolVersion = 1
     public static let maxFrameBytes = 16 * 1024 * 1024
     public static let maxHelloBytes = 64 * 1024
+    public static let maxLabelLength = 64
 
     public static func decode(_ data: Data) throws -> AppToolsIncoming {
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: data), value.object != nil else {
@@ -162,8 +172,14 @@ public enum AppToolsCodec {
             throw AppToolsFrameError(code: .badMessage, message: "hello needs a device with a deviceId, name, platform and tools")
         }
         return AppToolsHello(token: value["token"]?.string, deviceId: deviceId, installId: device["installId"]?.string, name: name,
-                             platform: platform, runtime: device["runtime"]?.string, origin: device["origin"]?.string,
-                             udid: device["udid"]?.string, tools: tools)
+                             platform: platform, runtime: label(device["runtime"]), framework: label(device["framework"]),
+                             origin: device["origin"]?.string, udid: device["udid"]?.string, tools: tools)
+    }
+
+    /// A runtime or a framework: any text that is not empty, cut to a length that fits a list.
+    private static func label(_ value: JSONValue?) -> String? {
+        guard let text = value?.string, !text.isEmpty else { return nil }
+        return String(text.prefix(maxLabelLength))
     }
 
     // MARK: What the daemon sends

@@ -6,6 +6,7 @@ public struct AppToolsApp: Equatable, Sendable {
     public var id: String
     public var name: String
     public var platform: String
+    /// What the app runs on: its framework (`nativescript`) when it says one, else its runtime.
     public var runtime: String?
     /// The iOS simulator the app says it runs on.
     public var udid: String?
@@ -20,6 +21,7 @@ public struct AppToolsEvent: Equatable, Sendable {
     public var date: Date
     public var appId: String
     public var appName: String
+    public var appRuntime: String?
     public var name: String
     public var data: JSONValue?
 }
@@ -277,7 +279,7 @@ public final class AppToolsServer: @unchecked Sendable {
         case .result(let result):
             complete(result, from: peer)
         case .event(let name, let data):
-            recentEvents.append(AppToolsEvent(date: Date(), appId: hello.deviceId, appName: hello.name, name: name, data: data))
+            recentEvents.append(AppToolsEvent(date: Date(), appId: hello.deviceId, appName: hello.name, appRuntime: hello.runtimeLabel, name: name, data: data))
             if recentEvents.count > Self.maxEvents { recentEvents.removeFirst(recentEvents.count - Self.maxEvents) }
         }
     }
@@ -397,7 +399,7 @@ public final class AppToolsServer: @unchecked Sendable {
         queue.sync {
             peers.values.compactMap { peer in
                 guard let hello = peer.hello, !peer.closed else { return nil }
-                return AppToolsApp(id: hello.deviceId, name: hello.name, platform: hello.platform, runtime: hello.runtime,
+                return AppToolsApp(id: hello.deviceId, name: hello.name, platform: hello.platform, runtime: hello.runtimeLabel,
                                    udid: hello.udid, boundDeviceId: peer.boundDeviceId, tools: peer.tools, connectedAt: peer.connectedAt)
             }
             .sorted { $0.connectedAt < $1.connectedAt }

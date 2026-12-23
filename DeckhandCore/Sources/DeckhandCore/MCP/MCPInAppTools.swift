@@ -75,7 +75,8 @@ extension DeckhandMCP {
                 guard !events.isEmpty else { return .text("No app has announced anything since Deckhand started.") }
                 let formatter = ISO8601DateFormatter()
                 return .text(events.map { event in
-                    var line = "\(formatter.string(from: event.date))  \(event.appName)  \(event.name)"
+                    let app = event.appRuntime.map { "\(event.appName) (\($0))" } ?? event.appName
+                    var line = "\(formatter.string(from: event.date))  \(app)  \(event.name)"
                     if let data = event.data { line += "  " + data.text }
                     return line
                 }.joined(separator: "\n"))

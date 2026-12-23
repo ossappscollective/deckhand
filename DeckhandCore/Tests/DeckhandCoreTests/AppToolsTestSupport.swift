@@ -37,10 +37,12 @@ final class FakeToolsApp: @unchecked Sendable {
         }
     }
 
-    func hello(id: String = "d1", name: String = "demo", platform: String = "ios", udid: String? = nil, token: String? = nil,
-               tools: [String] = ["ping", "nav.go"]) async throws {
+    func hello(id: String = "d1", name: String = "demo", platform: String = "ios", runtime: String? = nil, framework: String? = nil,
+               udid: String? = nil, token: String? = nil, tools: [String] = ["ping", "nav.go"]) async throws {
         var device: [String: JSONValue] = ["deviceId": .string(id), "name": .string(name), "platform": .string(platform), "protocol": 1,
                                            "tools": .array(tools.map { ["name": .string($0)] })]
+        if let runtime { device["runtime"] = .string(runtime) }
+        if let framework { device["framework"] = .string(framework) }
         if let udid { device["udid"] = .string(udid) }
         var frame: [String: JSONValue] = ["type": "hello", "protocolVersion": 1, "device": .object(device)]
         if let token { frame["token"] = .string(token) }

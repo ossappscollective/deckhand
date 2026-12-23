@@ -12,7 +12,7 @@ extension DeckhandMCP {
                 let apps = inApp?.apps() ?? []
                 let all = running.map { device -> JSONValue in
                     let described = Self.describe(device)
-                    let names = apps.filter { $0.fits(device) }.map(\.name)
+                    let names = apps.filter { $0.fits(device) }.map { app in app.runtime.map { "\(app.name) (\($0))" } ?? app.name }
                     guard !names.isEmpty, var entry = described.object else { return described }
                     // the apps that offer tools (app_tools), which are on this device or may be
                     entry["apps_with_tools"] = .array(names.map { .string($0) })

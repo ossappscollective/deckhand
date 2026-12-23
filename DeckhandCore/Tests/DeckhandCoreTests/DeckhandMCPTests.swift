@@ -968,6 +968,25 @@ struct DeckhandMCPAppToolsTests {
         #expect(try await harness.call("app_tools", ["device": "SIM-1"]).text.contains("weather"))
     }
 
+    @Test("the framework of an app is its runtime in app_tools, list_devices and app_events")
+    func showsTheFramework() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(name: "weather", runtime: "ios", framework: "nativescript", udid: "SIM-1")
+        _ = await app.receive()
+        try await app.send(["type": "event", "name": "route"])
+        #expect(await eventually { server.apps().count == 1 && !server.events().isEmpty })
+        let listed = try await harness.call("app_tools")
+        let apps = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(listed.text.utf8))["apps"]?.array)
+        #expect(apps[0]["runtime"] == "nativescript")
+        let devices = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(try await harness.call("list_devices").text.utf8))["devices"]?.array)
+        #expect(devices.first { $0["id"] == "SIM-1" }?["apps_with_tools"] == ["weather (nativescript)"])
+        #expect(try await harness.call("app_events").text.contains("weather (nativescript)  route"))
+    }
+
     @Test("list_devices says which devices have an app with tools")
     func listDevicesMentionsApps() async throws {
         let server = AppToolsServer()

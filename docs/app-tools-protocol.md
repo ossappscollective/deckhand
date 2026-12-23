@@ -34,11 +34,14 @@ An app that names no device fits any device of its platform. When several apps f
 ```json
 { "type": "hello", "protocolVersion": 1, "token": "optional",
   "device": { "deviceId": "random, new at every start", "installId": "optional", "name": "my-app",
-              "platform": "ios", "runtime": "nativescript", "udid": "optional, ours: the simulator",
+              "platform": "ios", "runtime": "ios", "framework": "optional, ours: nativescript",
+              "udid": "optional, ours: the simulator",
               "protocol": 1, "tools": [{ "name": "nav.go", "description": "Opens a route" }] } }
 ```
 
-`name`, `platform` and `runtime` are the app's **pin**. When an app connects with the pin of one that is connected, Deckhand sends the older one `listTools` and drops it if no `toolsChanged` comes back within 2 seconds (a reload makes a new `deviceId`; two simulators running the same app answer and both stay). A `hello` with the `deviceId` of a connected app gets the same question first: if that app answers, the new one is refused with `duplicate`.
+`runtime` is any text. agent-bridge's own daemon only takes `rn`, `nitroui`, `ios`, `android` and `web`, so a client of another framework that has to work with it too sends one of those and says the framework in `framework` (any text, cut at 64 characters; unknown fields are ignored by other daemons). Deckhand shows the `framework` as the runtime of the app in `app_tools`, `list_devices` (`apps_with_tools`) and `app_events`, and the `runtime` when there is none.
+
+`name`, `platform` and the `framework` (or the `runtime` when there is none) are the app's **pin**: two apps of the same name that run on another framework do not replace each other. When an app connects with the pin of one that is connected, Deckhand sends the older one `listTools` and drops it if no `toolsChanged` comes back within 2 seconds (a reload makes a new `deviceId`; two simulators running the same app answer and both stay). A `hello` with the `deviceId` of a connected app gets the same question first: if that app answers, the new one is refused with `duplicate`.
 
 `result`: the answer to one `call`: `{ "type": "result", "id", "from": <deviceId>, "ok": true, "value": <any JSON>, "ms": 3 }`, or `"ok": false, "error": "…"`. Optional `logs` (`[{ "level": "error", "message": "…" }]`, errors the app logged since its last answer) are shown to the assistant. An answer for a call that belongs to another app is ignored.
 
