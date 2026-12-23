@@ -150,3 +150,37 @@ struct LocalHTTPServerTests {
         #expect(answer["result"]?["content"]?.array?.first?["text"] == "yo")
     }
 }
+
+@Suite("Flow endpoint")
+struct FlowEndpointTests {
+    private func flowEndpoint(passes: Bool = true, refusal: String? = nil) -> MCPEndpoint {
+        MCPEndpoint(server: MCPServer(name: "deckhand", version: "1", tools: []), token: { "secret" },
+                    flows: { body in (String(decoding: body, as: UTF8.self), passes) }, refusal: { refusal })
+    }
+
+    @Test("a flow run with the token is answered with the table, 200 when it passed and 422 when it did not")
+    func answers() async {
+        let passed = await flowEndpoint().handle(post(Data(#"{"path":"/f"}"#.utf8), path: "/flow/run"))
+        #expect(passed.status == 200)
+        #expect(String(decoding: passed.body, as: UTF8.self) == "{\"path\":\"/f\"}\n")
+        #expect(await flowEndpoint(passes: false).handle(post(path: "/flow/run")).status == 422)
+    }
+
+    @Test("it wants the token, this Mac's own Host, no Origin, a POST, and an assistant that is not paused")
+    func refuses() async {
+        let endpoint = flowEndpoint()
+        #expect(await endpoint.handle(post(path: "/flow/run", token: nil)).status == 401)
+        #expect(await endpoint.handle(post(path: "/flow/run", token: "wrong")).status == 401)
+        #expect(await endpoint.handle(post(path: "/flow/run", host: "evil.example")).status == 403)
+        #expect(await endpoint.handle(post(path: "/flow/run", origin: "http://localhost:3000")).status == 403)
+        var get = post(path: "/flow/run")
+        get.method = "GET"
+        #expect(await endpoint.handle(get).status == 405)
+        #expect(await flowEndpoint(refusal: "AI is paused in Deckhand").handle(post(path: "/flow/run")).status == 403)
+    }
+
+    @Test("without a flow runner the path does not exist")
+    func notThere() async {
+        #expect(await endpoint().handle(post(path: "/flow/run")).status == 404)
+    }
+}

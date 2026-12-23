@@ -39,13 +39,15 @@ public enum AppToolsError: Error, Equatable, Sendable, CustomStringConvertible {
     case timeout(String)
     /// The tool ran and said no.
     case failed(String)
+    /// The same, with the errors the app logged since its previous answer.
+    case failedWithLogs(String, [JSONValue])
 
     public var description: String {
         switch self {
         case .notConnected(let id): "No app “\(id)” is connected"
         case .disconnected: "The app disconnected before it answered"
         case .timeout(let tool): "“\(tool)” did not answer in time"
-        case .failed(let message): message
+        case .failed(let message), .failedWithLogs(let message, _): message
         }
     }
 }
@@ -453,7 +455,8 @@ public final class AppToolsServer: @unchecked Sendable {
         if result.ok {
             call.continuation.resume(returning: AppToolsCallResult(value: result.value, milliseconds: result.milliseconds, logs: result.logs))
         } else {
-            call.continuation.resume(throwing: AppToolsError.failed(result.error ?? "The tool failed"))
+            let message = result.error ?? "The tool failed"
+            call.continuation.resume(throwing: result.logs.isEmpty ? AppToolsError.failed(message) : AppToolsError.failedWithLogs(message, result.logs))
         }
     }
 }

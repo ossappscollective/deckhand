@@ -1,0 +1,93 @@
+#!/bin/bash
+# The command line of Deckhand. It talks to the running Deckhand (Settings › MCP must be on, for the address and the token).
+#
+#   deckhand flow run <file|directory> [--device <device>] [--app <app>] [--strict] [--bail] [--keep] [--env KEY=VALUE]...
+#
+# Runs flow files (*.flow.mjs, the agent-bridge format) against an app that has connected to Deckhand (App tools). Prints the table of
+# steps; the exit code is 0 when every flow passed, 1 when one failed, 2 when Deckhand could not be reached. Every BRIDGE_* variable of
+# the shell is passed to the flows as process.env.
+#
+# The address and the token come from Deckhand's settings; DECKHAND_PORT and DECKHAND_TOKEN override them.
+set -u
+
+domain="com.ossappscollective.Deckhand"
+
+json_escape() {
+    local text=$1
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=${text//$'\n'/\\n}
+    text=${text//$'\t'/\\t}
+    printf '%s' "$text"
+}
+
+usage() {
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+}
+
+[ "${1:-}" = "flow" ] && [ "${2:-}" = "run" ] || usage
+shift 2
+
+target=""
+device=""
+app=""
+flags=""
+env_json=""
+
+add_env() {
+    local key=${1%%=*}
+    local value=${1#*=}
+    env_json="${env_json}${env_json:+,}\"$(json_escape "$key")\":\"$(json_escape "$value")\""
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --device) device=${2:?--device needs a device}; shift 2 ;;
+        --app) app=${2:?--app needs an app}; shift 2 ;;
+        --strict) flags="${flags},\"strict\":true"; shift ;;
+        --bail) flags="${flags},\"bail\":true"; shift ;;
+        --keep) flags="${flags},\"keep\":true"; shift ;;
+        --env) add_env "${2:?--env needs KEY=VALUE}"; shift 2 ;;
+        -h|--help) usage ;;
+        -*) echo "deckhand: unknown option $1" >&2; exit 2 ;;
+        *) target=$1; shift ;;
+    esac
+done
+[ -n "$target" ] || usage
+
+while IFS='=' read -r key value; do
+    case "$key" in BRIDGE_*) add_env "$key=$value" ;; esac
+done < <(env)
+
+if [ -d "$target" ]; then
+    target=$(cd "$target" && pwd)
+else
+    target="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
+fi
+
+port=${DECKHAND_PORT:-$(defaults read "$domain" mcpPort 2>/dev/null || echo 8765)}
+token=${DECKHAND_TOKEN:-$(defaults read "$domain" mcpToken 2>/dev/null || true)}
+if [ -z "$token" ]; then
+    echo "deckhand: no token: turn on Settings › MCP › Let AI assistants drive devices, or set DECKHAND_TOKEN" >&2
+    exit 2
+fi
+
+body="{\"path\":\"$(json_escape "$target")\"${flags}"
+[ -n "$device" ] && body="${body},\"device\":\"$(json_escape "$device")\""
+[ -n "$app" ] && body="${body},\"app\":\"$(json_escape "$app")\""
+[ -n "$env_json" ] && body="${body},\"env\":{${env_json}}"
+body="${body}}"
+
+status=$(curl -sS --max-time 1800 -o /dev/stdout -w '\n%{http_code}' -X POST "http://127.0.0.1:${port}/flow/run" \
+    -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' --data-binary "$body") || {
+    echo "deckhand: Deckhand is not reachable on port ${port}" >&2
+    exit 2
+}
+code=${status##*$'\n'}
+printf '%s\n' "${status%$'\n'*}"
+case "$code" in
+    200) exit 0 ;;
+    422) exit 1 ;;
+    *) exit 2 ;;
+esac

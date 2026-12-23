@@ -273,6 +273,27 @@ Turn it on in **Settings → MCP → App tools** (it is off by default; the port
 - Without a token only this Mac's own processes can connect, and a web page of another origin is refused. With a token (Settings), any host that knows it can: use it for a real iPhone that reaches the Mac by its address.
 - An app that offers tools can do anything its code can, so ship the client in debug builds only.
 
+#### Script flows
+
+A flow file is a small program that calls the tools of the app and checks the result: `*.flow.mjs`, in the format of [agent-bridge](https://github.com/avas-app/agent-bridge) (`docs/flows.md` there), so flows written for it run here unchanged. Deckhand runs them itself, in JavaScriptCore: each call goes straight to the app (no HTTP, no node), a few milliseconds each, and the result is a table of steps with their times.
+
+```js
+export const name = 'option-select';          // optional; scenario / scenarios work too
+export default async ({ step, call, expect, scenarios }) => {
+    await step('open the dialog', 'ui.showOptionSelect', { title: 'Pick one', options });   // step(label, tool, ...args)
+    await expect.text('Beta');                  // also expect.gone, expect.route(path), expect.result(tool, args, match)
+    const lines = String(await call('screen.snapshot')).split('\n');                          // call(tool, ...args) → value
+    await step('pick Beta', 'screen.press', 'Beta');
+};
+```
+
+- **`bridge.restore` runs after every flow**, pass or fail, and a restorer that failed fails the flow; `keep` skips it. A failed flow prints the route and the screen the app has.
+- **`strict`** fails a flow when the app logged an error while it ran (the results of the app carry its `logs`). **`bail`** stops a directory at the first flow that fails. A directory runs its `*.flow.mjs` in name order.
+- **What a flow has:** `call`, `step`, `expect`, `scenarios`, `bridge.tools()`, and the globals `console`, `process.env` (set with `env`; the command line passes every `BRIDGE_*` variable), `setTimeout`, `performance` and `Date`. It cannot `import` (Deckhand says so), and it has no `fetch` or file access.
+- **MCP:** `app_flow_run` with a `path` (a file or a directory) or the `source` of a flow, and `device`, `app`, `strict`, `bail`, `keep`, `env`. It returns the table, and is an error when a flow failed.
+- **Command line:** `scripts/deckhand` of this repository (copy or link it somewhere on your `PATH`, `chmod +x`) runs flows without an assistant, through the running Deckhand: `deckhand flow run flows/ --device "iPhone 17" --strict --bail`. The exit code is 0 when every flow passed, 1 when one failed and 2 when Deckhand cannot be reached. It reads the port and the token of **Settings › MCP**; `DECKHAND_PORT` and `DECKHAND_TOKEN` override them. Needs `curl` (it is on every Mac).
+- Flows recorded from tools (the **Flow** tab) and script flows are two things: the tab plays recorded steps; script flows run from the command line and MCP.
+
 ### Flows
 
 The **Flow** tab of the bottom panel (⌥⌘8) writes down what is done on a device and turns it into a test. Press **Record**, then use the device in the mirror, or let an AI assistant drive it through the MCP tools: both end up in the same list. Press **Stop** when done.

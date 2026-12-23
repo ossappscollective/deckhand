@@ -97,6 +97,7 @@ public struct DeckhandMCP: Sendable {
         all += apkTools()
         all += sharingTools()
         all += inAppTools()
+        all += scriptFlowTools()
         return MCPServer(name: "deckhand", version: version, instructions: Self.instructions, tools: all, gate: gate)
     }
 

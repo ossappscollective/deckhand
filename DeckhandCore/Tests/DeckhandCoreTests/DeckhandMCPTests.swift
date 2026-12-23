@@ -1204,6 +1204,64 @@ struct DeckhandMCPAppToolsTests {
         #expect(try await harness.call("flow_record_stop").text.hasPrefix("Recorded 0 steps."))
     }
 
+    @Test("app_flow_run runs a flow file against the app, and a directory in order with bail")
+    func runsScriptFlows() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(platform: "android", tools: ["ui.go", "ui.fail", "bridge.restore"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        let answers = answering(app, ["ui.go": "ok", "bridge.restore": [:]])
+        defer { answers.cancel(); app.close() }
+
+        let inline = try await harness.call("app_flow_run", ["source": "export default async ({ step }) => { await step('go there', 'ui.go', 1); };"])
+        #expect(!inline.isError, "\(inline.text)")
+        #expect(inline.text.contains("01 go there"))
+        #expect(inline.text.contains("02 restore"))
+        #expect(inline.text.contains("2 steps"))
+
+        let directory = NSTemporaryDirectory() + "flows-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        try "export default async ({ step }) => { await step('first', 'ui.go'); };".write(toFile: directory + "/a.flow.mjs", atomically: true, encoding: .utf8)
+        try "export default async () => { throw new Error('second broke'); };".write(toFile: directory + "/b.flow.mjs", atomically: true, encoding: .utf8)
+        try "export default async ({ step }) => { await step('third', 'ui.go'); };".write(toFile: directory + "/c.flow.mjs", atomically: true, encoding: .utf8)
+        let bailed = try await harness.call("app_flow_run", ["path": .string(directory), "bail": true])
+        #expect(bailed.isError)
+        #expect(bailed.text.contains("   FAILED: second broke"))
+        #expect(bailed.text.contains("3 flows: 1 passed, 1 failed, 1 skipped"))
+
+        let missing = try await harness.call("app_flow_run", ["path": .string(directory + "/nope")])
+        #expect(missing.isError)
+        #expect(missing.text.contains("does not exist"))
+        #expect(try await harness.call("app_flow_run").isError)
+    }
+
+    @Test("a flow of the endpoint is run in the app the request names")
+    func flowRunnerOfTheEndpoint() async throws {
+        let server = AppToolsServer()
+        let port = try await server.listen()
+        defer { server.stop() }
+        let harness = await Harness(inApp: server)
+        let app = FakeToolsApp(port: port)
+        try await app.hello(tools: ["ui.go"])
+        _ = await app.receive()
+        #expect(await eventually { server.apps().count == 1 })
+        let answers = answering(app, ["ui.go": "ok"])
+        defer { answers.cancel(); app.close() }
+        let run = harness.mcp.flowRunner()
+        let body = try JSONEncoder().encode(["source": "export default async ({ step }) => { await step('go', 'ui.go'); };"])
+        let outcome = await run(body)
+        #expect(outcome.passed, "\(outcome.text)")
+        #expect(outcome.text.contains("01 go"))
+        let bad = await run(Data("not json".utf8))
+        #expect(!bad.passed)
+        #expect(bad.text.contains("path or a source"))
+    }
+
     @Test("the tools are not offered when Deckhand has no app channel")
     func notOffered() async throws {
         let harness = await Harness()
