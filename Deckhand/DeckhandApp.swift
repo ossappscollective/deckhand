@@ -24,6 +24,7 @@ struct DeckhandApp: App {
     @State private var installCenter = InstallRequestCenter.shared
     @State private var mcpController = MCPController()
     @State private var appTools = AppToolsController()
+    @State private var commandLine = CommandLineToolController()
     @State private var flows = FlowRecordingViewModel()
     @State private var design = DesignToolsViewModel()
     @State private var location = LocationViewModel(routingServer: { Preferences.routingServer }, locateSDK: { Preferences.locateSDK() })
@@ -114,6 +115,7 @@ struct DeckhandApp: App {
             SettingsView()
                 .environment(mcpController)
                 .environment(appTools)
+                .environment(commandLine)
                 .environment(sharing)
         }
     }
@@ -122,6 +124,7 @@ struct DeckhandApp: App {
     /// the only thing that captures, with no window ever opened: the quit clean-up has to know the network model.
     private func startBackground() {
         sharing.start()
+        commandLine.refreshInstalledCopy()
         startMCP()
     }
 

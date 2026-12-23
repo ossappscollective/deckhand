@@ -1,4 +1,5 @@
 #!/bin/bash
+# deckhand-command-line-tool version 1
 # The command line of Deckhand. It talks to the running Deckhand (Settings › MCP must be on, for the address and the token).
 #
 #   deckhand flow run <file|directory> [--device <device>] [--app <app>] [--strict] [--bail] [--keep] [--env KEY=VALUE]...
@@ -22,9 +23,14 @@ json_escape() {
 }
 
 usage() {
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
+
+if [ "${1:-}" = "--version" ]; then
+    sed -n 's/^# deckhand-command-line-tool version //p' "$0" | head -1
+    exit 0
+fi
 
 [ "${1:-}" = "flow" ] && [ "${2:-}" = "run" ] || usage
 shift 2
