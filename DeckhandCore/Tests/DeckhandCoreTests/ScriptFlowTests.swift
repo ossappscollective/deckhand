@@ -131,6 +131,15 @@ struct ScriptFlowTests {
         #expect(run.error?.contains("restore failed") == true)
     }
 
+    @Test func aRestorerThatAnswersWithAPlainValueIsNotAFailure() async throws {
+        let app = FakeScriptApp()
+        // agent-bridge's network adapter answers `"net.restore": 0`, a string or null are as plain
+        app.answers["bridge.restore"] = ok(["net.restore": 0, "note.restore": "nothing to undo", "gone.restore": .null])
+        let run = await engine(app).run(source: "export default async () => {};", file: "/flows/plain.flow.mjs")
+        #expect(run.restoreErrors.isEmpty)
+        #expect(run.status == .passed)
+    }
+
     @Test func strictFailsAFlowWhenTheAppLoggedAnError() async throws {
         let app = FakeScriptApp()
         app.answers["t"] = ok(nil, logs: [["level": "error", "message": "TypeError: x is undefined\nat y", "during": "t"]])

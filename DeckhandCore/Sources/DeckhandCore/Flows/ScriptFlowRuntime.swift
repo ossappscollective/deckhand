@@ -195,7 +195,7 @@ enum ScriptFlowRuntime {
                 try {
                     const result = await step('restore', 'bridge.restore');
                     for (const [name, value] of Object.entries(result || {})) {
-                        const failure = value && value.error;
+                        const failure = value !== null && typeof value === 'object' ? value.error : undefined;
                         if (failure !== undefined) outcome.restoreErrors.push(`${name}: ${text(failure)}`);
                     }
                 } catch (error) {
