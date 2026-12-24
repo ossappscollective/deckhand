@@ -190,6 +190,24 @@ private let runtimesJSON = """
 }
 
 @MainActor
+@Test func managementKeepsTheReportOfAFailedDelete() async {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl delete UDID"] = .failure(ShellError(
+        command: "simctl delete UDID", exitCode: 1, stderr: "“data” couldn’t be moved\nOperation not permitted"))
+    let vm = DeviceManagementViewModel(runner: runner) { nil }
+    let device = Device(id: "UDID", name: "iPhone", platform: .ios, osVersion: "iOS 27", state: .stopped)
+    #expect(await vm.delete(device) == false)
+    let failure = vm.failure
+    #expect(failure?.message == vm.error)
+    #expect(failure?.detail.contains("Operation not permitted") == true)
+    #expect(failure?.detail.contains("exit 1") == true)
+    let report = failure?.report(appVersion: "1.2", system: "Version 27.0")
+    #expect(report?.hasPrefix("Deckhand 1.2 on macOS Version 27.0\nDelete: iPhone\n\n$ simctl delete UDID") == true)
+    vm.dismissError()
+    #expect(vm.failure == nil)
+}
+
+@MainActor
 @Test func managementReportsMissingSDK() async {
     let vm = DeviceManagementViewModel(runner: MockShellRunner()) { nil }
     let image = SystemImage(apiLevel: "35", variant: "google_apis", abi: "arm64-v8a")

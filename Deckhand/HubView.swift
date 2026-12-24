@@ -38,6 +38,7 @@ struct HubView: View {
     /// Whether the tools column acts on the focused device or on every running device on the stage.
     @State private var toolScope = ToolScope.focused
     @State private var deleting: Device?
+    @State private var deleteFailure: DeleteFailure?
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var windowFit = WindowFit()
     /// While the window changes width with a panel, the mirror and the tools column keep the widths they will end with:
@@ -229,6 +230,9 @@ struct HubView: View {
         } message: { _ in
             Text("This removes the device and its data. It cannot be undone.")
         }
+        .sheet(item: $deleteFailure) { failed in
+            OperationFailureSheet(failure: failed.failure, retry: { delete(failed.device) })
+        }
     }
 
     private var workspace: HubWorkspace { router.workspace }
@@ -354,6 +358,11 @@ struct HubView: View {
             if await management.delete(device) {
                 workspace.remove(device.id)
                 await list.refresh()
+            } else {
+                let failure = management.failure ?? OperationFailure(
+                    operation: "Delete", device: device.name,
+                    message: management.error ?? "\(device.name) was not deleted.", detail: management.error ?? "")
+                deleteFailure = DeleteFailure(failure: failure, device: device)
             }
         }
     }
@@ -1099,4 +1108,11 @@ private struct InstallProgressBanner: View {
                         in: RoundedRectangle(cornerRadius: 14))
             .padding(.top, 8)
     }
+}
+
+/// A delete that failed, with the device to try again.
+private struct DeleteFailure: Identifiable {
+    let failure: OperationFailure
+    let device: Device
+    var id: UUID { failure.id }
 }
