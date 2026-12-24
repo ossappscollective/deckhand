@@ -12,6 +12,8 @@ public final class DeviceManagementViewModel {
     public private(set) var isLoading = false
     public private(set) var isWorking = false
     public private(set) var error: String?
+    /// The last operation that failed, as the hub shows it; nil when the last one worked.
+    public private(set) var failure: OperationFailure?
 
     private let runner: any ShellRunner
     private let locateSDK: @Sendable () -> AndroidSDK?
@@ -23,6 +25,7 @@ public final class DeviceManagementViewModel {
 
     public func dismissError() {
         error = nil
+        failure = nil
     }
 
     /// Fetches what the "new device" form offers. Called only when that form opens.
@@ -87,7 +90,7 @@ public final class DeviceManagementViewModel {
     }
 
     public func delete(_ device: Device) async -> Bool {
-        await attempt {
+        await attempt("Delete", on: device.name) {
             try requireStopped(device)
             switch device.platform {
             case .ios: try await SimulatorManagerService(runner: runner).delete(device.id)
@@ -107,17 +110,25 @@ public final class DeviceManagementViewModel {
         await attempt { try await SimulatorManagerService(runner: runner).deleteUnavailable() }
     }
 
-    private func attempt(_ work: () async throws -> some Any) async -> Bool {
+    private func attempt(_ operation: String = "Operation", on device: String = "", _ work: () async throws -> some Any) async -> Bool {
         isWorking = true
         error = nil
+        failure = nil
         defer { isWorking = false }
         do {
             _ = try await work()
             return true
         } catch {
-            self.error = DeviceToolsViewModel.friendlyMessage(error)
+            let message = DeviceToolsViewModel.friendlyMessage(error)
+            self.error = message
+            failure = OperationFailure(operation: operation, device: device, message: message, detail: Self.detail(of: error))
             return false
         }
+    }
+
+    private static func detail(of error: Error) -> String {
+        guard let shell = error as? ShellError else { return error.localizedDescription }
+        return "$ \(shell.command)\nexit \(shell.exitCode)\n\(shell.stderr)"
     }
 
     private func requireStopped(_ device: Device) throws {
