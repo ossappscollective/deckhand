@@ -10,12 +10,29 @@ final class RGBAFrameConverter {
     private var size = (width: 0, height: 0)
     private var format: CMVideoFormatDescription?
 
+    /// The pictures alive at once. One is shown, a few wait in the display, and one waits for the display to wake up: a
+    /// picture that cannot get a buffer is left out, instead of the pool growing for as long as the display holds them.
+    static let maxBuffers = 8
+
+    /// How long a picture waits for a buffer to come back when all of them are out. The emulator sends nothing while its
+    /// screen stays as it is, so a picture that is left out can be the last one: better to hold the reader (the emulator
+    /// waits for it) than to show an old screen. Zero leaves the picture out at once.
+    var patience: TimeInterval = 0
+
     func frame(width: Int, height: Int, rgba: UnsafeRawBufferPointer) -> VideoFrame? {
         guard width > 0, height > 0, rgba.count == width * height * 4, let base = rgba.baseAddress,
               prepare(width: width, height: height), let pool, let format else { return nil }
 
         var buffer: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess, let buffer,
+        let limit = [kCVPixelBufferPoolAllocationThresholdKey: Self.maxBuffers] as CFDictionary
+        let deadline = Date(timeIntervalSinceNow: patience)
+        var created = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault, pool, limit, &buffer)
+        while created == kCVReturnWouldExceedAllocationThreshold, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.005)
+            created = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault, pool, limit, &buffer)
+        }
+        guard created == kCVReturnSuccess,
+              let buffer,
               CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess,
               let destination = CVPixelBufferGetBaseAddress(buffer) else { return nil }
         // the display wants BGRA; the emulator sends RGBA
@@ -141,6 +158,7 @@ public final class EmulatorFrameStream: @unchecked Sendable {
             return .failed("This emulator has no gRPC server to stream from", producedPicture: false)
         }
         let converter = RGBAFrameConverter()
+        converter.patience = 0.25
         var produced = false
         let request = EmulatorProtobuf.imageFormat(.rgba8888, width: maxDimension, height: maxDimension)
         let handle: (UnsafeRawBufferPointer) -> Bool = { [self] message in

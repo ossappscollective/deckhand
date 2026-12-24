@@ -64,6 +64,7 @@ struct DeviceContextMenu: View {
             Divider()
             Button("Reboot") { run(.reboot) }
         }
+        DriveMenuItems(device: device)
         if device.isWireless {
             if !running { Divider() }
             Button("Disconnect") { Task { await list.disconnect(device) } }

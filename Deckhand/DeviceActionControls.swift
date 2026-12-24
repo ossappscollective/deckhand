@@ -87,6 +87,8 @@ struct DeviceActionControls: View {
                     }
                 }
             }
+            // Mount as Drive, Open or Eject, the Finder sidebar and the Drive tool: only a running Android device shows them
+            DriveMenuItems(device: device)
             if onManage != nil || !device.isPhysical || device.isWireless { Divider() }
             if let onManage { Button("Manage…", action: onManage) }
             if device.isWireless {

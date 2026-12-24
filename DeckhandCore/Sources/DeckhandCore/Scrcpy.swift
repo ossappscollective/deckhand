@@ -56,49 +56,55 @@ struct ScrcpyStreamParser {
     private static let packetHeaderLength = 12
     private static let maxPacket = 32 * 1024 * 1024
 
+    /// Bytes received and not part of a packet yet.
+    var pendingCount: Int { buffer.count }
+    /// Where the pending bytes begin in their storage: it stays at 0 while what was read is let go of (`removeFirst` would walk it
+    /// up and keep every byte that ever went through).
+    var bufferStart: Int { buffer.startIndex }
+
     /// Returns the payload of every packet completed by `data` (the SPS/PPS packet included).
     mutating func push(_ data: Data) throws -> [Data] {
         buffer.append(data)
         var packets: [Data] = []
+        // what is consumed is counted and cut off once, however many packets one push completes
+        var consumed = 0
+        defer { buffer.dropFront(consumed) }
         while true {
+            let available = buffer.count - consumed
+            let base = buffer.startIndex + consumed
             switch phase {
             case .deviceName:
-                guard buffer.count >= Self.deviceNameLength else { return packets }
-                let name = buffer.prefix(Self.deviceNameLength).prefix { $0 != 0 }
+                guard available >= Self.deviceNameLength else { return packets }
+                let name = buffer[base..<(base + Self.deviceNameLength)].prefix { $0 != 0 }
                 deviceName = String(decoding: name, as: UTF8.self)
-                buffer.removeFirst(Self.deviceNameLength)
+                consumed += Self.deviceNameLength
                 phase = .streamMeta
             case .streamMeta:
-                guard buffer.count >= Self.streamMetaLength else { return packets }
-                let bytes = [UInt8](buffer.prefix(Self.streamMetaLength))
-                let codec = String(decoding: bytes[0..<4], as: UTF8.self)
+                guard available >= Self.streamMetaLength else { return packets }
+                let codec = String(decoding: buffer[base..<(base + 4)], as: UTF8.self)
                 guard codec == "h264" else { throw ParseError.unsupportedCodec(codec) }
-                width = Int(Self.uint32(bytes, 8))
-                height = Int(Self.uint32(bytes, 12))
-                buffer.removeFirst(Self.streamMetaLength)
+                width = Int(buffer.bigEndian(at: consumed + 8, width: 4))
+                height = Int(buffer.bigEndian(at: consumed + 12, width: 4))
+                consumed += Self.streamMetaLength
                 phase = .packets
             case .packets:
-                guard buffer.count >= Self.packetHeaderLength else { return packets }
-                let header = [UInt8](buffer.prefix(Self.packetHeaderLength))
+                guard available >= Self.packetHeaderLength else { return packets }
                 // a session packet announces the new video size, which the device sends when it rotates:
                 // its 12 bytes (flag word, width, height) have no payload
-                if header[0] & 0x80 != 0 {
-                    width = Int(Self.uint32(header, 4))
-                    height = Int(Self.uint32(header, 8))
-                    buffer.removeFirst(Self.packetHeaderLength)
+                if buffer[base] & 0x80 != 0 {
+                    width = Int(buffer.bigEndian(at: consumed + 4, width: 4))
+                    height = Int(buffer.bigEndian(at: consumed + 8, width: 4))
+                    consumed += Self.packetHeaderLength
                     continue
                 }
-                let size = Int(Self.uint32(header, 8))
+                let size = Int(buffer.bigEndian(at: consumed + 8, width: 4))
                 guard size <= Self.maxPacket else { throw ParseError.oversizedPacket(size) }
-                guard buffer.count >= Self.packetHeaderLength + size else { return packets }
-                packets.append(Data(buffer.dropFirst(Self.packetHeaderLength).prefix(size)))
-                buffer.removeFirst(Self.packetHeaderLength + size)
+                guard available >= Self.packetHeaderLength + size else { return packets }
+                let start = base + Self.packetHeaderLength
+                packets.append(Data(buffer[start..<(start + size)]))
+                consumed += Self.packetHeaderLength + size
             }
         }
-    }
-
-    private static func uint32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
-        bytes[offset..<(offset + 4)].reduce(0) { $0 << 8 | UInt32($1) }
     }
 }
 
@@ -182,31 +188,41 @@ enum ScrcpyDeviceMessage: Equatable {
 struct ScrcpyDeviceMessageParser {
     private var buffer = Data()
 
+    /// Bytes received and not part of a message yet.
+    var pendingCount: Int { buffer.count }
+    /// Where the pending bytes begin in their storage: it stays at 0 while what was read is let go of (`removeFirst` would walk it
+    /// up and keep every byte that ever went through).
+    var bufferStart: Int { buffer.startIndex }
+
     mutating func push(_ data: Data) -> [ScrcpyDeviceMessage] {
         buffer.append(data)
         var messages: [ScrcpyDeviceMessage] = []
-        while let first = buffer.first {
-            let bytes = [UInt8](buffer)
-            switch first {
+        // what is consumed is counted and cut off once, however many messages one push completes
+        var consumed = 0
+        defer { buffer.dropFront(consumed) }
+        while buffer.count > consumed {
+            let available = buffer.count - consumed
+            let base = buffer.startIndex + consumed
+            switch buffer[base] {
             case 0:   // clipboard: length u32, text
-                guard bytes.count >= 5 else { return messages }
-                let length = Int(bytes[1..<5].reduce(0) { $0 << 8 | UInt32($1) })
-                guard length <= 1 << 22 else { buffer.removeAll(); return messages }
-                guard bytes.count >= 5 + length else { return messages }
-                messages.append(.clipboard(String(decoding: bytes[5..<(5 + length)], as: UTF8.self)))
-                buffer.removeFirst(5 + length)
+                guard available >= 5 else { return messages }
+                let length = Int(buffer.bigEndian(at: consumed + 1, width: 4))
+                guard length <= 1 << 22 else { consumed = buffer.count; return messages }
+                guard available >= 5 + length else { return messages }
+                messages.append(.clipboard(String(decoding: buffer[(base + 5)..<(base + 5 + length)], as: UTF8.self)))
+                consumed += 5 + length
             case 1:   // clipboard acknowledged: sequence u64
-                guard bytes.count >= 9 else { return messages }
-                messages.append(.clipboardAck(bytes[1..<9].reduce(0) { $0 << 8 | UInt64($1) }))
-                buffer.removeFirst(9)
+                guard available >= 9 else { return messages }
+                messages.append(.clipboardAck(buffer.bigEndian(at: consumed + 1, width: 8)))
+                consumed += 9
             case 2:   // HID output: id u16, size u16, data
-                guard bytes.count >= 5 else { return messages }
-                let size = Int(bytes[3]) << 8 | Int(bytes[4])
-                guard bytes.count >= 5 + size else { return messages }
+                guard available >= 5 else { return messages }
+                let size = Int(buffer.bigEndian(at: consumed + 3, width: 2))
+                guard available >= 5 + size else { return messages }
                 messages.append(.other)
-                buffer.removeFirst(5 + size)
+                consumed += 5 + size
             default:   // unknown framing: nothing after it can be trusted
-                buffer.removeAll()
+                consumed = buffer.count
                 return messages
             }
         }

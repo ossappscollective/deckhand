@@ -24,7 +24,11 @@ jobs:
       - name: Build the simulator share app
         run: DeckhandShareIOS/build.sh
       - name: Build app
-        run: xcodebuild -project Deckhand.xcodeproj -scheme Deckhand -destination 'platform=macOS,arch=arm64' build
+        run: xcodebuild -project Deckhand.xcodeproj -scheme Deckhand -destination 'platform=macOS,arch=arm64' -derivedDataPath build build
+      - name: Check the app and its File Provider extension
+        run: .github/scripts/check-bundle.sh build/Build/Products/Debug/Deckhand.app
+      - name: Self-test of the File Provider extension's XPC contract
+        run: sh DeckhandFileProvider/SelfTest/run.sh
 
   helper:
     runs-on: ubuntu-latest

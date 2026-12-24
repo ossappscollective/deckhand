@@ -304,11 +304,13 @@ jobs:
           app="build/Build/Products/Release/$APP_NAME.app"
           test -d "$app"
           echo "APP_PATH=$app" >> "$GITHUB_ENV"
-          codesign --verify --deep --strict --verbose=2 "$app" || [ "$SIGNING" != true ]
-          if [ "$SIGNING" = true ] && codesign -d --entitlements - "$app" 2>&1 | grep -q 'get-task-allow'; then
-            # Xcode adds it for debugging and the notary service rejects it
-            echo "::error::The app is signed with com.apple.security.get-task-allow"
-            exit 1
+          # The File Provider extension (Contents/PlugIns) is signed by Xcode with the app's identity and flags, inside out. Check that
+          # it is embedded and that nothing in the app is unsigned, without the hardened runtime, from another team or signed with
+          # get-task-allow (Xcode adds it for debugging and the notary service rejects it).
+          if [ "$SIGNING" = true ]; then
+            ./.github/scripts/check-bundle.sh "$app" --signed "$APPLE_TEAM_ID"
+          else
+            ./.github/scripts/check-bundle.sh "$app"
           fi
 
       - name: Notarize and staple app
@@ -320,6 +322,8 @@ jobs:
           xcrun stapler staple "$APP_PATH"
           xcrun stapler validate "$APP_PATH"
           spctl --assess --type execute --verbose=4 "$APP_PATH"
+          # stapling must not have broken the seal over the extension
+          ./.github/scripts/check-bundle.sh "$APP_PATH" --signed "$APPLE_TEAM_ID"
 
       - name: Package
         id: package
@@ -348,6 +352,28 @@ jobs:
             xcrun stapler staple "dist/$name.dmg"
             xcrun stapler validate "dist/$name.dmg"
           fi
+
+          # what is published, not what was built: open the zip and the dmg the way a user does and check the app inside
+          verify() {
+            if [ "$SIGNING" = true ]; then
+              ./.github/scripts/check-bundle.sh "$1" --signed "$APPLE_TEAM_ID"
+            else
+              ./.github/scripts/check-bundle.sh "$1"
+            fi
+          }
+          unpacked="$RUNNER_TEMP/unpacked"
+          rm -rf "$unpacked"
+          mkdir -p "$unpacked"
+          ditto -x -k "dist/$name.zip" "$unpacked"
+          verify "$unpacked/$APP_NAME.app"
+          if [ "$SIGNING" = true ]; then spctl --assess --type execute --verbose=4 "$unpacked/$APP_NAME.app"; fi
+          volume="$RUNNER_TEMP/dmg-volume"
+          mkdir -p "$volume"
+          hdiutil attach "dist/$name.dmg" -readonly -nobrowse -noverify -mountpoint "$volume" > /dev/null
+          trap 'hdiutil detach "$volume" -force > /dev/null 2>&1 || true' EXIT
+          verify "$volume/$APP_NAME.app"
+          hdiutil detach "$volume" > /dev/null
+          trap - EXIT
 
           (cd dist && shasum -a 256 "$name.zip" "$name.dmg" "DeckhandHelper-$VERSION.apk" > SHA256SUMS.txt)
           ls -la dist

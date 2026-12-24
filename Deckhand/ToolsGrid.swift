@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The tools of a device, each a tile of the grid with its panel under it.
 enum ToolSection: String, CaseIterable, Hashable {
-    case apps, install, url, share, library
+    case apps, install, url, share, library, drive
     case location, display, accessibility, network, notifications, permissions, camera, hardware
     case capture, design
     case tools, device
@@ -24,7 +24,7 @@ enum ToolSection: String, CaseIterable, Hashable {
 
     var group: Group {
         switch self {
-        case .apps, .install, .url, .share, .library: .run
+        case .apps, .install, .url, .share, .library, .drive: .run
         case .location, .display, .accessibility, .network, .notifications, .permissions, .camera, .hardware: .conditions
         case .capture, .design: .look
         case .tools, .device: .device
@@ -38,6 +38,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .url: "link"
         case .share: "square.and.arrow.up"
         case .library: "shippingbox"
+        case .drive: "externaldrive"
         case .location: "location"
         case .display: "paintbrush"
         case .accessibility: "accessibility"
@@ -61,6 +62,7 @@ enum ToolSection: String, CaseIterable, Hashable {
         case .url: "Open URL"
         case .share: "Share"
         case .library: "APK Library"
+        case .drive: "Drive"
         case .location: "Location"
         case .display: "Display & Developer"
         case .accessibility: "Accessibility"
@@ -93,7 +95,7 @@ enum ToolSection: String, CaseIterable, Hashable {
     /// The one platform that has this tool, which its tile says with the platform's logo; nil for a tool both have.
     var onlyPlatform: Platform? {
         switch self {
-        case .share, .library: .android
+        case .share, .library, .drive: .android
         default: nil
         }
     }
@@ -107,6 +109,13 @@ enum ToolSection: String, CaseIterable, Hashable {
 enum ToolBadge {
     case recording
     case active
+}
+
+extension ToolSection {
+    /// The glyph of the tile: the drive's own while it is mounted, with a link line under it.
+    func symbol(badge: ToolBadge?) -> String {
+        self == .drive && badge == .active ? "externaldrive.connected.to.line.below" : symbol
+    }
 }
 
 /// The grid of tools, or what takes its place when the column is too short for it and the panel of the tool under it.
@@ -239,7 +248,7 @@ struct ToolTile: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: section.symbol)
+                Image(systemName: section.symbol(badge: badge))
                     .font(.system(size: title == nil ? 14 : 17))
                     .frame(height: 20)
                 if let title {
@@ -271,7 +280,8 @@ struct ToolTile: View {
         }
         .buttonStyle(.plain)
         .help(help + (section.onlyPlatform.map { $0 == .ios ? " (iOS only)" : " (Android only)" } ?? "") + (isPinned ? " (kept open)" : ""))
-        .accessibilityLabel(title ?? "")
+        .accessibilityLabel(title ?? help)
+        .accessibilityValue(badge == .recording ? "Recording" : (badge == .active ? "On" : ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

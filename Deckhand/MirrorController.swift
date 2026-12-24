@@ -88,7 +88,16 @@ final class MirrorController {
     }
     private(set) var device: Device?
 
-    nonisolated let displayLayer = AVSampleBufferDisplayLayer()
+    nonisolated let displayLayer: AVSampleBufferDisplayLayer
+    /// Hands the pictures to the layer without letting them pile up while it is not drawn, and tells the main actor their size.
+    nonisolated private let presenter: FramePresenter
+    nonisolated private let sizes = FrameSizeRelay()
+
+    init() {
+        let layer = AVSampleBufferDisplayLayer()
+        displayLayer = layer
+        presenter = FramePresenter(display: layer)
+    }
 
     private var android: AndroidMirrorSession?
     private var scrcpy: ScrcpySession?
@@ -178,12 +187,19 @@ final class MirrorController {
         if let clockwise = frameState.flip(to: frame.width > frame.height), !Thread.isMainThread {
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated { self.rotationAnimator?(clockwise, nil) }
-                layer.enqueue(frame.sampleBuffer)
+                presenter.present(frame)
             }
         } else {
-            layer.enqueue(frame.sampleBuffer)
+            presenter.present(frame)
         }
-        Task { @MainActor [weak self] in self?.didReceive(width: frame.width, height: frame.height) }
+        // one hop to the main actor for however many frames arrive while it is busy, and none while the size stays: a hop per
+        // frame that held on to the frame kept a pixel buffer alive for each of them
+        if sizes.note(width: frame.width, height: frame.height) {
+            Task { @MainActor [weak self] in
+                guard let self, let size = self.sizes.take() else { return }
+                self.didReceive(width: size.width, height: size.height)
+            }
+        }
     }
 
     private static func qualityKey(_ device: Device) -> String { MirrorQuality.storageKey(serial: device.serial ?? device.id) }
@@ -235,6 +251,8 @@ final class MirrorController {
         captureSession?.stopRunning()
         captureSession = nil
         input = nil
+        presenter.reset()
+        sizes.reset()
         displayLayer.flushAndRemoveImage()
         content = .none
         frameSize = nil
@@ -1047,4 +1065,8 @@ final class MirrorController {
         let longSide = Double(max(screen.width, screen.height))
         return landscape ? CGSize(width: longSide, height: shortSide) : CGSize(width: shortSide, height: longSide)
     }
+}
+
+extension AVSampleBufferDisplayLayer: FrameDisplay {
+    public func enqueue(_ frame: VideoFrame) { enqueue(frame.sampleBuffer) }
 }

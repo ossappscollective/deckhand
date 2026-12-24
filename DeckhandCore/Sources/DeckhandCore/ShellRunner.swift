@@ -213,11 +213,28 @@ public protocol ByteStreaming: Sendable {
     func stream(_ executable: String, _ arguments: [String]) -> AsyncThrowingStream<Data, Error>
 }
 
+/// Ends a stream whose consumer fell too far behind: what it had not read yet was kept, the rest was not, and the
+/// process was stopped. Whoever reads a live picture starts the process again, which begins at a key frame.
+public struct ByteStreamOverrun: Error, Equatable, LocalizedError {
+    public var errorDescription: String? { "The stream got ahead of what was reading it" }
+}
+
 public struct ProcessByteStreamer: ByteStreaming {
-    public init() {}
+    /// How many chunks (up to the 16 KB or so a pipe gives at a time) may wait for the consumer. Beyond that the stream
+    /// ends with `ByteStreamOverrun` and the process is stopped: there is no dropping a part of an H.264 stream and
+    /// carrying on, and there is no end to what a process that is faster than its reader writes. nil keeps all of it
+    /// (for the output of a command that is read to the end).
+    public let maxBufferedChunks: Int?
+
+    public init(maxBufferedChunks: Int? = nil) {
+        self.maxBufferedChunks = maxBufferedChunks
+    }
+
+    /// For a live picture: a consumer that is more than a few seconds behind shows nothing worth showing.
+    public static let video = ProcessByteStreamer(maxBufferedChunks: 512)
 
     public func stream(_ executable: String, _ arguments: [String]) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(Data.self, bufferingPolicy: maxBufferedChunks.map { .bufferingOldest($0) } ?? .unbounded) { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = arguments
@@ -236,7 +253,11 @@ public struct ProcessByteStreamer: ByteStreaming {
             stdout.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 if !chunk.isEmpty {
-                    continuation.yield(chunk)
+                    if case .dropped = continuation.yield(chunk) {
+                        // the oldest chunks are the ones kept, so what the consumer reads before the error is intact
+                        handle.readabilityHandler = nil
+                        continuation.finish(throwing: ByteStreamOverrun())
+                    }
                     return
                 }
                 handle.readabilityHandler = nil

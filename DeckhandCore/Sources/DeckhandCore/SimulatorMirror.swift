@@ -23,16 +23,25 @@ struct AVCCStreamParser {
     private var buffer = Data()
     private static let maxChunk = 64 * 1024 * 1024
 
+    /// Bytes received and not part of a chunk yet.
+    var pendingCount: Int { buffer.count }
+    /// Where the pending bytes begin in their storage: it stays at 0 while what was read is let go of (`removeFirst` would walk it
+    /// up and keep every byte that ever went through).
+    var bufferStart: Int { buffer.startIndex }
+
     mutating func push(_ data: Data) throws -> [Chunk] {
         buffer.append(data)
         var chunks: [Chunk] = []
-        while buffer.count >= 5 {
-            let length = Int(buffer.prefix(4).reduce(0) { $0 << 8 | UInt32($1) })
+        // what is consumed is counted and cut off once, however many chunks one push completes
+        var consumed = 0
+        defer { buffer.dropFront(consumed) }
+        while buffer.count - consumed >= 5 {
+            let length = Int(buffer.bigEndian(at: consumed, width: 4))
             guard length >= 1, length <= Self.maxChunk else { throw ParseError.oversizedChunk(length) }
-            guard buffer.count >= 4 + length else { break }
-            let tag = buffer[buffer.startIndex + 4]
-            chunks.append(Chunk(tag: tag, payload: Data(buffer.dropFirst(5).prefix(length - 1))))
-            buffer.removeFirst(4 + length)
+            guard buffer.count - consumed >= 4 + length else { break }
+            let start = buffer.startIndex + consumed
+            chunks.append(Chunk(tag: buffer[start + 4], payload: Data(buffer[(start + 5)..<(start + 4 + length)])))
+            consumed += 4 + length
         }
         return chunks
     }
@@ -98,7 +107,7 @@ public final class SimulatorMirrorSession: @unchecked Sendable {
     private let lock = NSLock()
     private var task: Task<Void, Never>?
 
-    public init(executable: String, udid: String, streamer: any ByteStreaming = ProcessByteStreamer(),
+    public init(executable: String, udid: String, streamer: any ByteStreaming = ProcessByteStreamer.video,
                 fps: Int = 60, scale: Int = 1, bitrate: Int = 24_000_000) {
         self.executable = executable
         self.udid = udid
@@ -124,33 +133,41 @@ public final class SimulatorMirrorSession: @unchecked Sendable {
     }
 
     private func run(onFrame: @escaping @Sendable (VideoFrame) -> Void, onEnd: @escaping @Sendable (String?) -> Void) async {
-        var parser = AVCCStreamParser()
-        var builder = AVCCFrameBuilder()
         var produced = false
-        do {
-            for try await data in streamer.stream(executable, ["stream", "--udid", udid, "--format", "avcc",
-                                                               "--fps", "\(fps)", "--scale", "\(scale)",
-                                                               "--bitrate", "\(bitrate)"]) {
-                for chunk in try parser.push(data) {
-                    switch AVCCStreamParser.Tag(rawValue: chunk.tag) {
-                    case .description:
-                        _ = builder.configure(avcC: chunk.payload)
-                    case .keyframe, .delta:
-                        if let frame = builder.frame(chunk.payload) {
-                            produced = true
-                            onFrame(frame)
+        while !Task.isCancelled {
+            var parser = AVCCStreamParser()
+            var builder = AVCCFrameBuilder()
+            do {
+                for try await data in streamer.stream(executable, ["stream", "--udid", udid, "--format", "avcc",
+                                                                   "--fps", "\(fps)", "--scale", "\(scale)",
+                                                                   "--bitrate", "\(bitrate)"]) {
+                    for chunk in try parser.push(data) {
+                        switch AVCCStreamParser.Tag(rawValue: chunk.tag) {
+                        case .description:
+                            _ = builder.configure(avcC: chunk.payload)
+                        case .keyframe, .delta:
+                            if let frame = builder.frame(chunk.payload) {
+                                produced = true
+                                onFrame(frame)
+                            }
+                        case .jpegSeed, nil:
+                            break
                         }
-                    case .jpegSeed, nil:
-                        break
                     }
                 }
+            } catch is ByteStreamOverrun {
+                // the picture fell behind: a new stream starts at a key frame, instead of showing the old one late
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .milliseconds(200))
+                continue
+            } catch {
+                if Task.isCancelled { return }
+                onEnd(ErrorMessage.friendly(error))
+                return
             }
-        } catch {
             if Task.isCancelled { return }
-            onEnd(ErrorMessage.friendly(error))
+            onEnd(produced ? "The simulator stopped streaming" : "Baguette did not deliver any picture")
             return
         }
-        if Task.isCancelled { return }
-        onEnd(produced ? "The simulator stopped streaming" : "Baguette did not deliver any picture")
     }
 }

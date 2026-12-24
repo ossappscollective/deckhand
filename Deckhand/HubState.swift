@@ -77,6 +77,17 @@ final class HubRouter {
         get { workspace.focus }
         set { if let newValue { workspace.show(newValue) } else { workspace.clear() } }
     }
+
+    /// A tool that a menu asks the window to open, on the device it names. The window takes it (and sets it back to nil) when it
+    /// shows, so it also works when the menu had to open the window first.
+    var requestedTool: ToolSection?
+
+    /// Asks the window to show `tool` of a device: the device comes into focus (it stays with the others on the stage when it is
+    /// on it), and the tools column opens on the tool.
+    func showTool(_ tool: ToolSection, on deviceId: String) {
+        if workspace.contains(deviceId) { workspace.focus(deviceId) } else { selection = deviceId }
+        requestedTool = tool
+    }
 }
 
 /// A build to install, arriving through an `expo-orbit://` or `deckhand://` link.
@@ -123,6 +134,8 @@ final class InstallRequestCenter {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set when the window first opens; capturing only starts from there.
     @MainActor static var network: NetworkViewModel?
+    /// The drives and Finder locations, unmounted before the app quits.
+    @MainActor static var drive: DriveController?
     private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -137,12 +150,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
             source.setEventHandler {
-                Self.cleanUp()
-                exit(0)
+                // the drives are unmounted first, while the app can still serve them
+                Task { @MainActor in
+                    await Self.drive?.stopForSignal()
+                    Self.cleanUp()
+                    exit(0)
+                }
             }
             source.resume()
             signalSources.append(source)
         }
+    }
+
+    /// A drive that is in use keeps the app from quitting until the person says what to do (see `DriveController.prepareToQuit`).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let drive = Self.drive else { return .terminateNow }
+        Task { @MainActor in
+            sender.reply(toApplicationShouldTerminate: await drive.prepareToQuit())
+        }
+        return .terminateLater
     }
 
     /// The camera is injected into the simulator's launchd environment, and the helpers are separate processes:
@@ -182,6 +208,7 @@ struct MenuBarLabel: View {
     let list: DeviceListViewModel
     let router: HubRouter
     let network: NetworkViewModel
+    let drive: DriveController
     let onLaunch: () -> Void
     @State private var tray: TrayMenu?
 
@@ -258,7 +285,13 @@ struct MenuBarLabel: View {
             openSettings: {
                 NSApp.activate(ignoringOtherApps: true)
                 openSettings()
-            })
+            },
+            mountedDrives: { drive.mountedCount },
+            ejectDrives: { Task { await drive.ejectAll() } },
+            driveStatus: { drive.isSupported($0) ? drive.status(for: $0) : nil },
+            mountDrive: { device in Task { await drive.mount(device) } },
+            openDrive: { device in Task { await drive.openDrive(of: device) } },
+            ejectDrive: { device in Task { await drive.eject(device) } })
         if let tray {
             tray.update(actions)
         } else {
