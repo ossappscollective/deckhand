@@ -19,6 +19,7 @@ cask "deckhand" do
 
   zap trash: [
     "~/Library/Application Support/Deckhand",
+    "~/Library/Containers/com.ossappscollective.Deckhand.FileProvider",
     "~/Library/Preferences/com.ossappscollective.Deckhand.plist",
     "~/Library/Saved Application State/com.ossappscollective.Deckhand.savedState",
   ]
