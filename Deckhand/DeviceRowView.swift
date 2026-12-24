@@ -22,6 +22,7 @@ struct DeviceRowView: View {
                 icon
                 deviceInfo
                 Spacer(minLength: 8)
+                DriveBadge(device: device)
                 trailing
             }
             if confirmingDelete {

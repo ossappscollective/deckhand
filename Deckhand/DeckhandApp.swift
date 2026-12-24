@@ -28,6 +28,7 @@ struct DeckhandApp: App {
     @State private var flows = FlowRecordingViewModel()
     @State private var design = DesignToolsViewModel()
     @State private var location = LocationViewModel(routingServer: { Preferences.routingServer }, locateSDK: { Preferences.locateSDK() })
+    @State private var drive: DriveController
     /// The reader of Android screens that a recording keeps connected.
     private let hierarchy = AndroidHierarchy(
         archive: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
@@ -49,6 +50,9 @@ struct DeckhandApp: App {
             locateBaguette: { SimulatorInputSession.locate() },
             locateSDK: { Preferences.locateSDK() })
         _viewModel = State(initialValue: list)
+        let drives = DriveController(list: list)
+        AppDelegate.drive = drives
+        _drive = State(initialValue: drives)
         let bridge = DeviceBridgeServer(
             saveDirectory: { Preferences.shareDirectory },
             folders: { Preferences.sharedFolders.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) } },
@@ -82,9 +86,10 @@ struct DeckhandApp: App {
                 .environment(networkModel)
                 .environment(design)
                 .environment(location)
+                .environment(drive)
                 .frame(width: 340, height: 560)
         } label: {
-            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, network: networkModel, onLaunch: startBackground)
+            MenuBarLabel(center: installCenter, list: viewModel, router: hubRouter, network: networkModel, drive: drive, onLaunch: startBackground)
         }
         .menuBarExtraStyle(.window)
 
@@ -106,6 +111,7 @@ struct DeckhandApp: App {
                 .environment(location)
                 .environment(mcpController)
                 .environment(appTools)
+                .environment(drive)
         }
         .defaultSize(width: 1180, height: 720)
         .defaultLaunchBehavior(.suppressed)
@@ -117,6 +123,7 @@ struct DeckhandApp: App {
                 .environment(appTools)
                 .environment(commandLine)
                 .environment(sharing)
+                .environment(drive)
         }
     }
 
@@ -125,6 +132,7 @@ struct DeckhandApp: App {
     private func startBackground() {
         sharing.start()
         commandLine.refreshInstalledCopy()
+        drive.start()
         startMCP()
     }
 

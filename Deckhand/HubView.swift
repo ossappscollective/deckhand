@@ -23,6 +23,9 @@ struct HubView: View {
     @Environment(InspectorService.self) private var inspector
     @Environment(MCPController.self) private var mcp
     @Environment(NetworkViewModel.self) private var network
+    @Environment(DriveController.self) private var drive
+    /// The tool the tools column shows, chosen in the grid (or by a menu, see `openRequestedTool`).
+    @AppStorage("toolsSelected") private var toolsSelected = ""
     @State private var dropTargeted = false
     /// The width the tools column gets when the window is fitted to the pictures, and where the divider was last dragged.
     @AppStorage("hubInspectorWidth") private var inspectorWidth = 400.0
@@ -177,7 +180,11 @@ struct HubView: View {
     private func observing(_ view: some View) -> some View {
         view
         .focusedSceneValue(\.hubActions, HubActions(device: selected, isRecording: selected.map { tools.isRecording($0) } ?? false,
+                                                   drive: selected.flatMap { drive.isSupported($0) ? drive.status(for: $0) : nil },
                                                    perform: { perform($0) }))
+        .onChange(of: router.requestedTool, initial: true) { _, tool in
+            if let tool { openRequestedTool(tool) }
+        }
         .onChange(of: router.selection) { _, _ in
             creating = nil
             showingLibrary = false
@@ -336,8 +343,8 @@ struct HubView: View {
         } else {
             Button("Add to the View") { workspace.add(device.id) }
         }
-        Divider()
         if !device.isPhysical {
+            Divider()
             if device.state == .running {
                 Button("Stop") { Task { await list.perform(.stop, on: device) } }
             } else if device.state == .stopped {
@@ -351,6 +358,7 @@ struct HubView: View {
             Button("Delete…", role: .destructive) { deleting = device }
                 .disabled(device.state != .stopped)
         }
+        DriveMenuItems(device: device)
     }
 
     private func delete(_ device: Device) {
@@ -755,6 +763,24 @@ struct HubView: View {
         case .showFlow: panel(.flow)
         case .showAI: panel(.ai)
         case .showTools: changePanels { showInspector.toggle() }
+        case .mountDrive: Task { await drive.mount(device) }
+        case .openDrive: Task { await drive.openDrive(of: device) }
+        case .ejectDrive: Task { await drive.eject(device) }
+        case .showDrive: openRequestedTool(.drive)
+        }
+    }
+
+    /// Opens the tools column on `tool` of the device in focus: the column shows if it was hidden, and the bottom panel gives it room
+    /// back if it had taken the whole column.
+    private func openRequestedTool(_ tool: ToolSection) {
+        router.requestedTool = nil
+        creating = nil
+        showingLibrary = false
+        toolScope = .focused
+        toolsSelected = tool.rawValue
+        changePanels {
+            showInspector = true
+            if logMode == .full { logModeRaw = PanelMode.split.rawValue }
         }
     }
 
@@ -916,6 +942,7 @@ struct SidebarRow: View {
             }
             Spacer(minLength: 4)
             if let tint { RoundedRectangle(cornerRadius: 3).fill(tint).frame(width: 9, height: 9).help("On the view") }
+            DriveBadge(device: device)
             if network.isCapturing(device) {
                 Button { Task { await network.stopCapture(device) } } label: {
                     Image(systemName: "record.circle.fill").foregroundStyle(.red).font(.system(size: 12))

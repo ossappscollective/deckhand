@@ -175,6 +175,7 @@ struct SettingsView: View {
                 }
             }
             ToolsSettingsView().tabItem { Label("Tools", systemImage: "shippingbox") }
+            tab("Drives", "externaldrive") { DriveSettingsForm() }
             tab("Sharing", "square.and.arrow.down.on.square") { sharingSections }
             tab("MCP", "sparkles") { mcpSections }
             tab("Mirror", "rectangle.on.rectangle") {

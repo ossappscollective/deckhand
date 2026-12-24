@@ -7,14 +7,62 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E6D100032FD3C0010000A003 /* DriveProviderXPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6D100022FD3C0010000A002 /* DriveProviderXPC.swift */; };
+		E6D100042FD3C0010000A004 /* DeckhandFileProvider.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E6D100012FD3C0010000A001 /* DeckhandFileProvider.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E6AA00032FD15E28008D5E29 /* DeckhandCore in Frameworks */ = {isa = PBXBuildFile; productRef = E6AA00022FD15E28008D5E29 /* DeckhandCore */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		E6D1000C2FD3C0010000A00C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E60FBC852FD15E28008D5E29 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E6D100072FD3C0010000A007;
+			remoteInfo = DeckhandFileProvider;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E6D1000B2FD3C0010000A00B /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E6D100042FD3C0010000A004 /* DeckhandFileProvider.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		E6D100012FD3C0010000A001 /* DeckhandFileProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "DeckhandFileProvider.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		E6D100022FD3C0010000A002 /* DriveProviderXPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DriveProviderXPC.swift"; path = "DeckhandFileProvider/Shared/DriveProviderXPC.swift"; sourceTree = "<group>"; };
 		E60FBC8D2FD15E28008D5E29 /* Deckhand.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Deckhand.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		E6D100062FD3C0010000A006 /* Exceptions for "DeckhandFileProvider" folder in "DeckhandFileProvider" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				SelfTest/main.swift,
+				SelfTest/run.sh,
+			);
+			target = E6D100072FD3C0010000A007 /* DeckhandFileProvider */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		E6D100052FD3C0010000A005 /* DeckhandFileProvider */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				E6D100062FD3C0010000A006 /* Exceptions for "DeckhandFileProvider" folder in "DeckhandFileProvider" target */,
+			);
+			path = "DeckhandFileProvider";
+			sourceTree = "<group>";
+		};
 		E60FBC8F2FD15E28008D5E29 /* Deckhand */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = "Deckhand";
@@ -23,6 +71,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		E6D100092FD3C0010000A009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E60FBC8A2FD15E28008D5E29 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -38,6 +93,8 @@
 			isa = PBXGroup;
 			children = (
 				E60FBC8F2FD15E28008D5E29 /* Deckhand */,
+				E6D100052FD3C0010000A005 /* DeckhandFileProvider */,
+				E6D100022FD3C0010000A002 /* DriveProviderXPC.swift */,
 				E60FBC8E2FD15E28008D5E29 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -46,6 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				E60FBC8D2FD15E28008D5E29 /* Deckhand.app */,
+				E6D100012FD3C0010000A001 /* DeckhandFileProvider.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -60,10 +118,12 @@
 				E60FBC892FD15E28008D5E29 /* Sources */,
 				E60FBC8A2FD15E28008D5E29 /* Frameworks */,
 				E60FBC8B2FD15E28008D5E29 /* Resources */,
+				E6D1000B2FD3C0010000A00B /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E6D1000D2FD3C0010000A00D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				E60FBC8F2FD15E28008D5E29 /* Deckhand */,
@@ -76,6 +136,28 @@
 			productReference = E60FBC8D2FD15E28008D5E29 /* Deckhand.app */;
 			productType = "com.apple.product-type.application";
 		};
+		E6D100072FD3C0010000A007 /* DeckhandFileProvider */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E6D1000E2FD3C0010000A00E /* Build configuration list for PBXNativeTarget "DeckhandFileProvider" */;
+			buildPhases = (
+				E6D100082FD3C0010000A008 /* Sources */,
+				E6D100092FD3C0010000A009 /* Frameworks */,
+				E6D1000A2FD3C0010000A00A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E6D100052FD3C0010000A005 /* DeckhandFileProvider */,
+			);
+			name = "DeckhandFileProvider";
+			packageProductDependencies = (
+			);
+			productName = "DeckhandFileProvider";
+			productReference = E6D100012FD3C0010000A001 /* DeckhandFileProvider.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -87,6 +169,9 @@
 				LastUpgradeCheck = 2650;
 				TargetAttributes = {
 					E60FBC8C2FD15E28008D5E29 = {
+						CreatedOnToolsVersion = 26.5;
+					};
+					E6D100072FD3C0010000A007 = {
 						CreatedOnToolsVersion = 26.5;
 					};
 				};
@@ -109,11 +194,19 @@
 			projectRoot = "";
 			targets = (
 				E60FBC8C2FD15E28008D5E29 /* Deckhand */,
+				E6D100072FD3C0010000A007 /* DeckhandFileProvider */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		E6D1000A2FD3C0010000A00A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E60FBC8B2FD15E28008D5E29 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -128,10 +221,26 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E6D100032FD3C0010000A003 /* DriveProviderXPC.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E6D100082FD3C0010000A008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E6D1000D2FD3C0010000A00D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E6D100072FD3C0010000A007 /* DeckhandFileProvider */;
+			targetProxy = E6D1000C2FD3C0010000A00C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		E60FBC962FD15E29008D5E29 /* Debug */ = {
@@ -320,6 +429,60 @@
 			};
 			name = Release;
 		};
+		E6D1000F2FD3C0010000A00F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/DeckhandFileProvider.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 33;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DeckhandFileProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Deckhand;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MARKETING_VERSION = 1.4.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.ossappscollective.Deckhand.FileProvider";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E6D100102FD3C0010000A010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/DeckhandFileProvider.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 33;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DeckhandFileProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Deckhand;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MARKETING_VERSION = 1.4.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.ossappscollective.Deckhand.FileProvider";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -337,6 +500,15 @@
 			buildConfigurations = (
 				E60FBC992FD15E29008D5E29 /* Debug */,
 				E60FBC9A2FD15E29008D5E29 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E6D1000E2FD3C0010000A00E /* Build configuration list for PBXNativeTarget "DeckhandFileProvider" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E6D1000F2FD3C0010000A00F /* Debug */,
+				E6D100102FD3C0010000A010 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

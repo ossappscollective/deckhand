@@ -9,12 +9,15 @@ enum HubCommand {
     case toggleDarkMode, largerText, smallerText
     case start, startHeadless, stop
     case showMirror, showLogs, showNetwork, showViews, showData, showFlow, showAI, showTools
+    case mountDrive, openDrive, ejectDrive, showDrive
 }
 
 /// The window's answer to the Device menu: the device it shows, and how to carry a command out on it.
 struct HubActions {
     var device: Device?
     var isRecording = false
+    /// The drive of the device, when it can be one (an Android device that is up).
+    var drive: DriveStatus?
     var perform: (HubCommand) -> Void
 
     /// Whether the device can take the command now.
@@ -32,6 +35,9 @@ struct HubActions {
         case .largerText, .smallerText: return running && DeviceTool.textSize(larger: true).isSupported(for: device)
         case .start, .startHeadless: return device.state == .stopped && !device.isPhysical
         case .stop: return running && !device.isPhysical
+        case .mountDrive: return drive.map { !$0.drive.isActive } ?? false
+        case .openDrive, .ejectDrive: return drive?.drive.isMounted ?? false
+        case .showDrive: return device.platform == .android
         case .showMirror, .showLogs, .showNetwork, .showViews, .showData, .showFlow, .showAI, .showTools: return true
         }
     }
@@ -80,6 +86,14 @@ struct DeviceCommands: Commands {
             item("Start", .startHeadless)
             item("Start with Window", .start)
             item("Stop", .stop)
+            Divider()
+            if actions?.drive?.drive.isMounted == true {
+                item("Open Drive in Finder", .openDrive)
+                item("Eject Drive", .ejectDrive)
+            } else {
+                item("Mount as Drive", .mountDrive)
+            }
+            item("Show Drive Tool", .showDrive)
         }
         CommandMenu("Panels") {
             item("Mirror", .showMirror, "1", [.command, .option])

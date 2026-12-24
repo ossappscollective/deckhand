@@ -58,6 +58,7 @@ struct DeviceManageContent: View {
     @Environment(NetworkViewModel.self) private var network
     @Environment(DesignToolsViewModel.self) private var design
     @Environment(LocationViewModel.self) private var location
+    @Environment(DriveController.self) private var drive
     /// The tool that was chosen last, whatever the device: the next one that has it shows it.
     @AppStorage("toolsSelected") private var selectedRaw = ""
     /// A second tool kept open under the first (⌥-click).
@@ -77,6 +78,8 @@ struct DeviceManageContent: View {
         if targets.offers(.openURL("")) { result.append(.url) }
         if targets.offers(.share(.text(""), app: nil)) { result.append(.share) }
         if !targets.isGroup, device.platform == .android { result.append(.library) }
+        // a phone or emulator that is off shows the tool too, with what it needs: the panel says to start the device
+        if !targets.isGroup, device.platform == .android { result.append(.drive) }
         if targets.offers(.location(latitude: 0, longitude: 0)) { result.append(.location) }
         if targets.offers(.appearance(dark: true)) { result.append(.display) }
         if AccessibilityOption.allCases.contains(where: { targets.offers(.accessibility($0, enabled: true)) }) { result.append(.accessibility) }
@@ -134,7 +137,7 @@ struct DeviceManageContent: View {
                     if let selected { panel(selected, closable: false) }
                     if let pinned, pinned != selected, available.contains(pinned) { panel(pinned, closable: true) }
                     if targets.isGroup {
-                        Hint("The app list, Permissions, APK Library, Camera, Face ID, Design and the device's own settings are for one device: switch to Focused for those.")
+                        Hint("The app list, Permissions, APK Library, Drive, Camera, Face ID, Design and the device's own settings are for one device: switch to Focused for those.")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 6)
                     }
@@ -160,6 +163,7 @@ struct DeviceManageContent: View {
         case .network: targets.devices.contains { network.isCapturing($0) } ? .active : nil
         case .design: !targets.isGroup && (!design.settings(for: device).isDefault || design.isActive(on: device)) ? .active : nil
         case .location: location.playback == .playing ? .active : nil
+        case .drive: !targets.isGroup && drive.isShown(on: device) ? .active : nil
         default: nil
         }
     }
@@ -196,6 +200,7 @@ struct DeviceManageContent: View {
         case .url: OpenURLView(targets: targets)
         case .share: ShareToAppView(targets: targets)
         case .library: ApkLibrarySection(device: device, usable: usable)
+        case .drive: DriveToolView(device: device)
         case .location: LocationToolView(targets: targets.devices, model: location)
         case .display: DisplayToolsView(targets: targets)
         case .accessibility: AccessibilityToolsView(targets: targets)
