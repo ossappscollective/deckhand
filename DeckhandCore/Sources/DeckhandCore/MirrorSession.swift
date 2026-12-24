@@ -16,7 +16,7 @@ public final class AndroidMirrorSession: @unchecked Sendable {
     private let lock = NSLock()
     private var task: Task<Void, Never>?
 
-    public init(streamer: any ByteStreaming = ProcessByteStreamer(), runner: any ShellRunner = ProcessShellRunner(),
+    public init(streamer: any ByteStreaming = ProcessByteStreamer.video, runner: any ShellRunner = ProcessShellRunner(),
                 sdk: AndroidSDK, serial: String, maxDimension: Int = 1280) {
         self.streamer = streamer
         self.runner = runner

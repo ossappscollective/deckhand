@@ -162,6 +162,8 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **A phone's mirror no longer grows while it runs**: the buffers that cut the video stream of a phone (and of a simulator) into frames, and the messages the phone sends back, kept every byte that had ever gone through them, about 1.3 MB per second of mirroring (5 GB in an hour). They let go of what they have read now, and memory stays flat.
+- **A mirror that cannot keep up drops pictures instead of queueing them**: when the window is busy or covered, only the newest picture of an emulator or simulator waits, the stream of a phone that gets ahead of its reader starts again at a key frame, and a stopped mirror lets go of everything.
 - **A phone is no longer listed as an iPhone**: Baguette lists Android phones too, and every phone it listed was taken for an iOS one, so a phone appeared again as an iPhone with the same name.
 - **Every tool can be reached in a narrow tools column**: when the tools were one row of icons, the row scrolled sideways, which a mouse cannot do, so the tools past the edge could not be chosen. What does not fit now goes in a **…** menu at the end of the row, and the tool that is chosen always stays in the row.
 

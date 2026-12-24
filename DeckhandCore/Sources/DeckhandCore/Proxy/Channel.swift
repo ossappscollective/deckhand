@@ -186,7 +186,7 @@ public final class ByteReader: @unchecked Sendable {
         if !buffer.isEmpty {
             let count = min(max, buffer.count)
             let result = Data(buffer.prefix(count))
-            buffer.removeFirst(count)
+            buffer.dropFront(count)
             return result
         }
         return try channel.read(max: max)
