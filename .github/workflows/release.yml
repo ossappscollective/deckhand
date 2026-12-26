@@ -42,6 +42,14 @@ on:
           - patch
           - minor
           - major
+      runner:
+        description: "Where should this workflow run?"
+        required: true
+        type: choice
+        default: github-hosted
+        options:
+          - github-hosted
+          - self-hosted
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -54,7 +62,7 @@ env:
 
 jobs:
   test:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'self-hosted' && 'self-hosted-mbpro' || (vars.RELEASE_RUNNER || 'macos-26') }}
     steps:
       - uses: actions/checkout@v5
       - name: Package tests
@@ -62,7 +70,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'self-hosted' && 'self-hosted-mbpro' || (vars.RELEASE_RUNNER || 'macos-26') }}
     # a manual release pushes the version bump commit and tag, and publishes the release
     permissions:
       contents: write
