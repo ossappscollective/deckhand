@@ -387,25 +387,64 @@ public enum LoginShellPath {
 
     /// The PATH the shell at `shellPath` ends up with, or nil when it does not answer within `timeout` seconds. Blocks: call it off
     /// the main thread.
+    ///
+    /// The shell gets a session of its own: an interactive shell that finds a terminal it does not own (Deckhand or its tests started
+    /// from a terminal, or a CI runner) is stopped by SIGTTOU when it tries to take the terminal, and would never answer.
     public static func read(shellPath: String, environment: [String: String]? = nil, timeout: TimeInterval = 5) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shellPath)
-        process.arguments = arguments(for: ShellKind(shellPath: shellPath))
-        if let environment { process.environment = environment }
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do { try process.run() } catch { return nil }
-        guard finished.wait(timeout: .now() + timeout) == .success else {
-            process.terminate()
-            return nil
+        var ends: [Int32] = [0, 0]
+        guard pipe(&ends) == 0 else { return nil }
+        let (readEnd, writeEnd) = (ends[0], ends[1])
+        defer { close(readEnd) }
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, writeEnd, 1)
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addclose(&actions, readEnd)
+        posix_spawn_file_actions_addclose(&actions, writeEnd)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+
+        let arguments = [shellPath] + arguments(for: ShellKind(shellPath: shellPath))
+        let variables = (environment ?? ProcessInfo.processInfo.environment).map { "\($0.key)=\($0.value)" }
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
+        var envp: [UnsafeMutablePointer<CChar>?] = variables.map { strdup($0) } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
         }
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, shellPath, &actions, &attributes, argv, envp)
+        close(writeEnd)
+        guard spawned == 0 else { return nil }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        var status: Int32 = 0
+        while waitpid(pid, &status, WNOHANG) == 0 {
+            guard Date() < deadline else {
+                kill(-pid, SIGKILL)   // the shell leads its session
+                waitpid(pid, &status, 0)
+                return nil
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+
+        var output = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = Darwin.read(readEnd, &buffer, buffer.count)
+            if count <= 0 { break }
+            output.append(contentsOf: buffer[0..<count])
+        }
         // an interactive shell may print a banner: the PATH is the last line
-        let line = output.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
-        return process.terminationStatus == 0 && !line.isEmpty ? line : nil
+        let line = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+        let exited = (status & 0x7f) == 0 && ((status >> 8) & 0xff) == 0
+        return exited && !line.isEmpty ? line : nil
     }
 }

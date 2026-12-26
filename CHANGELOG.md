@@ -164,6 +164,7 @@ All notable changes to Deckhand are documented here.
 
 ### Fixed
 
+- **The shell's PATH is read when Deckhand is started from a terminal**: Deckhand asks your login shell for its PATH, and an interactive shell that is not in the foreground of the terminal it was started from is stopped by macOS and never answers, so the command line tool looked missing for 5 seconds on every launch from a terminal. The shell now runs in a session of its own.
 - **A phone's mirror no longer grows while it runs**: the buffers that cut the video stream of a phone (and of a simulator) into frames, and the messages the phone sends back, kept every byte that had ever gone through them, about 1.3 MB per second of mirroring (5 GB in an hour). They let go of what they have read now, and memory stays flat.
 - **A mirror that cannot keep up drops pictures instead of queueing them**: when the window is busy or covered, only the newest picture of an emulator or simulator waits, the stream of a phone that gets ahead of its reader starts again at a key frame, and a stopped mirror lets go of everything.
 - **A phone is no longer listed as an iPhone**: Baguette lists Android phones too, and every phone it listed was taken for an iOS one, so a phone appeared again as an iPhone with the same name.
