@@ -8,6 +8,7 @@ private func makeStaleThenGoodBaguette(in directory: String) throws -> (path: St
     let script = directory + "/baguette"
     try """
     #!/bin/sh
+    [ -n "$DECKHAND_PROBE" ] && exit 0
     echo x >> "\(launches)"
     stale=$([ "$(wc -l < "\(launches)")" -le 1 ] && echo yes)
     while IFS= read -r line; do
@@ -15,7 +16,26 @@ private func makeStaleThenGoodBaguette(in directory: String) throws -> (path: St
     done
     """.write(toFile: script, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+    try waitUntilItCanBeRun(script)
     return (script, launches)
+}
+
+/// A process that another test forks while the script is open for writing keeps that descriptor until it execs, and running the
+/// script then fails with "text file busy": the fake would not start and the test would see no launch. Probe until it runs.
+private func waitUntilItCanBeRun(_ script: String) throws {
+    for _ in 0..<100 {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: script)
+        probe.environment = ["DECKHAND_PROBE": "1"]
+        probe.standardInput = FileHandle.nullDevice
+        probe.standardOutput = FileHandle.nullDevice
+        if (try? probe.run()) != nil {
+            probe.waitUntilExit()
+            return
+        }
+        Thread.sleep(forTimeInterval: 0.02)
+    }
+    throw CocoaError(.fileWriteUnknown)
 }
 
 private func afterAStaleProcess(_ gesture: (DeviceInput, Device) async throws -> Void) async throws {
