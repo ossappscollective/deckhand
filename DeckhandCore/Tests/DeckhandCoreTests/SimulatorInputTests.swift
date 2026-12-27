@@ -136,7 +136,7 @@ private func linesLogged(in log: String, atLeast count: Int) async -> [String] {
 @Test func aPhoneTakesKeysFromABaguetteThatHasThem() async throws {
     let directory = try tempDirectory()
     let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":true}")
-    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE", runner: MockShellRunner())
     try await session.start()
     defer { session.stop() }
 
@@ -156,7 +156,7 @@ private func linesLogged(in log: String, atLeast count: Int) async -> [String] {
 @Test func aPhoneKeyCanBeHeldWithModifiers() async throws {
     let directory = try tempDirectory()
     let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":true}")
-    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE", runner: MockShellRunner())
     try await session.start()
     defer { session.stop() }
 
@@ -170,7 +170,7 @@ private func linesLogged(in log: String, atLeast count: Int) async -> [String] {
 @Test func aBaguetteThatCannotDoKeysOnAPhoneIsAskedOnce() async throws {
     let directory = try tempDirectory()
     let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":false,\"error\":\"iPhone cannot do key\"}")
-    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE", runner: MockShellRunner())
     try await session.start()
     defer { session.stop() }
 
@@ -184,7 +184,7 @@ private func linesLogged(in log: String, atLeast count: Int) async -> [String] {
 @Test func aPhoneTakesNoKeysForTextTheKeyboardLacks() async throws {
     let directory = try tempDirectory()
     let (path, log) = try makeAnsweringBaguette(in: directory, answer: "{\"ok\":true}")
-    let session = SimulatorInputSession(executable: path, udid: "PHONE")
+    let session = SimulatorInputSession(executable: path, udid: "PHONE", runner: MockShellRunner())
     try await session.start()
     defer { session.stop() }
 
@@ -198,7 +198,7 @@ private func linesLogged(in log: String, atLeast count: Int) async -> [String] {
     let script = directory + "/baguette"
     try "#!/bin/sh\ncat > /dev/null\n".write(toFile: script, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
-    let session = SimulatorInputSession(executable: script, udid: "PHONE")
+    let session = SimulatorInputSession(executable: script, udid: "PHONE", runner: MockShellRunner())
     try await session.start()
     defer { session.stop() }
 
