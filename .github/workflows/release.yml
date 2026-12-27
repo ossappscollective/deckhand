@@ -66,7 +66,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: ${{ inputs.runner == 'self-hosted' && 'self-hosted-mbpro' || (vars.RELEASE_RUNNER || 'macos-26') }}
+    runs-on: ${{ inputs.runner && 'self-hosted-mbpro' || (vars.RELEASE_RUNNER || 'macos-26') }}
     # a manual release pushes the version bump commit and tag, and publishes the release
     permissions:
       contents: write
