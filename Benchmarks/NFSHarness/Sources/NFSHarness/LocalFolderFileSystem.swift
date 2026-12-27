@@ -79,6 +79,7 @@ struct LocalFolderFileSystem: DeviceFileSystem {
     }
 
     func read(_ path: String, offset: UInt64, length: Int) async throws -> Data {
+        if Self.trace { FileHandle.standardError.write(Data("[fs] read \(path) \(offset) +\(length)\n".utf8)) }
         let fd = open(local(path), O_RDONLY)
         guard fd >= 0 else { throw fail(errno, path) }
         defer { close(fd) }
@@ -113,8 +114,19 @@ struct LocalFolderFileSystem: DeviceFileSystem {
         }
     }
 
+    /// `NFSHARNESS_UPLOAD_SECONDS_PER_MIB` makes an upload as slow as a phone's (30 MiB/s is 0.033), and `NFSHARNESS_TRACE=1` prints
+    /// every upload and every read of what the device has, so a client that makes a server upload again and again shows.
+    private static let secondsPerMiB = Double(ProcessInfo.processInfo.environment["NFSHARNESS_UPLOAD_SECONDS_PER_MIB"] ?? "") ?? 0
+    private static let trace = ProcessInfo.processInfo.environment["NFSHARNESS_TRACE"] == "1"
+
     func upload(from source: URL, to path: String, permissions: UInt16, modified: Date?) async throws {
         let target = local(path)
+        if Self.secondsPerMiB > 0 || Self.trace {
+            let size = (try? FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int) ?? 0
+            if Self.trace { FileHandle.standardError.write(Data("[fs] upload \(path) \(size) bytes\n".utf8)) }
+            try? await Task.sleep(for: .seconds(Self.secondsPerMiB * Double(size) / 1_048_576))
+            if Self.trace { FileHandle.standardError.write(Data("[fs] uploaded \(path)\n".utf8)) }
+        }
         var info = stat()
         if lstat(target, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { throw DeviceFileSystemError.isADirectory(path) }
         let parent = (target as NSString).deletingLastPathComponent

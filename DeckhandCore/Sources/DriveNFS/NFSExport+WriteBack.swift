@@ -166,6 +166,7 @@ extension NFSExport {
             file.isNew = false
             if table.nodes[id] === node {
                 node.isLocalNew = false
+                node.uploadedAt = .now
                 store(RemoteFileAttributes(kind: .file, size: size, modified: modified, permissions: permissions), in: node)
                 readCache.purge(id)
             }
@@ -173,6 +174,27 @@ extension NFSExport {
         } catch {
             file.lastError = Self.deviceError(error)
             throw error
+        }
+    }
+
+    /// Whether a write puts bytes where the same bytes already are. A client that was told to try its COMMIT again (the upload of a big
+    /// file takes longer than `commitPatience`) sends its last buffers again, and taking them for changes uploaded the whole file
+    /// again, after downloading it to fill the staging file: a copy of 130 MB went on for ten minutes. A staged file is compared
+    /// with what was written; a file this server uploaded a moment ago, with the device (one read of the size of the write).
+    func writesNothing(_ node: Node, offset: UInt64, data: [UInt8]) async -> Bool {
+        guard !data.isEmpty, offset <= Self.maxFileSize else { return false }
+        let range = offset..<(offset + UInt64(data.count))
+        do {
+            if let file = staged[node.id] {
+                guard range.upperBound <= file.size, file.present.gaps(in: range).isEmpty else { return false }
+                return try file.readLocal(range).elementsEqual(data)
+            }
+            guard let uploaded = node.uploadedAt, .now - uploaded < options.retransmitWindow else { return false }
+            let attributes = try await effective(node)
+            guard range.upperBound <= attributes.size else { return false }
+            return try await deviceRead(node, version: attributes, offset: offset, length: data.count).elementsEqual(data)
+        } catch {
+            return false
         }
     }
 

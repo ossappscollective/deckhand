@@ -984,3 +984,71 @@ private func time(_ seconds: UInt32) -> NFSTime { NFSTime(seconds: seconds, nano
     let changed = Set(NFSMount.arguments(port: 1, mountPoint: "/x", options: other)[1].split(separator: ",").map(String.init))
     #expect(changed.contains("rdonly") && changed.contains("nobrowse") && changed.contains("hard") && !changed.contains("soft"))
 }
+
+// MARK: A client that sends a buffer again
+
+// A client that got "try again" (NFS3ERR_JUKEBOX) for a COMMIT, because the upload of a big file takes longer than the patience,
+// sends its last buffer again. That write used to stage the file again, download all of it from the device to fill the holes and
+// upload it whole, which was longer than the patience again: the copy of a 130 MB file went on for ten minutes.
+
+@Test func aBufferSentAgainAfterTheUploadChangesNothing() async throws {
+    var options = Harness.defaults
+    options.idleFlushDelay = .seconds(60)
+    try await Harness.run(options: options) { (h) async throws in
+        let content = pattern(300_000)
+        let file = try await h.client.create(h.root, "big.zip").handle
+        for start in stride(from: 0, to: content.count, by: 100_000) {
+            _ = try await h.client.write(file, offset: UInt64(start), content.subdata(in: start..<min(content.count, start + 100_000)))
+        }
+        #expect(try await h.client.commit(file).0 == .ok)
+        #expect(await h.device.data("/big.zip") == content)
+        await h.device.resetCounters()
+
+        let last = content.subdata(in: 200_000..<300_000)
+        #expect(try await h.client.write(file, offset: 200_000, last).status == .ok)
+        #expect(try await h.client.commit(file).0 == .ok)
+        try await h.server.flushAll()
+        #expect(h.server.stats.pendingWrites == 0)
+        #expect(await h.device.count("upload") == 0)
+        // the device is read where the buffer lies, to see that it is the same (a few blocks): the file is not downloaded
+        #expect(await h.device.count("read") <= 3)
+        #expect(await h.device.count("download") == 0)
+        #expect(try await h.client.read(file, offset: 0, count: 300_000).data == content)
+    }
+}
+
+@Test func aBufferSentAgainWhileTheFileUploadsLeavesItClean() async throws {
+    var options = Harness.defaults
+    options.idleFlushDelay = .seconds(60)
+    try await Harness.run(options: options) { (h) async throws in
+        let content = pattern(200_000)
+        let file = try await h.client.create(h.root, "slow.zip").handle
+        _ = try await h.client.write(file, offset: 0, content)
+        await h.device.delay("upload", .milliseconds(400))
+        let commit = Task { try await h.client.commit(file) }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try await h.client.write(file, offset: 100_000, content.subdata(in: 100_000..<200_000)).status == .ok)
+        #expect(try await commit.value.0 == .ok)
+        #expect(h.server.stats.pendingWrites == 0)
+        #expect(await h.device.uploads.count == 1)
+        #expect(await h.device.data("/slow.zip") == content)
+    }
+}
+
+@Test func aWriteThatChangesBytesAfterTheUploadIsUploadedAgain() async throws {
+    var options = Harness.defaults
+    options.idleFlushDelay = .seconds(60)
+    try await Harness.run(options: options) { (h) async throws in
+        let content = pattern(200_000)
+        let file = try await h.client.create(h.root, "edit.bin").handle
+        _ = try await h.client.write(file, offset: 0, content)
+        #expect(try await h.client.commit(file).0 == .ok)
+        var edited = content
+        edited.replaceSubrange(150_000..<150_010, with: Data("0123456789".utf8))
+        // the bytes before and after are the same as the device holds, and the ones in the middle are not
+        #expect(try await h.client.write(file, offset: 149_990, edited.subdata(in: 149_990..<150_020)).status == .ok)
+        #expect(try await h.client.commit(file).0 == .ok)
+        #expect(await h.device.uploads.count == 2)
+        #expect(await h.device.data("/edit.bin") == edited)
+    }
+}
