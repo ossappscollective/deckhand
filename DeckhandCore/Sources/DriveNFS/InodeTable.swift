@@ -27,6 +27,8 @@ final class Node {
     var isPinned = false
     /// Held in memory because a file with pending writes or a local file must not be forgotten.
     var isHeld = false
+    /// When this server last uploaded the file: a client that did not get its COMMIT answered in time sends its last buffers again.
+    var uploadedAt: ContinuousClock.Instant?
     var overlayData = Data()
     var createVerifier: UInt64?
     /// The table's `generation` when the node was made or last moved: a listing of the device taken before it does not know it.

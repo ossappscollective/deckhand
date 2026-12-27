@@ -42,6 +42,8 @@ extension NFSExport {
             guard offset <= Self.maxFileSize else { throw NFSStat.fbig }
             if target.isOverlay {
                 try writeOverlay(target, offset: offset, data: data)
+            } else if await writesNothing(target, offset: offset, data: data) {
+                if stable != 0, staged[target.id] != nil { try await flush(target.id, patience: options.commitPatience) }
             } else {
                 let file = try await stage(target)
                 try data.withUnsafeBytes { try file.write($0, at: offset) }

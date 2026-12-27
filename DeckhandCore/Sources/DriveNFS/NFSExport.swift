@@ -14,6 +14,9 @@ public struct NFSExportOptions: Sendable {
     /// How long a COMMIT (or a synchronous WRITE) waits for the upload before it answers "try again" (`NFS3ERR_JUKEBOX`). A client
     /// gives up on a call after about ten seconds, which a big file does not upload in.
     public var commitPatience: Duration = .seconds(4)
+    /// For this long after an upload, a write of the bytes the device already has is dropped (a client sends its buffers again when
+    /// a COMMIT was answered "try again").
+    public var retransmitWindow: Duration = .seconds(120)
     /// How many times in a row the idle flush tries a failing upload (a COMMIT always tries).
     public var maxAutomaticUploadAttempts = 3
     /// How long what the device said about an item (from a listing or a stat) is believed.
