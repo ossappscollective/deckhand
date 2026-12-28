@@ -1022,3 +1022,71 @@ private func sharingTools(_ runner: MockShellRunner, apk: String? = "/app/Deckha
     await model.perform(.showTaps(enabled: false), on: sim)
     #expect(!model.showsTaps(on: sim))
 }
+
+@Test func androidAppLabelsAreReadFromTheDevicesOutput() {
+    let labels = AndroidAppLabels.parse("""
+    com.google.android.youtube\tYouTube
+    com.example.bare\tcom.example.bare
+    com.example.blank\t
+    failed java.lang.SecurityException: no
+    org.fossify.contacts\tContacts\u{20}
+    """)
+    #expect(labels == ["com.google.android.youtube": "YouTube", "org.fossify.contacts": "Contacts"])
+}
+
+@Test func appsAreFoundByNameOrByPackageAndListedByName() {
+    let apps = [InstalledApp(id: "com.zed.app", name: "Alpha", isSystem: false),
+                InstalledApp(id: "com.alpha.beta", name: "zebra", isSystem: false),
+                InstalledApp(id: "com.beta.app", name: "Alpha", isSystem: false)]
+    #expect(apps.sorted { InstalledApp.isOrdered($0, before: $1) }.map(\.id) == ["com.beta.app", "com.zed.app", "com.alpha.beta"])
+    #expect(apps.filter { $0.matches("ALPHA") }.map(\.id) == ["com.zed.app", "com.alpha.beta", "com.beta.app"])
+    #expect(apps.filter { $0.matches("zebra") }.map(\.id) == ["com.alpha.beta"])
+    #expect(apps.filter { $0.matches("") }.count == 3)
+}
+
+@Test func androidAppWithOneApkIsPulledToAFileNamedAfterThePackage() async throws {
+    let runner = MockShellRunner()
+    runner.responses["\(adb) shell pm path com.example"] = .success("package:/data/app/~~x/com.example-y/base.apk\n")
+    let saved = try await emulatorTools(runner).extractApp(avd, app: "com.example", to: "/nonexistent-out")
+    #expect(saved == "/nonexistent-out/com.example.apk")
+    #expect(runner.commands.last == "\(adb) pull /data/app/~~x/com.example-y/base.apk /nonexistent-out/com.example.apk")
+}
+
+@Test func androidAppInSplitsIsPulledToAFolderOfItsOwn() async throws {
+    let directory = NSTemporaryDirectory() + "extract-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let runner = MockShellRunner()
+    runner.responses["\(adb) shell pm path com.example"] = .success("""
+    package:/data/app/x/base.apk
+    package:/data/app/x/split_config.arm64_v8a.apk
+    """)
+    let saved = try await emulatorTools(runner).extractApp(avd, app: "com.example", to: directory)
+    #expect(saved == directory + "/com.example")
+    #expect(runner.commands.suffix(2) == ["\(adb) pull /data/app/x/base.apk \(saved)/base.apk",
+                                          "\(adb) pull /data/app/x/split_config.arm64_v8a.apk \(saved)/split_config.arm64_v8a.apk"])
+    // a second copy does not overwrite the first
+    #expect(try await emulatorTools(runner).extractApp(avd, app: "com.example", to: directory) == directory + "/com.example 2")
+}
+
+@Test func androidAppThatIsNotInstalledSaysSo() async {
+    let runner = MockShellRunner()
+    runner.responses["\(adb) shell pm path com.gone"] = .success("")
+    await #expect(throws: ShellError.self) { try await emulatorTools(runner).extractApp(avd, app: "com.gone", to: "/out") }
+}
+
+@Test func simulatorAppIsCopiedWithItsBundleName() async throws {
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl get_app_container UDID-1 com.example app"] =
+        .success("/Users/me/Library/Developer/CoreSimulator/Devices/UDID-1/data/Containers/Bundle/Application/ABC/Example.app\n")
+    let saved = try await simulatorTools(runner).extractApp(sim, app: "com.example", to: "/nonexistent-out")
+    #expect(saved == "/nonexistent-out/Example.app")
+    #expect(runner.commands.last == "/usr/bin/ditto /Users/me/Library/Developer/CoreSimulator/Devices/UDID-1/data/Containers/Bundle/Application/ABC/Example.app /nonexistent-out/Example.app")
+}
+
+@Test func savingAnAppIsNotOfferedForAnIPhone() {
+    let phone = Device(id: "P", name: "iPhone", platform: .ios, osVersion: "iOS 18", state: .running, isPhysical: true)
+    #expect(!DeviceTool.extractApp(app: "a", to: "/").isSupported(for: phone))
+    #expect(DeviceTool.extractApp(app: "a", to: "/").isSupported(for: sim))
+    #expect(DeviceTool.extractApp(app: "a", to: "/").isSupported(for: avd))
+}

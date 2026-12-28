@@ -74,6 +74,8 @@ public final class DeviceToolsViewModel {
     private let finalizeDelay: Duration
     private var includeSystemApps = false
     private let locateBaguette: @Sendable () -> String?
+    /// Where the program that reads the names of an Android's apps is carried.
+    private let androidInspector: AndroidInspector?
     private let keepAwakeService: KeepAwake
     private let keepAwakeInterval: @Sendable () -> Duration
     private let keepAwakeDuration: @Sendable () -> Duration
@@ -95,8 +97,10 @@ public final class DeviceToolsViewModel {
                 keepAwakeInterval: @escaping @Sendable () -> Duration = { KeepAwakeSetting.interval },
                 keepAwakeDuration: @escaping @Sendable () -> Duration = { KeepAwakeSetting.duration },
                 press: (@Sendable (Device, String) async -> Bool)? = nil,
+                androidInspector: AndroidInspector? = nil,
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
+        self.androidInspector = androidInspector
         self.locateBaguette = locateBaguette
         keepAwakeService = keepAwake
         self.keepAwakeInterval = keepAwakeInterval
@@ -364,6 +368,7 @@ public final class DeviceToolsViewModel {
         case .stopApp(let app): try await tools.terminate(device, app: app); return nil
         case .uninstall(let app): try await tools.uninstall(device, app: app); return "Uninstalled \(app)"
         case .revealAppData(let app): try await tools.revealAppData(device, app: app); return nil
+        case .extractApp(let app, let directory): return "Copied to \(try await tools.extractApp(device, app: app, to: directory))"
         }
     }
 
@@ -451,6 +456,7 @@ public final class DeviceToolsViewModel {
         case .pushFile(let path):
             let destination = try await tools.pushFile(device, path: path)
             return "Copied to \(destination)"
+        case .extractApp(let app, let directory): return "Copied to \(try await tools.extractApp(device, app: app, to: directory))"
         case .clearLocation, .statusBar, .revealAppData, .addMedia, .copyToFiles, .relaunch, .keepAwake: return nil
         }
     }
@@ -591,6 +597,7 @@ public final class DeviceToolsViewModel {
         var tools = EmulatorTools(runner: runner, sdk: sdk)
         tools.terminal = terminalApp()
         tools.helperAPK = helperAPK
+        tools.appLabels = androidInspector.map { AndroidAppLabels(archive: $0, runner: runner) }
         tools.phoneRecordingSettle = finalizeDelay * 1.5
         return tools
     }

@@ -12,6 +12,8 @@ struct DeckhandApp: App {
         recordingFormat: { Preferences.recordingFormat },
         makesGIF: { Preferences.makesGIF },
         helperAPK: { Bundle.main.path(forResource: "DeckhandHelper", ofType: "apk") },
+        androidInspector: AndroidInspector(bundled: { Bundle.main.path(forResource: "DeckhandAndroidInspector", ofType: "zip") },
+                                           locateSDK: { Preferences.locateSDK() }),
         locateSDK: { Preferences.locateSDK() })
     @State private var managementModel = DeviceManagementViewModel { Preferences.locateSDK() }
     @State private var cameraModel = VirtualCameraViewModel()
