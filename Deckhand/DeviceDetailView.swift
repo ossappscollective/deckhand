@@ -279,9 +279,7 @@ private struct AppsListView: View {
 
     private var filtered: [InstalledApp] {
         guard !filter.isEmpty else { return tools.apps }
-        return tools.apps.filter {
-            $0.name.localizedCaseInsensitiveContains(filter) || $0.id.localizedCaseInsensitiveContains(filter)
-        }
+        return tools.apps.filter { $0.matches(filter) }
     }
 
     private func reload() {
@@ -362,6 +360,9 @@ private struct AppRow: View {
                 if device.platform == .ios, !device.isPhysical {
                     Button("Show Data Folder") { run(.revealAppData(app: app.id)) }
                 }
+                if DeviceTool.extractApp(app: app.id, to: "").isSupported(for: device) {
+                    Button(device.platform == .ios ? "Save App to Mac…" : "Save APK to Mac…") { chooseFolderAndExtract() }
+                }
                 Divider()
                 Button("Uninstall", role: .destructive) { run(.uninstall(app: app.id)) }
             } label: {
@@ -376,6 +377,19 @@ private struct AppRow: View {
 
     private func run(_ tool: DeviceTool) {
         Task { await tools.perform(tool, on: device) }
+    }
+
+    /// The folder the app's file goes to; an app that comes in splits makes a folder of its own in it.
+    private func chooseFolderAndExtract() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Save Here"
+        panel.message = "Where should \(app.name) be saved?"
+        panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory() + "/Downloads")
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        run(.extractApp(app: app.id, to: folder.path))
     }
 }
 

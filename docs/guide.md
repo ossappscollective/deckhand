@@ -40,7 +40,7 @@ Click a device to open its page, or open its **⋯** menu for the quick actions 
 | Open URL | `simctl openurl` | `am start -a VIEW` |
 | Share | none (the Deckhand share sheet takes a file from a simulator to the Mac: see Share with this Mac) | `am start -a SEND` |
 | Install | `simctl install` | `adb install -r`; `.apkm` / `.xapk` split bundles through `adb install-multiple`; `.aab` / `.apks` through `bundletool` (`brew install bundletool`) |
-| Apps | `simctl listapps`, launch, terminate, uninstall, clear data (the app's data folder), show data folder | `pm list packages`, launch, force-stop, uninstall, clear data |
+| Apps | `simctl listapps`, launch, terminate, uninstall, clear data (the app's data folder), show data folder, save the `.app` to the Mac | `pm list packages` with each app's name, launch, force-stop, uninstall, clear data, save the `.apk` to the Mac |
 | Location | `simctl location set` | `emu geo fix` (position, height and speed) |
 | Extras | clean 9:41 status bar, rotate, show taps (a dot in the mirror), on-screen keyboard, reboot | rotate, animations, show taps, on-screen keyboard, reboot, shell |
 | Logs | `log stream` in a terminal | `logcat` in a terminal |

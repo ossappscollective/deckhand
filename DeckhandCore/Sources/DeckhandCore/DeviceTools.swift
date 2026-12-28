@@ -12,6 +12,36 @@ public struct InstalledApp: Identifiable, Sendable, Equatable {
         self.name = name
         self.isSystem = isSystem
     }
+
+    /// By the name a person reads, then by id.
+    static func isOrdered(_ first: InstalledApp, before second: InstalledApp) -> Bool {
+        switch first.name.localizedCaseInsensitiveCompare(second.name) {
+        case .orderedAscending: true
+        case .orderedDescending: false
+        case .orderedSame: first.id < second.id
+        }
+    }
+
+    /// Whether `filter` is in the name or in the id, whatever the case.
+    public func matches(_ filter: String) -> Bool {
+        filter.isEmpty || name.localizedCaseInsensitiveContains(filter) || id.localizedCaseInsensitiveContains(filter)
+    }
+}
+
+enum ExtractedApp {
+    /// `name` with `pathExtension` in `directory`, or with ` 2`, ` 3` before the extension when something is there: an earlier
+    /// copy is not overwritten. The extension is given because a package name has dots of its own.
+    static func freePath(in directory: String, name: String, pathExtension: String = "") -> String {
+        let manager = FileManager.default
+        let suffix = pathExtension.isEmpty ? "" : "." + pathExtension
+        var candidate = "\(directory)/\(name)\(suffix)"
+        var number = 2
+        while manager.fileExists(atPath: candidate) {
+            candidate = "\(directory)/\(name) \(number)\(suffix)"
+            number += 1
+        }
+        return candidate
+    }
 }
 
 /// One-off actions on a running device. Nothing here runs until the user picks it.
@@ -62,6 +92,8 @@ public enum DeviceTool: Sendable, Equatable {
     case uninstall(app: String)
     case clearData(app: String)
     case revealAppData(app: String)
+    /// Simulator and Android: copies the app's `.app` or `.apk` (with its splits, in a folder) into a folder on this Mac.
+    case extractApp(app: String, to: String)
 
     /// What a progress over the device says while this runs; nil for what is over at once.
     public var activityTitle: String? {
@@ -446,6 +478,16 @@ public struct SimulatorTools: Sendable {
         try await simctl(["uninstall", device.id, app])
     }
 
+    /// Copies the `.app` of an installed app to `directory`, which `install` takes again on another simulator. It is a build for the
+    /// simulator: an iPhone does not take it.
+    public func extractApp(_ device: Device, app: String, to directory: String) async throws -> String {
+        let bundle = try await simctl(["get_app_container", device.id, app, "app"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let destination = ExtractedApp.freePath(in: directory, name: ((bundle as NSString).lastPathComponent as NSString).deletingPathExtension, pathExtension: (bundle as NSString).pathExtension)
+        try await runner.run("/usr/bin/ditto", [bundle, destination])
+        return destination
+    }
+
     public func revealAppData(_ device: Device, app: String) async throws {
         let path = try await simctl(["get_app_container", device.id, app, "data"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -505,6 +547,8 @@ public struct SimulatorTools: Sendable {
 public struct EmulatorTools: Sendable {
     /// Where `openShell` and `openLogs` run.
     public var terminal: TerminalApp = .terminal
+    /// Reads the names of the apps; without it the package names stand for them.
+    public var appLabels: AndroidAppLabels?
     /// The helper app's APK, which shares several files at once (`am start` cannot carry a list of files).
     public var helperAPK: @Sendable () -> String? = { nil }
     private let runner: any ShellRunner
@@ -808,8 +852,29 @@ public struct EmulatorTools: Sendable {
         let all = includeSystem
             ? Self.parsePackages(try await adb(device, ["shell", "pm", "list", "packages"]))
             : Array(user)
-        return all.map { InstalledApp(id: $0, name: $0, isSystem: !user.contains($0)) }
-            .sorted { $0.id < $1.id }
+        let labels = await appLabels?.read(adb: sdk.adbPath, serial: try serial(of: device)) ?? [:]
+        return all.map { InstalledApp(id: $0, name: labels[$0] ?? $0, isSystem: !user.contains($0)) }
+            .sorted { InstalledApp.isOrdered($0, before: $1) }
+    }
+
+    /// Copies the APK of an app to `directory`: `<package>.apk`, or a folder `<package>` with every part for an app that comes in
+    /// splits (`adb install-multiple` takes the folder's files). Says where it put it.
+    public func extractApp(_ device: Device, app: String, to directory: String) async throws -> String {
+        let remote = Self.parsePackages(try await adb(device, ["shell", "pm", "path", app]))
+        guard !remote.isEmpty else {
+            throw ShellError(command: "pm", exitCode: 1, stderr: "\(app) is not installed on \(device.name)")
+        }
+        if remote.count == 1 {
+            let destination = ExtractedApp.freePath(in: directory, name: app, pathExtension: "apk")
+            try await adb(device, ["pull", remote[0], destination])
+            return destination
+        }
+        let folder = ExtractedApp.freePath(in: directory, name: app)
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        for path in remote {
+            try await adb(device, ["pull", path, folder + "/" + (path as NSString).lastPathComponent])
+        }
+        return folder
     }
 
     /// The version code of every package on the device, by package name; 0 where the device does not say.
