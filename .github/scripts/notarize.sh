@@ -15,7 +15,21 @@ else
   credentials=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD")
 fi
 
-result=$(xcrun notarytool submit "$file" "${credentials[@]}" --wait --timeout 30m --output-format json)
+# The upload to Apple's storage can time out on a slow or busy connection ("HTTPClientError.deadlineExceeded", "abortedUpload"); a
+# submission that did not finish uploading does not exist, so it is sent again. Anything else that fails (bad credentials, a
+# verdict) is not retried.
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
+attempt=1
+until result=$(xcrun notarytool submit "$file" "${credentials[@]}" --wait --timeout 30m --output-format json 2> >(tee "$errors" >&2)); do
+  if [ "$attempt" -ge 3 ] || ! grep -q -E 'abortedUpload|deadlineExceeded|HTTPClientError|NSURLErrorDomain|network connection|timed out' "$errors"; then
+    echo "::error::notarytool failed after $attempt attempt(s)"
+    exit 1
+  fi
+  echo "::warning::The upload of $(basename "$file") failed (attempt $attempt of 3); trying again"
+  attempt=$((attempt + 1))
+  sleep 20
+done
 echo "$result"
 
 status=$(echo "$result" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
