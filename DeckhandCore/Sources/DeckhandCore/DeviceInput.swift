@@ -75,9 +75,11 @@ public final class DeviceInput: @unchecked Sendable {
     private let runner: any ShellRunner
     private let locateSDK: @Sendable () -> AndroidSDK?
     private let locateBaguette: @Sendable () -> String?
+    private let locateScrcpy: @Sendable () async -> ScrcpyInstall?
     private let screen: DeviceScreen
     private let lock = NSLock()
     private var sessions: [String: SimulatorInputSession] = [:]
+    private var scrcpySessions: [String: ScrcpySession] = [:]
     private var observer: (@Sendable (Device, DeviceInputEvent) -> Void)?
     private let phoneTyper = PhoneKeyboardTyper()
 
@@ -92,10 +94,12 @@ public final class DeviceInput: @unchecked Sendable {
 
     public init(runner: any ShellRunner = ProcessShellRunner(), screen: DeviceScreen,
                 locateBaguette: @escaping @Sendable () -> String? = { SimulatorInputSession.locate() },
+                locateScrcpy: (@Sendable () async -> ScrcpyInstall?)? = nil,
                 locateSDK: @escaping @Sendable () -> AndroidSDK?) {
         self.runner = runner
         self.screen = screen
         self.locateBaguette = locateBaguette
+        self.locateScrcpy = locateScrcpy ?? { await ScrcpyInstall.locate(runner: runner) }
         self.locateSDK = locateSDK
     }
 
@@ -156,6 +160,48 @@ public final class DeviceInput: @unchecked Sendable {
             }
         }
         noted(device, .swipe(from: from, to: to, duration: duration, began: began))
+    }
+
+    /// Two fingers at once: a pinch, a rotation or a two-finger swipe. `adb shell input` has no second finger, so an Android
+    /// device takes it through scrcpy's control channel (started on the first gesture and kept); a simulator or an iPhone takes it
+    /// through Baguette. Both fingers go down, move and lift together. It is not written down by a recording, which has steps for
+    /// one finger only.
+    public func twoFingers(_ device: Device, _ gesture: TwoFingerGesture, duration: Duration) async throws {
+        let steps = max(6, min(60, Int(duration / .milliseconds(16))))
+        switch (device.platform, device.isPhysical) {
+        case (.android, _):
+            let size = try await screen.size(of: device)
+            let session = try await scrcpy(device, size: size)
+            func put(_ action: ScrcpySession.TouchAction, _ pair: TouchPair) {
+                // the second finger lifts first, so the device sees the pair end the way a hand does
+                let fingers = action == .up ? [(1, pair.second), (0, pair.first)] : [(0, pair.first), (1, pair.second)]
+                for (finger, point) in fingers {
+                    session.touch(action, x: point.x / Double(size.width), y: point.y / Double(size.height), finger: finger)
+                }
+            }
+            put(.down, gesture.pair(at: 0))
+            for step in 1...steps {
+                try await Task.sleep(for: duration / steps)
+                put(step == steps ? .up : .move, gesture.pair(at: Double(step) / Double(steps)))
+            }
+            // the picture of the screen after the gesture is of what it led to
+            try await Task.sleep(for: .milliseconds(80))
+        case (.ios, _):
+            if device.isPhysical { await phoneTyper.forget(device) }
+            try await onSimulator(device) { session, size in
+                let (width, height) = (Double(size.width), Double(size.height))
+                func put(_ phase: SimulatorInputSession.Phase, _ pair: TouchPair) {
+                    session.touch2(phase, first: (pair.first.x, pair.first.y), second: (pair.second.x, pair.second.y), width: width, height: height)
+                }
+                put(.down, gesture.pair(at: 0))
+                for step in 1...steps {
+                    try await Task.sleep(for: duration / steps)
+                    if step < steps { put(.move, gesture.pair(at: Double(step) / Double(steps))) }
+                }
+                put(.up, gesture.pair(at: 1))
+                try await settle(session)
+            }
+        }
     }
 
     public func type(_ device: Device, text: String) async throws {
@@ -237,14 +283,16 @@ public final class DeviceInput: @unchecked Sendable {
     /// Ends the input process of a device, or of all of them (when Deckhand quits).
     public func stop(_ device: Device? = nil) {
         if let device, device.isPhysical { Task { await InputSessionPool.shared.end(device.id) } }
-        let ended = lock.withLock { () -> [SimulatorInputSession] in
+        let (ended, scrcpyEnded) = lock.withLock { () -> ([SimulatorInputSession], [ScrcpySession]) in
             guard let device else {
-                defer { sessions = [:] }
-                return Array(sessions.values)
+                defer { sessions = [:]; scrcpySessions = [:] }
+                return (Array(sessions.values), Array(scrcpySessions.values))
             }
-            return sessions.removeValue(forKey: device.id).map { [$0] } ?? []
+            return (sessions.removeValue(forKey: device.id).map { [$0] } ?? [],
+                    scrcpySessions.removeValue(forKey: device.id).map { [$0] } ?? [])
         }
         ended.forEach { $0.stop() }
+        scrcpyEnded.forEach { $0.stop() }
     }
 
     /// The W3C `KeyboardEvent.code` of a key a keyboard has (not the phone's own buttons).
@@ -275,6 +323,30 @@ public final class DeviceInput: @unchecked Sendable {
             throw ShellError(command: "adb", exitCode: 1, stderr: "\(device.name) is not running")
         }
         return AndroidInput(runner: runner, sdk: sdk, serial: serial)
+    }
+
+    /// scrcpy's control channel for an Android device, started on first use and kept while it runs: it is what gives a touch a second
+    /// finger. It takes touches in the screen's real pixels, in the orientation shown, so the size is told on every use.
+    private func scrcpy(_ device: Device, size: ScreenSize) async throws -> ScrcpySession {
+        guard let sdk = locateSDK(), let serial = device.serial else { _ = try android(device); throw MCPToolError("\(device.name) is not running") }
+        if let session = lock.withLock({ scrcpySessions[device.id] }), session.isControlling {
+            session.updateScreenSize(width: size.width, height: size.height)
+            return session
+        }
+        guard let install = await locateScrcpy() else { throw MissingToolError(.scrcpy, for: "Touching with two fingers on Android") }
+        let session = ScrcpySession(runner: runner, sdk: sdk, serial: serial, install: install, video: false)
+        session.updateScreenSize(width: size.width, height: size.height)
+        lock.withLock { scrcpySessions.updateValue(session, forKey: device.id)?.stop() }
+        session.startControl(onEnd: { [weak self, weak session] _ in
+            guard let self, let session else { return }
+            self.lock.withLock { if self.scrcpySessions[device.id] === session { self.scrcpySessions[device.id] = nil } }
+        })
+        guard await session.waitForControl(timeout: .seconds(15)) else {
+            lock.withLock { if scrcpySessions[device.id] === session { scrcpySessions[device.id] = nil } }
+            session.stop()
+            throw MCPToolError("scrcpy did not start on \(device.name), so it takes no second finger. Check that the device is online and unlocked.")
+        }
+        return session
     }
 
     private func simulator(_ device: Device) async throws -> (SimulatorInputSession, ScreenSize) {

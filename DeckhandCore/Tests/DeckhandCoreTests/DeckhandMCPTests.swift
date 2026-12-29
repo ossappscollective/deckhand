@@ -645,10 +645,28 @@ struct DeckhandMCPTests {
             let properties = tool["inputSchema"]?["properties"]?.object ?? [:]
             for name in required { #expect(properties[name] != nil, "\(tool["name"]?.string ?? "") requires \(name)") }
         }
-        for expected in ["list_devices", "screenshot", "ui_tree", "tap", "tap_element", "swipe", "type_text", "press_key",
+        for expected in ["list_devices", "screenshot", "ui_tree", "tap", "tap_element", "swipe", "pinch", "two_finger_swipe", "type_text", "press_key",
                          "network_start", "network_requests", "get_logs", "camera_start", "apk_library_install"] {
             #expect(names.contains(expected), "\(expected)")
         }
+    }
+
+    @Test("pinch and two_finger_swipe refuse fingers off the screen, and need scrcpy on Android")
+    func twoFingers() async throws {
+        let harness = await Harness()
+        let phone = try #require(harness.mcp.devices.androidDevices.first)
+        harness.mcp.screen.geometry.remember(ScreenSize(width: 1080, height: 2400), of: phone)
+        let outside = try await harness.call("pinch", ["device": "pixel", "x": 40, "y": 1200, "scale": 3, "distance": 200])
+        #expect(outside.isError && outside.text.contains("outside the screen, which is 1080x2400 px"))
+        let closed = try await harness.call("pinch", ["device": "pixel", "distance": 10, "scale": 1])
+        #expect(closed.isError && closed.text.contains("less than 20 px apart"))
+        let panOutside = try await harness.call("two_finger_swipe", ["device": "pixel", "from_x": 540, "from_y": 1800, "to_x": 540, "to_y": -50])
+        #expect(panOutside.isError && panOutside.text.contains("outside the screen"))
+        // the default pinch fits; with no scrcpy to carry the second finger it says what to install
+        let pinched = try await harness.call("pinch", ["device": "pixel"])
+        #expect(pinched.isError && pinched.text.contains("scrcpy"))
+        let panned = try await harness.call("two_finger_swipe", ["device": "pixel", "from_x": 540, "from_y": 1800, "to_x": 540, "to_y": 600])
+        #expect(panned.isError && panned.text.contains("scrcpy"))
     }
 
     @Test("play_route moves a simulator along waypoints and route_playback controls it")

@@ -489,6 +489,20 @@ public final class ScrcpySession: @unchecked Sendable {
 
     // MARK: Input
 
+    /// Whether the control channel is connected, so a touch is taken.
+    public var isControlling: Bool { lock.withLock { control != nil && !stopped } }
+
+    /// Waits for the control channel to connect (the server has to be pushed and started on the device first).
+    public func waitForControl(timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if isControlling { return true }
+            if lock.withLock({ stopped }) { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return isControlling
+    }
+
     /// `finger` 0 is the one finger of an ordinary touch; 1 is a second one, for a gesture of two.
     public func touch(_ action: TouchAction, x: Double, y: Double, finger: Int = 0) {
         let (control, width, height) = lock.withLock { (self.control, self.frameWidth, self.frameHeight) }

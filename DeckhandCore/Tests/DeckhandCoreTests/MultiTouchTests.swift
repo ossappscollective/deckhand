@@ -169,3 +169,76 @@ private let phone = CGSize(width: 400, height: 800)
     scroll.scroll(byX: -1000, y: 1000, in: phone)
     #expect(scroll.point == CGPoint(x: 0, y: 1))
 }
+
+// MARK: Assistants
+
+@Test func aPinchOpensTheFingersAroundItsCentre() {
+    let gesture = TwoFingerGesture(centre: (CGPoint(x: 500, y: 800), CGPoint(x: 500, y: 800)), distance: (100, 300))
+    #expect(gesture.start.first == CGPoint(x: 450, y: 800) && gesture.start.second == CGPoint(x: 550, y: 800))
+    #expect(gesture.end.first == CGPoint(x: 350, y: 800) && gesture.end.second == CGPoint(x: 650, y: 800))
+    #expect(gesture.pair(at: 0.5).centre == CGPoint(x: 500, y: 800))
+    #expect(abs(gesture.pair(at: 0.5).spread(in: CGSize(width: 1, height: 1)) - 200) < 1e-9)
+}
+
+@Test func aRotationGoesRoundTheCentreAtTheSameDistance() {
+    let gesture = TwoFingerGesture(centre: (CGPoint(x: 500, y: 500), CGPoint(x: 500, y: 500)), distance: (200, 200), rotation: 90)
+    let square = CGSize(width: 1, height: 1)
+    for step in stride(from: 0.0, through: 1.0, by: 0.25) {
+        #expect(abs(gesture.pair(at: step).spread(in: square) - 200) < 1e-9)
+    }
+    // clockwise on the screen (y down): the first finger, on the left, goes up
+    #expect(abs(gesture.end.first.x - 500) < 1e-9 && abs(gesture.end.first.y - 400) < 1e-9)
+    #expect(abs(gesture.end.change(from: gesture.start, in: square).rotation - 90) < 1e-9)
+}
+
+@Test func aTwoFingerSwipeMovesTheCentreAndKeepsTheFingersApart() {
+    let gesture = TwoFingerGesture(centre: (CGPoint(x: 300, y: 1000), CGPoint(x: 300, y: 400)), distance: (120, 120))
+    #expect(gesture.pair(at: 1).centre == CGPoint(x: 300, y: 400))
+    #expect(gesture.pair(at: 0.5).first == CGPoint(x: 240, y: 700) && gesture.pair(at: 0.5).second == CGPoint(x: 360, y: 700))
+    #expect(gesture.pair(at: 2) == gesture.pair(at: 1))
+}
+
+private func recordingBaguette(in directory: String) throws -> (path: String, log: String) {
+    let log = directory + "/input.log", script = directory + "/baguette"
+    try """
+    #!/bin/sh
+    while IFS= read -r line; do
+      echo "$line" >> "\(log)"
+      echo '{"ok":true}'
+    done
+    """.write(toFile: script, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+    return (script, log)
+}
+
+@Test func twoFingersOnASimulatorGoDownMoveAndLiftTogether() async throws {
+    let directory = NSTemporaryDirectory() + "bb-two-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let fake = try recordingBaguette(in: directory)
+    let runner = MockShellRunner()
+    runner.responses["/usr/bin/xcrun simctl spawn U notifyutil -g com.apple.coredevice.dtuhidd.active"] =
+        .success("com.apple.coredevice.dtuhidd.active 0\n")
+    let device = Device(id: "U", name: "iPhone", platform: .ios, osVersion: "27.0", state: .running)
+    let screen = DeviceScreen(runner: runner, locateSDK: { nil })
+    screen.geometry.remember(ScreenSize(width: 1000, height: 2000), of: device)
+    let input = DeviceInput(runner: runner, screen: screen, locateBaguette: { fake.path }, locateSDK: { nil })
+    defer { input.stop() }
+
+    let gesture = TwoFingerGesture(centre: (CGPoint(x: 500, y: 1000), CGPoint(x: 500, y: 1000)), distance: (100, 400))
+    try await input.twoFingers(device, gesture, duration: .milliseconds(100))
+
+    // a script that was just written takes a moment to start: the lines are there once it has read them
+    var text = ""
+    for _ in 0..<100 where !text.contains("touch2-up") {
+        try await Task.sleep(for: .milliseconds(100))
+        text = (try? String(contentsOfFile: fake.log, encoding: .utf8)) ?? ""
+    }
+
+    let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+    let touches = lines.filter { $0.contains("touch2-") }
+    #expect(touches.first?.contains("touch2-down") == true && touches.first?.contains("\"x1\":450") == true)
+    #expect(touches.last?.contains("touch2-up") == true && touches.last?.contains("\"x1\":300") == true && touches.last?.contains("\"x2\":700") == true)
+    #expect(touches.dropFirst().dropLast().allSatisfy { $0.contains("touch2-move") })
+    #expect(touches.count >= 6)
+}
