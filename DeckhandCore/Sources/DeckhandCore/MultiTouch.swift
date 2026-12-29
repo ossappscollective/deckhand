@@ -76,3 +76,42 @@ public enum MultiTouchMode: Equatable, Sendable {
         }
     }
 }
+
+/// A two-finger gesture an assistant asks for, in the pixels of the screen: the fingers are `distance` apart on a line at `angle`
+/// (degrees, 0 is flat and positive turns clockwise on the screen), around a centre that goes from one point to another. A pinch
+/// changes the distance, a rotation the angle, and a two-finger swipe moves the centre.
+public struct TwoFingerGesture: Equatable, Sendable {
+    public var centre: (from: CGPoint, to: CGPoint)
+    public var distance: (from: Double, to: Double)
+    public var angle: Double
+    public var rotation: Double
+
+    public init(centre: (from: CGPoint, to: CGPoint), distance: (from: Double, to: Double), angle: Double = 0, rotation: Double = 0) {
+        self.centre = centre
+        self.distance = distance
+        self.angle = angle
+        self.rotation = rotation
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.centre == rhs.centre && lhs.distance == rhs.distance && lhs.angle == rhs.angle && lhs.rotation == rhs.rotation
+    }
+
+    /// The least the fingers may be apart, in pixels: two fingers on one point are no gesture to an app.
+    public static let minimumDistance = 20.0
+
+    /// Where the fingers are `progress` of the way (0...1): the distance and the angle change evenly, so a rotation goes round
+    /// the centre instead of cutting through it.
+    public func pair(at progress: Double) -> TouchPair {
+        let at = min(max(progress, 0), 1)
+        let centre = CGPoint(x: self.centre.from.x + (self.centre.to.x - self.centre.from.x) * at,
+                             y: self.centre.from.y + (self.centre.to.y - self.centre.from.y) * at)
+        let half = (distance.from + (distance.to - distance.from) * at) / 2
+        let turn = (angle + rotation * at) * .pi / 180
+        let (dx, dy) = (cos(turn) * half, sin(turn) * half)
+        return TouchPair(first: CGPoint(x: centre.x - dx, y: centre.y - dy), second: CGPoint(x: centre.x + dx, y: centre.y + dy))
+    }
+
+    public var start: TouchPair { pair(at: 0) }
+    public var end: TouchPair { pair(at: 1) }
+}

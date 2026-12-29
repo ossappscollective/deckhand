@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 extension DeckhandMCP {
@@ -89,6 +90,69 @@ extension DeckhandMCP {
                 let pressed = hold > .zero ? " after pressing and holding" : ""
                 return .text("Swiped (\(from.x), \(from.y)) to (\(to.x), \(to.y))\(pressed) on \(device.name).")
             },
+            MCPTool(name: "pinch",
+                    description: "Two fingers that move apart (zoom in) or together (zoom out) around a point, and optionally turn (rotate): "
+                        + "zooms a map, a photo or a web page, or rotates one. scale 2 doubles the distance between the fingers, 0.5 halves it. "
+                        + "Needs Baguette on a simulator or an iPhone, and scrcpy on Android (adb has no second finger). The tap, swipe and "
+                        + "recording tools are for one finger.",
+                    properties: ["device": Schema.device,
+                                 "x": Schema.integer("Pixels from the left edge of the screenshot, the centre of the pinch. Default: the middle of the screen."),
+                                 "y": Schema.integer("Pixels from the top edge of the screenshot, the centre of the pinch. Default: the middle of the screen."),
+                                 "scale": Schema.number("How much the distance between the fingers changes: above 1 zooms in, below 1 zooms out. "
+                                    + "Default 2 (zoom in). 1 with rotation_degrees only turns."),
+                                 "distance": Schema.integer("Pixels between the fingers when they go down. Default: a fifth of the screen's short "
+                                    + "side for zooming in, half of it for zooming out (less when the fingers would leave the screen)."),
+                                 "rotation_degrees": Schema.number("Turn the fingers by this much while they move, clockwise on the screen when positive. Default 0."),
+                                 "angle_degrees": Schema.number("The direction of the line between the fingers when they go down: 0 is flat "
+                                    + "(side by side), 90 is upright. Default 0."),
+                                 "duration_ms": Schema.integer("How long the gesture takes. Default 400.")],
+                    required: []) { arguments in
+                let device = try await device(arguments)
+                let size = try await screen.size(of: device)
+                let centre = CGPoint(x: try arguments.optionalInt("x") ?? size.width / 2, y: try arguments.optionalInt("y") ?? size.height / 2)
+                let scale = try arguments.optionalDouble("scale") ?? 2
+                guard scale > 0 else { throw MCPToolError("scale has to be above 0: 2 zooms in, 0.5 zooms out.") }
+                let rotation = try arguments.optionalDouble("rotation_degrees") ?? 0
+                let angle = try arguments.optionalDouble("angle_degrees") ?? 0
+                let short = Double(min(size.width, size.height))
+                let start: Double
+                if let given = try arguments.optionalInt("distance") {
+                    start = Double(given)
+                } else {
+                    // wide enough to be a gesture, and narrow enough for the end of it to fit on the screen
+                    start = scale >= 1 ? min(short * 0.2, short * 0.9 / scale) : min(short * 0.5, short * 0.9)
+                }
+                let gesture = TwoFingerGesture(centre: (centre, centre), distance: (start, start * scale), angle: angle, rotation: rotation)
+                let duration = Duration.milliseconds(min(max(try arguments.optionalInt("duration_ms") ?? 400, 100), 5000))
+                try await Self.checkFingers(gesture, in: size, device: device)
+                try await input.twoFingers(device, gesture, duration: duration)
+                let turned = rotation == 0 ? "" : ", turned \(Int(rotation.rounded())) degrees"
+                return .text("Pinched around (\(Int(centre.x)), \(Int(centre.y))): the fingers went from \(Int(start)) to "
+                    + "\(Int((start * scale).rounded())) px apart (scale \(scale))\(turned) on \(device.name).")
+            },
+            MCPTool(name: "two_finger_swipe",
+                    description: "Drags two fingers side by side from one point to another: a two-finger scroll, pan or tilt of a map, a "
+                        + "page scrolled inside a zoomed view, or a gesture an app gives two fingers (not one). Needs Baguette on a simulator "
+                        + "or an iPhone, and scrcpy on Android.",
+                    properties: ["device": Schema.device,
+                                 "from_x": point, "from_y": pointY, "to_x": point, "to_y": pointY,
+                                 "distance": Schema.integer("Pixels between the fingers. Default: an eighth of the screen's width."),
+                                 "angle_degrees": Schema.number("The direction of the line between the fingers: 0 puts them side by side, "
+                                    + "90 one above the other. Default 0."),
+                                 "duration_ms": Schema.integer("How long the drag takes. Default 400.")],
+                    required: ["from_x", "from_y", "to_x", "to_y"]) { arguments in
+                let device = try await device(arguments)
+                let size = try await screen.size(of: device)
+                let from = CGPoint(x: try arguments.int("from_x"), y: try arguments.int("from_y"))
+                let to = CGPoint(x: try arguments.int("to_x"), y: try arguments.int("to_y"))
+                let distance = Double(try arguments.optionalInt("distance") ?? size.width / 8)
+                let gesture = TwoFingerGesture(centre: (from, to), distance: (distance, distance),
+                                               angle: try arguments.optionalDouble("angle_degrees") ?? 0)
+                let duration = Duration.milliseconds(min(max(try arguments.optionalInt("duration_ms") ?? 400, 100), 5000))
+                try await Self.checkFingers(gesture, in: size, device: device)
+                try await input.twoFingers(device, gesture, duration: duration)
+                return .text("Swiped two fingers (\(Int(from.x)), \(Int(from.y))) to (\(Int(to.x)), \(Int(to.y))), \(Int(distance)) px apart, on \(device.name).")
+            },
             MCPTool(name: "type_text",
                     description: "Types text into the field that has the focus: tap the field first. Android takes ASCII only. On a real iPhone the text "
                         + "is pasted (it is put on the phone's pasteboard and Paste is tapped in the field's menu): it takes several seconds, "
@@ -130,6 +194,21 @@ extension DeckhandMCP {
     }
 
     /// A tap outside the screen reaches nothing, and a model that read the wrong picture should be told.
+    /// Both fingers have to start and end on the screen, and be apart.
+    static func checkFingers(_ gesture: TwoFingerGesture, in size: ScreenSize, device: Device) async throws {
+        for pair in [gesture.start, gesture.end] {
+            for finger in [pair.first, pair.second] {
+                guard finger.x >= 0, finger.y >= 0, finger.x < Double(size.width), finger.y < Double(size.height) else {
+                    throw MCPToolError("A finger would be at (\(Int(finger.x.rounded())), \(Int(finger.y.rounded()))), outside the screen, which is "
+                        + "\(size.width)x\(size.height) px. Move the centre, or use a smaller distance or scale.")
+                }
+            }
+            guard pair.spread(in: CGSize(width: 1, height: 1)) >= TwoFingerGesture.minimumDistance else {
+                throw MCPToolError("The fingers would be less than \(Int(TwoFingerGesture.minimumDistance)) px apart: use a bigger distance or scale.")
+            }
+        }
+    }
+
     private func checkInside(_ device: Device, x: Int, y: Int) async throws {
         let size = try await screen.size(of: device)
         guard (0..<size.width).contains(x), (0..<size.height).contains(y) else {
