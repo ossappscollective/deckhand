@@ -13,7 +13,10 @@ xcrun --sdk iphonesimulator clang -dynamiclib -fobjc-arc -Os \
     -install_name @rpath/DeckhandInspector.dylib \
     -o build/DeckhandInspector.dylib inspector.m
 if [ -n "${DECKHAND_INSPECTOR_SIGN_IDENTITY:-}" ]; then
-    codesign --force --timestamp --sign "$DECKHAND_INSPECTOR_SIGN_IDENTITY" build/DeckhandInspector.dylib
+    # DECKHAND_SIGN_KEYCHAIN pins the identity to one keychain: a Mac that has the certificate in its login keychain too would
+    # otherwise answer "ambiguous"
+    codesign --force --timestamp ${DECKHAND_SIGN_KEYCHAIN:+--keychain "$DECKHAND_SIGN_KEYCHAIN"} \
+        --sign "$DECKHAND_INSPECTOR_SIGN_IDENTITY" build/DeckhandInspector.dylib
 fi
 rm -f ../Deckhand/DeckhandInspector.zip
 (cd build && zip -q -X ../../Deckhand/DeckhandInspector.zip DeckhandInspector.dylib)

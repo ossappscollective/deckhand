@@ -46,7 +46,10 @@ for bundle in "$app/PlugIns/Share.appex" "$app/PlugIns/Files.appex" "$app"; do
     entitlements=
     [ "$bundle" = "$app/PlugIns/Files.appex" ] && entitlements="--entitlements Info/Files.entitlements"
     if [ -n "${DECKHAND_SHARE_SIGN_IDENTITY:-}" ]; then
-        codesign --force --timestamp --options runtime $entitlements --sign "$DECKHAND_SHARE_SIGN_IDENTITY" "$bundle"
+        # DECKHAND_SIGN_KEYCHAIN pins the identity to one keychain: a Mac that has the certificate in its login keychain too
+        # would otherwise answer "ambiguous"
+        codesign --force --timestamp --options runtime $entitlements ${DECKHAND_SIGN_KEYCHAIN:+--keychain "$DECKHAND_SIGN_KEYCHAIN"} \
+            --sign "$DECKHAND_SHARE_SIGN_IDENTITY" "$bundle"
     else
         codesign --force $entitlements --sign - "$bundle"
     fi
