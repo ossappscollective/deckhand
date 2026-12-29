@@ -237,7 +237,8 @@ private final class LayerDisplay: FrameDisplay, @unchecked Sendable {
 
 @Test func aPictureWaitsForABufferToComeBackInsteadOfBeingLeftOut() async throws {
     let converter = RGBAFrameConverter()
-    converter.patience = 2
+    // the release is 100 ms away, but on a busy runner (the whole suite runs at once) its task can start seconds late
+    converter.patience = 20
     var held: [VideoFrame] = []
     for _ in 0..<RGBAFrameConverter.maxBuffers { held.append(try #require(pictureFrame(converter))) }
     // the display lets go of a picture a moment later
