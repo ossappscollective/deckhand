@@ -201,7 +201,12 @@ jobs:
           security import "$RUNNER_TEMP/certificate.p12" -P "$APPLE_CERTIFICATE_PASSWORD" \
             -A -t cert -f pkcs12 -k "$keychain"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
-          # existing keychains stay in the search list; ours goes first
+          # existing keychains stay in the search list; ours goes first. On a self-hosted runner the list is the Mac owner's: it is
+          # saved here and put back by "Remove signing keychain", and nothing is ever written to or deleted from their keychains.
+          # Every codesign is pointed at ours with --keychain as well (the same certificate may be in their login keychain, and an
+          # identity in two keychains is "ambiguous").
+          security list-keychains -d user | tr -d '"' | sed -E 's/^ +//' > "$RUNNER_TEMP/keychains.original"
+          echo "ORIGINAL_KEYCHAINS=$RUNNER_TEMP/keychains.original" >> "$GITHUB_ENV"
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/certificate.p12"
@@ -278,7 +283,9 @@ jobs:
           # The view inspector for iOS simulators is built for the simulator, so it goes into the app zipped (an unpacked one
           # in the app's folder would be linked into the Mac app). It is signed with the same identity, so that the notary
           # service finds nothing unsigned inside the archive.
-          if [ "$SIGNING" = true ]; then export DECKHAND_INSPECTOR_SIGN_IDENTITY="$SIGNING_IDENTITY"; fi
+          if [ "$SIGNING" = true ]; then
+            export DECKHAND_INSPECTOR_SIGN_IDENTITY="$SIGNING_IDENTITY" DECKHAND_SIGN_KEYCHAIN="$KEYCHAIN_PATH"
+          fi
           DeckhandInspector/build.sh
           test -s Deckhand/DeckhandInspector.zip
           # the Android inspector (a dex and native libraries, built with the SDK's NDK) goes in zipped for the same reason
@@ -429,9 +436,15 @@ jobs:
       - name: Remove signing keychain
         if: always() && steps.signing.outputs.enabled == 'true'
         run: |
+          # the search list as it was before the job (the Mac's own keychains), then our keychain goes
+          if [ -n "${ORIGINAL_KEYCHAINS:-}" ] && [ -s "$ORIGINAL_KEYCHAINS" ]; then
+            mapfile -t original < "$ORIGINAL_KEYCHAINS"
+            security list-keychains -d user -s "${original[@]}" || true
+          fi
           if [ -n "${KEYCHAIN_PATH:-}" ]; then
             security delete-keychain "$KEYCHAIN_PATH" || true
           fi
+          rm -f "${ORIGINAL_KEYCHAINS:-}"
           rm -f "${APPLE_API_KEY_PATH:-}"
 
   # Homebrew: `brew tap ossappscollective/deckhand https://github.com/ossappscollective/deckhand`, then
