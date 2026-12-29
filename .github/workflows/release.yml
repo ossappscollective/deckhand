@@ -220,7 +220,15 @@ jobs:
             echo "::error::No 'Developer ID Application' identity found in the certificate"
             exit 1
           fi
-          echo "SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+          # The identity goes on by its SHA-1, as this keychain has it, not by its name: the name may be carried by a certificate in
+          # the Mac owner's own keychains as well, and Xcode then picks one of those, which codesign cannot find in ours.
+          hash=$(security find-identity -v -p codesigning "$keychain" | grep -F "$identity" | head -1 \
+            | sed -nE 's/^ *[0-9]+\) ([0-9A-F]{40}) .*/\1/p')
+          if [ -z "$hash" ]; then
+            echo "::error::The signing identity is not in the imported certificate: check APPLE_SIGNING_IDENTITY"
+            exit 1
+          fi
+          echo "SIGNING_IDENTITY=$hash" >> "$GITHUB_ENV"
 
           # the team id: the secret, or the "(TEAMID)" at the end of the identity's name
           team="$APPLE_TEAM_ID"
