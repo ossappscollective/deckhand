@@ -250,7 +250,7 @@ A simulator has no camera. **Camera** (simulator page) feeds a Mac webcam, a sti
    To avoid the restart, turn on **Settings → Mirror → Keep the camera ready in the simulators shown**: the library then stays loaded in the simulators in the window (an app that started before that still needs one restart), and a camera you start later reaches the apps already open. Until you start one those apps see a camera that shows nothing instead of none, so leave it off to test how an app behaves with no camera.
 4. **Stop Camera** removes it again, and so does quitting Deckhand. Only one camera can run at a time on the Mac, and Deckhand and Baguette cannot both run one.
 
-Limits (they come from the library): no audio, and no barcode metadata objects are synthesised, so apps that scan through `AVCaptureMetadataOutput` see the picture but detect nothing.
+Limits (they come from the library): no audio, and no barcode metadata objects are synthesised, so apps that scan through `AVCaptureMetadataOutput` see the picture but detect nothing. Tap to focus, exposure and white balance are accepted and reported like a back camera does (the point of interest and mode are kept, and `isAdjustingFocus` is true for a moment), but they are state only: the picture never goes out of focus or changes brightness, and `exposureDuration`, `iso` and the white balance gains are not provided.
 
 ### Views
 
